@@ -55,3 +55,52 @@ jobs:
           name: arteria-linux-x86_64
           path: bin/arteria
           retention-days: 14
+      # Blood has no Windows release yet: write the LLVM IR here, compile it on Windows.
+      - name: Emit Windows IR
+        run: |
+          cd engine
+          blood build --release --target x86_64-pc-windows-msvc --emit ir -o "$RUNNER_TEMP/ir-win"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arteria-ir-windows-x86_64
+          path: ${{ runner.temp }}/ir-win
+          retention-days: 1
+
+  windows:
+    needs: test
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: arteria-ir-windows-x86_64
+          path: ir-win
+      - name: Build arteria.exe with Clang
+        shell: pwsh
+        run: |
+          pwsh -File ir-win\bootstrap.ps1   # a child process: the script changes folder
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Move-Item ir-win\blood0.exe bin\arteria.exe
+      - name: Install ffmpeg
+        shell: pwsh
+        run: choco install ffmpeg -y --no-progress
+      - name: Smoke check examples
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          .\bin\arteria.exe --help
+          .\bin\arteria.exe check examples\tour.json
+          .\bin\arteria.exe check "$PWD\examples\effects.json"
+          .\bin\arteria.exe frame examples\tour.json --at 0.5 -o "$env:RUNNER_TEMP\tour-frame.png"
+          .\bin\arteria.exe render examples\tour.json -o "$env:RUNNER_TEMP\tour.mp4"
+          .\bin\arteria.exe render examples\effects.json -o "$env:RUNNER_TEMP\effects.mp4"
+          foreach ($f in 'tour-frame.png', 'tour.mp4', 'effects.mp4') {
+            if ((Get-Item "$env:RUNNER_TEMP\$f").Length -eq 0) { throw "$f is empty" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arteria-windows-x86_64
+          path: bin/arteria.exe
+          retention-days: 14
