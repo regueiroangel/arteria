@@ -1,0 +1,79 @@
+namespace arteria
+
+/// Every point's answer for the name "o"; the points have `u`, from 0 up in steps of an eighth, and `t` is 2.
+fn sums(text: str, n: u64) -> Vec<f64> {
+    let f = try { Formula.read(text, ["t"], ["u"], ["o"], true)? } catch { BadFormula { line, why } => { assert(line == 0 && why == ""); Formula.none() } }
+    let r: Vec<f32> = []
+    f.start(mut r, [2.0], true)
+    let at = f.input("u") ?? 0
+    for i in 0..BLOCK { r[at + i] = i.to_f32() / 8.0f32 }
+    run(f.once.view_of(), mut r.view_of_mut(), BLOCK, Field.none())
+    let s: Vec<f32> = []
+    f.start(mut s, [2.0], false)
+    for k in f.kept { for i in 0..BLOCK { s[k.1.to_u64() + i] = r[k.0.to_u64() + i] } }
+    run(f.each.view_of(), mut s.view_of_mut(), BLOCK, Field.none())
+    let (o, flat) = f.output("o") ?? (0u64, true)
+    let out: Vec<f64> = []
+    for i in 0..n { out.push(s[o + (if flat { 0 } else { i })].to_f64()) }
+    out
+}
+
+fn about(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+test "a formula adds up as on paper" {
+    let v = sums("o = 1 + 2 * u - u / 4 + (3 - 1) ^ 2", 4)
+    for i in 0..4u64 { let u = i.to_f64() / 8.0; assert(about(v[i], 1.0 + 2.0 * u - u / 4.0 + 4.0, 0.00001)) }
+    assert(about(sums("o = -2 ^ 2", 1)[0], -4.0, 0.0))
+    assert(about(sums("o = 7 % 3 + (2 > 1 ? 10 : 20)", 1)[0], 11.0, 0.0))
+}
+
+test "the functions are close to the real ones" {
+    let all = sums("o = sin(u * 3)", 200)
+    for i in 0..200u64 { assert(about(all[i], std.f64.sin(i.to_f64() / 8.0 * 3.0), 0.00002)) }
+    let all = sums("o = cos(u - 9)", 200)
+    for i in 0..200u64 { assert(about(all[i], std.f64.cos(i.to_f64() / 8.0 - 9.0), 0.00002)) }
+    let all = sums("o = exp(u - 5)", 80)
+    for i in 0..80u64 { let e = std.f64.exp(i.to_f64() / 8.0 - 5.0); assert(about(all[i] / e, 1.0, 0.00002)) }
+    let all = sums("o = log(u + 0.01)", 200)
+    for i in 0..200u64 { assert(about(all[i], std.f64.ln(i.to_f64() / 8.0 + 0.01), 0.0001)) }
+    let all = sums("o = atan(u - 4, 1.5 - u)", 200)
+    for i in 0..200u64 { assert(about(all[i], std.f64.atan2(i.to_f64() / 8.0 - 4.0, 1.5 - i.to_f64() / 8.0), 0.0001)) }
+    let all = sums("o = pow(u, 1.7)", 100)
+    for i in 1..100u64 { assert(about(all[i] / std.f64.pow(i.to_f64() / 8.0, 1.7), 1.0, 0.0002)) }
+}
+
+test "loops, functions and time" {
+    // 1 + 2 + ... with a function in it, and a loop that stops by itself.
+    assert(about(sums("s = 0\nfor k in 5 { s += k + u * 0 }\no = s", 1)[0], 10.0, 0.0))
+    assert(about(sums("half(a) = a / 2\no = half(u * 8) + t", 3)[2], 3.0, 0.0))
+    assert(about(sums("f(a, b) { c = a * 10; return c + b }\no = f(u * 8, t)", 3)[2], 22.0, 0.0))
+    assert(about(sums("d = 0\nfor k in 100 { d += 1; break if d >= 7 }\no = d", 1)[0], 7.0, 0.0))
+    // Two names that swap in every round.
+    assert(about(sums("a = 1; b = 2 + u * 0\nfor k in 3 { c = a; a = b; b = c }\no = a * 10 + b", 1)[0], 21.0, 0.0))
+    // What depends on the time and on the point, in one loop.
+    let v = sums("x = u * 8\nfor k in 3 { q = t * 2; x += q }\no = x", 20)
+    for i in 0..20u64 { assert(about(v[i], i.to_f64() + 12.0, 0.0001)) }
+}
+
+test "noise is smooth, bounded and always the same" {
+    let a = sums("o = noise(u * 1.3, 0.4, 7.1)", 250)
+    let b = sums("o = noise(u * 1.3, 0.4, 7.1)", 250)
+    let low = 9.0
+    let high = -9.0
+    for i in 0..250u64 { assert(a[i] == b[i]); low = std.f64.min(low, a[i]); high = std.f64.max(high, a[i]); if i > 0 { assert(std.f64.abs(a[i] - a[i - 1]) < 0.5) } }
+    assert(low < -0.3 && low > -1.2 && high > 0.3 && high < 1.2)
+    let h = sums("o = hash(u)", 250)
+    let sum = 0.0
+    for x in h { assert(x >= 0.0 && x < 1.0); sum += x }
+    assert(about(sum / 250.0, 0.5, 0.08))
+}
+
+fn why(text: str) -> str { try { let _ = Formula.read(text, ["t"], ["u"], ["o"], true)?; "" } catch { BadFormula { line, why } => "line $line: $why" } }
+
+test "a mistake says where and what" {
+    assert(why("a = 1\no = sine(u)").starts_with("line 2: no function is called \"sine\". Did you mean \"sin\"?"))
+    assert(why("o = uu + 1").contains("nothing is called \"uu\""))
+    assert(why("o = (1 + 2").contains("\")\" is missing"))
+    assert(why("o = mix(1, 2)").contains("takes 3 numbers, not 2"))
+    assert(why("o = 1 +").contains("the line ends where"))
+}

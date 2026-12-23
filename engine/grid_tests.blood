@@ -1,0 +1,84 @@
+namespace arteria
+
+test "cells turn a layer into marks and leave the gaps free" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"fill\": \"#ff0000\", \"cells\": {\"size\": 16, \"look\": \"squares\"}}", 0)
+        assert at(c, 8, 8) == (255, 0, 0)
+        assert at(c, 40, 24) == (255, 0, 0)
+        assert at(c, 0, 0) == (0, 0, 0)
+        assert at(c, 16, 16) == (0, 0, 0)
+    }
+}
+
+test "a mark tells dark from bright" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"fill\": \"COLOR\", \"cells\": {\"size\": 16}}" }
+        let dark = light(one(l.replace("COLOR", "#202020"), 0))
+        let half = light(one(l.replace("COLOR", "#808080"), 0))
+        let full = light(one(l.replace("COLOR", "#ffffff"), 0))
+        assert dark > 0
+        assert dark < half && half < full
+        assert light(one(l.replace("COLOR", "#000000"), 0)) == 0
+    }
+}
+
+test "cells turn one after the other, from the side that is asked for" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"cells\": {\"size\": 8, \"look\": \"squares\", \"from\": \"left\"}, \"animate\": {\"cells\": [[0, 0], [1, 1, \"linear\"]]}}" }
+        assert light(one(l, 0)) == 64 * 64 * 3 * 255
+        let half = one(l, 5)
+        assert at(half, 0, 0) == (0, 0, 0)
+        assert at(half, 63, 63) == (255, 255, 255)
+        assert at(one(l, 10), 63, 63) == (0, 0, 0)
+    }
+}
+
+test "the cells transition starts with the old scene and ends with the new one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = { "[{\"duration\": 1, \"background\": \"#ff0000\", \"layers\": []}, {\"duration\": 2, \"background\": \"#0000ff\", \"transition\": {\"type\": \"cells\", \"duration\": 1, \"size\": 8, \"from\": \"left\", \"ease\": \"linear\"}, \"layers\": []}]" }
+        assert at(shot(s, 10), 60, 30) == (255, 0, 0)
+        assert at(shot(s, 14), 63, 32) == (255, 0, 0)
+        assert at(shot(s, 18), 3, 32) == (0, 0, 255)
+        assert at(shot(s, 20), 60, 30) == (0, 0, 255)
+    }
+}
+
+test "tear moves rows and loses nothing; smear pulls one row over all" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = { "[{\"duration\": 1, \"post\": {POST}, \"layers\": [{\"type\": \"rect\", \"w\": 10, \"h\": 6}]}]" }
+        assert light(shot(s.replace("POST", "\"tear\": 30"), 0)) == 10 * 6 * 3 * 255
+        let pulled = shot(s.replace("POST", "\"smear\": 1"), 0)
+        assert at(pulled, 32, 1) == (255, 255, 255)
+        assert at(pulled, 32, 62) == (255, 255, 255)
+        assert at(pulled, 10, 32) == (0, 0, 0)
+    }
+}
+
+test "track draws a frame around what is there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"rect\", \"w\": 20, \"h\": 20, \"fill\": \"#0000ff\", \"track\": {\"color\": \"#ff0000\", \"width\": 2, \"pad\": 4, \"label\": \"\", \"snap\": 0}}", 0)
+        assert at(c, 32, 32) == (0, 0, 255)
+        assert at(c, 32, 18).0 == 255
+        assert at(c, 18, 32).0 == 255
+        assert at(c, 32, 14) == (0, 0, 0)
+        assert at(c, 32, 20) == (0, 0, 0)
+    }
+}
+
+test "a form on a grid has a particle for every place" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"particles\", \"shape\": \"square\", \"form\": {\"text\": \"I\", \"font\": \"flex\", \"weight\": 900, \"size\": 60, \"grid\": 10}, \"progress\": 1}", 0)
+        assert at(c, 32, 32) == (255, 255, 255)
+        assert at(c, 32, 37).0 < 60
+        assert at(c, 32, 42) == (255, 255, 255)
+        assert wrong(with_layer("{\"type\": \"particles\", \"count\": 5, \"form\": {\"text\": \"I\", \"grid\": 6}}"))[0].starts_with("scenes[0].layers[0].count: with \"grid\"")
+    }
+}
+
+test "wrong cells and tracks name their field" {
+    provide { std.sys.Host } {
+        assert wrong(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"cells\": {\"look\": \"dot\"}}"))[0].starts_with("scenes[0].layers[0].cells.look: expected one of")
+        assert wrong(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"animate\": {\"cells\": [[0, 0], [1, 1]]}}"))[0].starts_with("scenes[0].layers[0].cells: missing")
+        assert wrong(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"track\": {\"colour\": \"#fff\"}}"))[0].contains("Did you mean \"color\"?")
+    }
+}

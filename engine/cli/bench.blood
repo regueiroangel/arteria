@@ -97,3 +97,34 @@ pub fn bench_to_video_hd(mut b: std.perf.Bencher) -> u64 {
     while b.step() { c.yuv(mut o.view_of_mut()); n = n.wrapping_add(o[0].to_u64()) }
     n
 }
+
+/// The whole frame turned into signs, cell by cell.
+pub fn bench_cells_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let m = arteria.Marks.none()
+    m.want(24, .Glyphs)
+    let n: u64 = 0
+    while b.step() { c.cells(m, all_hd(), 1.0, .Random, 0xFF000000, 1); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// Bands of the frame pushed aside.
+pub fn bench_tear_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let row: Vec<u8> = []
+    let n: u64 = 0
+    while b.step() { c.tear(200.0, n, mut row); n = n.wrapping_add(1) }
+    n
+}
+
+/// A formula of the kind that places a cloud: two sines, a noise and a power, for 102,400 points.
+pub fn bench_formula_100k(mut b: std.perf.Bencher) -> u64 {
+    let f = try { arteria.Formula.read("x = 300 * cos(u * 40 + t) * noise(u * 9, t, 1); y = 300 * sin(u * 40 + t); o = x + y + pow(u, 1.5)", ["t"], ["u"], ["o"], false)? } catch { _ => arteria.Formula.none() }
+    let r: Vec<f32> = []
+    f.start(mut r, [2.0], false)
+    let at = f.input("u") ?? 0
+    for i in 0..arteria.BLOCK { r[at + i] = i.to_f32() / 256.0f32 }
+    let n: u64 = 0
+    while b.step() { for _ in 0..102400 / arteria.BLOCK { arteria.run(f.each.view_of(), mut r.view_of_mut(), arteria.BLOCK, arteria.Field.none()) }; n = n.wrapping_add(1) }
+    n
+}

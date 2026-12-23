@@ -110,7 +110,7 @@ fn used_pics(s: Scene, from: u64, to: u64) -> Vec<bool> {
 }
 
 fn mark(ls: Vec<Layer>, mut out: Vec<bool>) {
-    for l in ls { mark(l.mask, mut out); match l.kind { .Picture { id, .. } => { out[id] = true }, .Group { inside, .. } => mark(inside, mut out), _ => {} } }
+    for l in ls { mark(l.mask, mut out); match l.kind { .Picture { id, .. } => { out[id] = true }, .Group { inside, .. } => mark(inside, mut out), .Points { points } => mark(points.shape, mut out), .Pixels { pixels } => mark(pixels.shape, mut out), _ => {} } }
 }
 
 /// Looks at the sound files. A single frame has no use for them, so only `render` and `check` ask.
@@ -150,7 +150,23 @@ pub fn load(move scene: Scene, from: u64, to: u64, tmp: str, detail: f64) -> Sho
     let films = clips(scene, from, to, tmp, detail)?
     let reels: Vec<Film> = []
     for i in 0..films.len() { scene.clips[i].w = films[i].w; scene.clips[i].h = films[i].h; reels.push(films[i].clone()) }
-    Show { scene: move scene, fonts: move fonts, pics: move pics, reels: move reels }
+    let made: Vec<Made> = []
+    for _ in 0..scene.made { made.push(Made.none()) }
+    let sh = Show { scene: move scene, fonts: move fonts, pics: move pics, reels: move reels, made: [] }
+    if made.len() > 0 {
+        // Formulas ask for what they need once: only where these frames are.
+        let d = Desk.new(sh.scene.w, sh.scene.h)
+        let fps = sh.scene.fps.to_f64()
+        for i in 0..sh.scene.parts.len() {
+            let p = sh.scene.parts[i]
+            let end = p.at + p.secs + (if i + 1 < sh.scene.parts.len() { sh.scene.parts[i + 1].turn_secs } else { 0.0 })
+            if to > from && (p.at - 0.001 > to.to_f64() / fps || end + 0.001 < from.to_f64() / fps) { continue }
+            try { d.make(sh, p.layers, mut made)? } catch { _ => fail Broken { why: "${p.name}: cannot work out its formulas" } }
+        }
+        try { d.make(sh, sh.scene.over, mut made)? } catch { _ => fail Broken { why: "cannot work out the formulas of the overlay" } }
+    }
+    sh.made = move made
+    sh
 }
 
 /// Where the particles that make a text end up: points all over its letters, measured from its middle.
@@ -168,6 +184,7 @@ fn spots(p: Cells, fonts: Vec<Font>) -> Vec<f64> {
         if f.masters.len() > 0 { f.shape(q.slot, q.b, true, mut o) } else { o = f.glyphs[q.slot].fine.clone() }
         cv.solid(mut brush, o, Affine.move_by(edge + q.x, edge + q.y).on(Affine.scale(l.size, l.size)), all, Rgba { r: 255, g: 255, b: 255, a: 255 }, 1.0)
     }
+    if p.even > 0.0 { return on_grid(cv, p.even, edge + l.w / 2.0, edge + l.h / 2.0) }
     scatter(cv, p.n, edge + l.w / 2.0, edge + l.h / 2.0, p.seed)
 }
 
@@ -179,7 +196,9 @@ fn set_words(mut ls: Vec<Layer>, fonts: Vec<Font>) {
         l.kind = match move k {
             .Words { w } => { let q = w.clone(); if l.settled(q) { let none: Vec<Series> = []; q.laid = l.set(q, fonts, 0.0, 0, 1.0, none) }; Kind.Words { w: move q } }
             .Group { inside, px, py, cut, sort } => { let q = inside.clone(); set_words(mut q, fonts); Kind.Group { inside: move q, px, py, cut, sort } }
-            .Particles { cells } => { let q = cells.clone(); if q.words.len() > 0 { q.flow = .Form { spots: spots(q, fonts) } }; Kind.Particles { cells: move q } }
+            .Particles { cells } => { let q = cells.clone(); if q.words.len() > 0 { let at = spots(q, fonts); if q.even > 0.0 { q.n = at.len() / 2 }; q.flow = .Form { spots: move at } }; Kind.Particles { cells: move q } }
+            .Points { points } => { let q = points.clone(); set_words(mut q.shape, fonts); Kind.Points { points: move q } }
+            .Pixels { pixels } => { let q = pixels.clone(); set_words(mut q.shape, fonts); Kind.Pixels { pixels: move q } }
             q => q.clone()
         }
     }

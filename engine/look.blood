@@ -80,6 +80,8 @@ fn see(ls: Vec<Layer>, sh: Show, t: f64, frame: u64, lens: Lens, base: Space, al
             .Group { .. } => { what = "group" }
             .Path { .. } => { what = "path" }
             .Particles { .. } => { continue }
+            .Points { .. } => { continue }
+            .Pixels { .. } => { continue }
         }
         let (w, h) = l.box(t, sh, laid)
         let s = l.place(t, base, w, h, 0.0, 0.0)

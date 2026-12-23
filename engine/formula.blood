@@ -1,0 +1,859 @@
+namespace arteria
+
+// A small language for drawing with sums: "points" and "pixels" layers are written in it. It is read once, sorted into what never changes, what only the time changes and what is left, and run on many points at once.
+
+/// How many points or pixels go through the formula together.
+pub const BLOCK: u64 = 256
+
+pub struct BadFormula { line: u64, why: str }
+
+/// How far every place of a picture is from the edge of a shape, in pixels: above 0 inside. `high` is the square of how high the shape would stand if it was blown up like a balloon.
+pub struct Field { w: u64, h: u64, px: Vec<f32>, high: Vec<f32> }
+pub fn Field.none() -> Field { Field { w: 0, h: 0, px: [], high: [] } }
+
+@derive(Copy, Eq)
+enum Op { Num, Same, Add, Sub, Mul, Div, Mod, Neg, Less, Upto, Equal, And, Or, Not, Pick, Min, Max, Abs, Floor, Round, Fract, Sqrt, Sin, Cos, Atan, Exp, Log, Pow, Sign, Mix, Clamp, Smooth, Noise, Hash, Smin, Shape, Swell, For, End, Break }
+
+/// One step, before it has a place: values have numbers. `when` says what it depends on: 1 the time, 2 the point.
+@derive(Copy)
+struct Raw { op: Op, a: u32, b: u32, c: u32, out: u32, n: f64, when: u8 }
+
+/// One step, ready to run: where its values are. A value that is the same for all points takes 8 numbers instead of a block, and its mask is 0.
+@derive(Copy)
+struct Step { op: Op, a: u32, b: u32, c: u32, am: u32, bm: u32, cm: u32, out: u32, n: f64 }
+
+/// What a name holds.
+struct Bound { name: str, v: u32 }
+struct Known { name: str, args: Vec<str>, at: u64, block: bool }
+struct Tok { kind: u8, s: str, v: f64, line: u64 }
+
+/// A formula that was read. `slow` runs once a frame, `once` one time for every point and `each` for every point in every frame.
+pub struct Formula { slow: Vec<Step>, once: Vec<Step>, each: Vec<Step>, way: Vec<Step>, inputs: Vec<Bound>, outputs: Vec<Bound>, kept: Vec<(u32, u32)>, size: u64, size_once: u64, flat: Vec<bool>, still: bool, shape: bool, swell: bool }
+
+pub fn Formula.none() -> Formula { Formula { slow: [], once: [], each: [], way: [], inputs: [], outputs: [], kept: [], size: 0, size_once: 0, flat: [], still: true, shape: false, swell: false } }
+
+// ---------------------------------------------------------------- numbers, eight at a time
+
+@inline(always)
+fn all(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+@inline(always)
+fn raw_bits(v: simd<f32, 8>) -> simd<u32, 8> { let b: [u8; 32] = [0u8; 32]; std.simd.f32x8.store(v, mut b, 0); std.simd.u32x8.load(b, 0) }
+@inline(always)
+fn from_bits(v: simd<u32, 8>) -> simd<f32, 8> { let b: [u8; 32] = [0u8; 32]; std.simd.u32x8.store(v, mut b, 0); std.simd.f32x8.load(b, 0) }
+
+/// 1.5 * 2^23: added to a number, it leaves the nearest whole one in the lowest bits.
+const MAGIC: f32 = 12582912.0
+
+@inline(always)
+fn round8(x: simd<f32, 8>) -> simd<f32, 8> { (x + all(MAGIC)) - all(MAGIC) }
+@inline(always)
+fn floor8(x: simd<f32, 8>) -> simd<f32, 8> { let r = round8(x); std.simd.f32x8.select(r > x, r - all(1.0), r) }
+@inline(always)
+fn abs8(x: simd<f32, 8>) -> simd<f32, 8> { from_bits(raw_bits(x) & std.simd.u32x8.splat(0x7FFFFFFF)) }
+
+@overflow(wrap)
+@inline(always)
+fn sin8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let q = x * all(0.31830988618) + all(MAGIC)
+    let n = q - all(MAGIC)
+    let r = (x - n * all(3.140625)) - n * all(0.0009676535897932)
+    let s = r * r
+    let p = r + r * s * (all(-0.16666657) + s * (all(0.0083330255) + s * (all(-0.00019807414) + s * all(0.0000026019031))))
+    from_bits(raw_bits(p) ^ (raw_bits(q) << std.simd.u32x8.splat(31)))
+}
+@inline(always)
+fn cos8(x: simd<f32, 8>) -> simd<f32, 8> { sin8(x + all(1.57079632679)) }
+
+@overflow(wrap)
+@inline(always)
+fn exp8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let y = std.simd.f32x8.max(all(-125.0), std.simd.f32x8.min(all(125.0), x * all(1.44269504089)))
+    let q = y + all(MAGIC)
+    let f = y - (q - all(MAGIC))
+    let p = all(1.0) + f * (all(0.69314718) + f * (all(0.24022651) + f * (all(0.05550411) + f * (all(0.00961813) + f * all(0.00133336)))))
+    from_bits(raw_bits(p) + (raw_bits(q) << std.simd.u32x8.splat(23)))
+}
+
+@overflow(wrap)
+@inline(always)
+fn log8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let b = raw_bits(std.simd.f32x8.max(x, all(1.0e-37)))
+    let e = from_bits((b >> std.simd.u32x8.splat(23)) | std.simd.u32x8.splat(0x4B000000)) - all(8388735.0)
+    let m = from_bits((b & std.simd.u32x8.splat(0x7FFFFF)) | std.simd.u32x8.splat(0x3F800000))
+    let big = m > all(1.41421356)
+    let e = std.simd.f32x8.select(big, e + all(1.0), e)
+    let m = std.simd.f32x8.select(big, m * all(0.5), m)
+    let t = (m - all(1.0)) / (m + all(1.0))
+    let s = t * t
+    e * all(0.69314718) + t * (all(2.0) + s * (all(0.66666667) + s * (all(0.4) + s * all(0.29))))
+}
+
+@inline(always)
+fn atan8(y: simd<f32, 8>, x: simd<f32, 8>) -> simd<f32, 8> {
+    let ax = abs8(x)
+    let ay = abs8(y)
+    let a = std.simd.f32x8.min(ax, ay) / std.simd.f32x8.max(std.simd.f32x8.max(ax, ay), all(1.0e-30))
+    let s = a * a
+    let p = all(0.0028662257)
+    p = p * s - all(0.0161657367)
+    p = p * s + all(0.0429096138)
+    p = p * s - all(0.0752896400)
+    p = p * s + all(0.1065626393)
+    p = p * s - all(0.1420889944)
+    p = p * s + all(0.1999355085)
+    p = p * s - all(0.3333314528)
+    let r = a + a * s * p
+    let r = std.simd.f32x8.select(ay > ax, all(1.57079632679) - r, r)
+    let r = std.simd.f32x8.select(x < all(0.0), all(3.14159265359) - r, r)
+    from_bits(raw_bits(r) | (raw_bits(y) & std.simd.u32x8.splat(0x80000000)))
+}
+
+@overflow(wrap)
+@inline(always)
+fn mixed(h: simd<u32, 8>) -> simd<u32, 8> {
+    let h = (h ^ (h >> std.simd.u32x8.splat(15))) * std.simd.u32x8.splat(0x2C1B3C6D)
+    let h = (h ^ (h >> std.simd.u32x8.splat(12))) * std.simd.u32x8.splat(0x297A2D39)
+    h ^ (h >> std.simd.u32x8.splat(15))
+}
+
+/// From 0 to 1, as good as thrown dice, the same for the same numbers.
+@overflow(wrap)
+@inline(always)
+fn hash8(x: simd<f32, 8>, y: simd<f32, 8>, z: simd<f32, 8>) -> simd<f32, 8> {
+    let h = raw_bits(x + all(0.0)) * std.simd.u32x8.splat(0x9E3779B1) + raw_bits(y + all(0.0)) * std.simd.u32x8.splat(0x85EBCA77) + raw_bits(z + all(0.0)) * std.simd.u32x8.splat(0xC2B2AE3D)
+    from_bits((mixed(h) >> std.simd.u32x8.splat(9)) | std.simd.u32x8.splat(0x3F800000)) - all(1.0)
+}
+
+/// The slope at a corner of the noise's grid, along the way to the point.
+@overflow(wrap)
+@inline(always)
+fn slope(h0: simd<u32, 8>, x: simd<f32, 8>, y: simd<f32, 8>, z: simd<f32, 8>) -> simd<f32, 8> {
+    let h = (h0 ^ (h0 >> std.simd.u32x8.splat(15))) * std.simd.u32x8.splat(0x2C1B3C6D)
+    let h = h >> std.simd.u32x8.splat(27)
+    let four = std.simd.u32x8.splat(4)
+    let u = std.simd.f32x8.select((h & std.simd.u32x8.splat(8)) == std.simd.u32x8.splat(0), x, y)
+    let v = std.simd.f32x8.select((h & std.simd.u32x8.splat(12)) == std.simd.u32x8.splat(0), y, std.simd.f32x8.select((h & std.simd.u32x8.splat(13)) == std.simd.u32x8.splat(12), x, z))
+    let _ = four
+    from_bits(raw_bits(u) ^ (h << std.simd.u32x8.splat(31))) + from_bits(raw_bits(v) ^ ((h >> std.simd.u32x8.splat(1)) << std.simd.u32x8.splat(31)))
+}
+
+/// Smooth noise, about -1 to 1.
+@overflow(wrap)
+@inline(always)
+fn noise8(x: simd<f32, 8>, y: simd<f32, 8>, z: simd<f32, 8>) -> simd<f32, 8> {
+    let fx = floor8(x)
+    let fy = floor8(y)
+    let fz = floor8(z)
+    let x0 = x - fx
+    let y0 = y - fy
+    let z0 = z - fz
+    let one = all(1.0)
+    let hx = raw_bits(fx + all(MAGIC)) * std.simd.u32x8.splat(0x9E3779B1)
+    let hy = raw_bits(fy + all(MAGIC)) * std.simd.u32x8.splat(0x85EBCA77)
+    let hz = raw_bits(fz + all(MAGIC)) * std.simd.u32x8.splat(0xC2B2AE3D)
+    let hx1 = hx + std.simd.u32x8.splat(0x9E3779B1)
+    let hy1 = hy + std.simd.u32x8.splat(0x85EBCA77)
+    let hz1 = hz + std.simd.u32x8.splat(0xC2B2AE3D)
+    let u = x0 * x0 * x0 * (x0 * (x0 * all(6.0) - all(15.0)) + all(10.0))
+    let v = y0 * y0 * y0 * (y0 * (y0 * all(6.0) - all(15.0)) + all(10.0))
+    let w = z0 * z0 * z0 * (z0 * (z0 * all(6.0) - all(15.0)) + all(10.0))
+    let a = slope(hx + hy + hz, x0, y0, z0)
+    let b = slope(hx1 + hy + hz, x0 - one, y0, z0)
+    let c = slope(hx + hy1 + hz, x0, y0 - one, z0)
+    let d = slope(hx1 + hy1 + hz, x0 - one, y0 - one, z0)
+    let e = slope(hx + hy + hz1, x0, y0, z0 - one)
+    let f = slope(hx1 + hy + hz1, x0 - one, y0, z0 - one)
+    let g = slope(hx + hy1 + hz1, x0, y0 - one, z0 - one)
+    let h = slope(hx1 + hy1 + hz1, x0 - one, y0 - one, z0 - one)
+    let ab = a + (b - a) * u
+    let cd = c + (d - c) * u
+    let ef = e + (f - e) * u
+    let gh = g + (h - g) * u
+    let p = ab + (cd - ab) * v
+    let q = ef + (gh - ef) * v
+    p + (q - p) * w
+}
+
+/// The distance to the edge at eight places, counted from the middle of the picture, between the numbers there are.
+@overflow(wrap)
+fn field8(s: Field, px: [f32], x: simd<f32, 8>, y: simd<f32, 8>, past: f32) -> simd<f32, 8> {
+    if s.w < 2 || s.h < 2 || px.len < s.w * s.h { return all(-1.0e6) }
+    let xs = x + all((s.w - 1).to_f32() * 0.5f32)
+    let ys = y + all((s.h - 1).to_f32() * 0.5f32)
+    let u = std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(all((s.w - 1).to_f32() - 0.001f32), xs))
+    let v = std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(all((s.h - 1).to_f32() - 0.001f32), ys))
+    let fu = floor8(u)
+    let fv = floor8(v)
+    // A whole number plus the magic one has it in its lowest bits.
+    let ix = raw_bits(fu + all(MAGIC)) - raw_bits(all(MAGIC))
+    let iy = raw_bits(fv + all(MAGIC)) - raw_bits(all(MAGIC))
+    let at = std.simd.u32x8.to_array(iy * std.simd.u32x8.splat(s.w.to_u32()) + ix)
+    let a: [f32; 8] = [0.0f32; 8]
+    let b: [f32; 8] = [0.0f32; 8]
+    let c: [f32; 8] = [0.0f32; 8]
+    let d: [f32; 8] = [0.0f32; 8]
+    for i in 0..8u64 {
+        let k = at[i].to_u64()
+        let up = px[k..k + 2]
+        let low = px[k + s.w..k + s.w + 2]
+        a[i] = up[0]; b[i] = up[1]; c[i] = low[0]; d[i] = low[1]
+    }
+    let (a, b, c, d) = (std.simd.f32x8.from_array(a), std.simd.f32x8.from_array(b), std.simd.f32x8.from_array(c), std.simd.f32x8.from_array(d))
+    let k = u - fu
+    let top = a + (b - a) * k
+    let q = top + (c + (d - c) * k - top) * (v - fv)
+    if past == 0.0f32 { return q }
+    // What is left of the way to a place off the picture counts too.
+    let ox = xs - u
+    let oy = ys - v
+    q - std.simd.f32x8.sqrt(ox * ox + oy * oy) * all(past)
+}
+
+// ---------------------------------------------------------------- running
+
+@overflow(wrap)
+@inline(always)
+fn get(r: [f32], at: u32, mask: u32, i: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(r, at.to_u64() + (i & mask.to_u64())) }
+
+@overflow(wrap)
+@inline(always)
+fn via(mut r: [f32], s: Step, n: u64, f: simd<f32, 8> -> simd<f32, 8>) { let i: u64 = 0; while i < n { let v = f(get(r, s.a, s.am, i)); std.simd.f32x8.store_slice(v, mut r, s.out.to_u64() + i); i += 8 } }
+@overflow(wrap)
+@inline(always)
+fn two(mut r: [f32], s: Step, n: u64, f: (simd<f32, 8>, simd<f32, 8>) -> simd<f32, 8>) { let i: u64 = 0; while i < n { let v = f(get(r, s.a, s.am, i), get(r, s.b, s.bm, i)); std.simd.f32x8.store_slice(v, mut r, s.out.to_u64() + i); i += 8 } }
+@overflow(wrap)
+@inline(always)
+fn three(mut r: [f32], s: Step, n: u64, f: (simd<f32, 8>, simd<f32, 8>, simd<f32, 8>) -> simd<f32, 8>) { let i: u64 = 0; while i < n { let v = f(get(r, s.a, s.am, i), get(r, s.b, s.bm, i), get(r, s.c, s.cm, i)); std.simd.f32x8.store_slice(v, mut r, s.out.to_u64() + i); i += 8 } }
+
+@inline(always)
+fn yes(m: simd<bool, 8>) -> simd<f32, 8> { std.simd.f32x8.select(m, all(1.0), all(0.0)) }
+@inline(always)
+fn unit8(x: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(all(1.0), x)) }
+
+/// Runs the steps on the first `n` places, a multiple of 8.
+@overflow(wrap)
+fn run(code: [Step], mut r: [f32], n: u64, field: Field) {
+    let at: u64 = 0
+    // The loops that are open: where each starts and how often it went round.
+    let starts: [u64; 8] = [0u64; 8]
+    let rounds: [u64; 8] = [0u64; 8]
+    let deep: u64 = 0
+    while at < code.len {
+        let s = code[at]
+        at += 1
+        match s.op {
+            .Num => { let v = all(s.n.to_f32()); std.simd.f32x8.store_slice(v, mut r, s.out.to_u64()) }
+            .Same => via(mut r, s, n) { a => a }
+            .Add => two(mut r, s, n) { a, b => a + b }
+            .Sub => two(mut r, s, n) { a, b => a - b }
+            .Mul => two(mut r, s, n) { a, b => a * b }
+            .Div => two(mut r, s, n) { a, b => a / b }
+            .Mod => two(mut r, s, n) { a, b => a - b * floor8(a / b) }
+            .Neg => via(mut r, s, n) { a => all(0.0) - a }
+            .Less => two(mut r, s, n) { a, b => yes(a < b) }
+            .Upto => two(mut r, s, n) { a, b => yes(a <= b) }
+            .Equal => two(mut r, s, n) { a, b => yes(a == b) }
+            .And => two(mut r, s, n) { a, b => a * b }
+            .Or => two(mut r, s, n) { a, b => std.simd.f32x8.max(a, b) }
+            .Not => via(mut r, s, n) { a => all(1.0) - a }
+            .Pick => three(mut r, s, n) { a, b, c => std.simd.f32x8.select(a > all(0.0), b, c) }
+            .Min => two(mut r, s, n) { a, b => std.simd.f32x8.min(a, b) }
+            .Max => two(mut r, s, n) { a, b => std.simd.f32x8.max(a, b) }
+            .Abs => via(mut r, s, n) { a => abs8(a) }
+            .Floor => via(mut r, s, n) { a => floor8(a) }
+            .Round => via(mut r, s, n) { a => round8(a) }
+            .Fract => via(mut r, s, n) { a => a - floor8(a) }
+            .Sqrt => via(mut r, s, n) { a => std.simd.f32x8.sqrt(std.simd.f32x8.max(all(0.0), a)) }
+            .Sin => via(mut r, s, n) { a => sin8(a) }
+            .Cos => via(mut r, s, n) { a => cos8(a) }
+            .Atan => two(mut r, s, n) { a, b => atan8(a, b) }
+            .Exp => via(mut r, s, n) { a => exp8(a) }
+            .Log => via(mut r, s, n) { a => log8(a) }
+            .Pow => two(mut r, s, n) { a, b => std.simd.f32x8.select(a > all(0.0), exp8(b * log8(a)), all(0.0)) }
+            .Sign => via(mut r, s, n) { a => yes(a > all(0.0)) - yes(a < all(0.0)) }
+            .Mix => three(mut r, s, n) { a, b, c => a + (b - a) * c }
+            .Clamp => three(mut r, s, n) { a, b, c => std.simd.f32x8.max(b, std.simd.f32x8.min(c, a)) }
+            .Smooth => three(mut r, s, n) { a, b, c => let k = unit8((c - a) / (b - a)); k * k * (all(3.0) - all(2.0) * k) }
+            .Noise => three(mut r, s, n) { a, b, c => noise8(a, b, c) }
+            .Hash => three(mut r, s, n) { a, b, c => hash8(a, b, c) }
+            .Smin => three(mut r, s, n) { a, b, c => let h = std.simd.f32x8.max(all(0.0), c - abs8(a - b)) / c; std.simd.f32x8.min(a, b) - h * h * c * all(0.25) }
+            .Swell => { let i: u64 = 0; while i < n { let v = std.simd.f32x8.sqrt(std.simd.f32x8.max(all(0.0), field8(field, field.high.view_of(), get(r, s.a, s.am, i), get(r, s.b, s.bm, i), 0.0))); std.simd.f32x8.store_slice(v, mut r, s.out.to_u64() + i); i += 8 } }
+            .Shape => { let i: u64 = 0; while i < n { let v = field8(field, field.px.view_of(), get(r, s.a, s.am, i), get(r, s.b, s.bm, i), 1.0); std.simd.f32x8.store_slice(v, mut r, s.out.to_u64() + i); i += 8 } }
+            .For => {
+                starts[deep] = at
+                rounds[deep] = 0
+                deep += 1
+                std.simd.f32x8.store_slice(all(0.0), mut r, s.out.to_u64())
+            }
+            .End => {
+                let k = deep - 1
+                rounds[k] += 1
+                if rounds[k] < s.n.to_u64() { at = starts[k]; std.simd.f32x8.store_slice(all(rounds[k].to_f32()), mut r, s.out.to_u64()) } else { deep = k }
+            }
+            .Break => {
+                // When all of them are done: the next steps keep what the loop leaves behind, then on to its end.
+                let done = true
+                let i: u64 = 0
+                while i < n && done { if !std.simd.boolx8.all(get(r, s.a, s.am, i) > all(0.0)) { done = false }; i += 8 }
+                let more = s.n.to_u64()
+                if done {
+                    for k in 0..more { let q = code[at + k]; via(mut r, q, n) { a => a } }
+                    let open: u64 = 1
+                    at += more
+                    while open > 0 { let q = code[at]; if q.op == .For { open += 1 }; if q.op == .End { open -= 1 }; at += 1 }
+                    deep -= 1
+                } else { at += more }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- reading
+
+fn letter(c: u8) -> bool { (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 }
+fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+fn tokens(s: str) -> Vec<Tok> fails { BadFormula } {
+    let out: Vec<Tok> = []
+    let b: [u8] = s
+    let i: u64 = 0
+    let line: u64 = 1
+    let deep: u64 = 0
+    while i < b.len {
+        let c = b[i]
+        if c == 10 || c == 59 {
+            // A line goes on inside brackets and after a sign.
+            let going = deep > 0 || (out.len() > 0 && out[out.len() - 1].kind == 2 && !(out[out.len() - 1].s == ")" || out[out.len() - 1].s == "}" || out[out.len() - 1].s == ";"))
+            if !going && out.len() > 0 { out.push(Tok { kind: 2, s: ";", v: 0.0, line }) }
+            if c == 10 { line += 1 }
+            i += 1
+            continue
+        }
+        if c <= 32 { i += 1; continue }
+        if c == 47 && i + 1 < b.len && b[i + 1] == 47 { while i < b.len && b[i] != 10 { i += 1 }; continue }
+        let from = i
+        if digit(c) || (c == 46 && i + 1 < b.len && digit(b[i + 1])) {
+            while i < b.len && (digit(b[i]) || b[i] == 46) { i += 1 }
+            if i + 1 < b.len && (b[i] == 101 || b[i] == 69) && (digit(b[i + 1]) || ((b[i + 1] == 45 || b[i + 1] == 43) && i + 2 < b.len && digit(b[i + 2]))) { i += 2; while i < b.len && digit(b[i]) { i += 1 } }
+            let word: str = s[from..i].clone()
+            let v = try { number(word, "formula")? } catch { _ => fail BadFormula { line, why: "\"$word\" is not a number" } }
+            out.push(Tok { kind: 0, s: word, v, line })
+            continue
+        }
+        if letter(c) {
+            while i < b.len && (letter(b[i]) || digit(b[i])) { i += 1 }
+            out.push(Tok { kind: 1, s: s[from..i].clone(), v: 0.0, line })
+            continue
+        }
+        let pair = if i + 1 < b.len { s[i..s.floor_char_boundary(i + 2)].clone() } else { "" }
+        if pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "<=" || pair == ">=" || pair == "==" || pair == "!=" || pair == "&&" || pair == "||" { out.push(Tok { kind: 2, s: pair, v: 0.0, line }); i += 2; continue }
+        let known = "+-*/%^()=<>!?:,{}"
+        let sign = s[i..s.floor_char_boundary(i + 1)].clone()
+        if c > 126 || !known.contains(sign) { fail BadFormula { line, why: "does not know the sign \"${if c > 126 { "?" } else { sign }}\"" } }
+        if c == 40 { deep += 1 }
+        if c == 41 && deep > 0 { deep -= 1 }
+        out.push(Tok { kind: 2, s: sign, v: 0.0, line })
+        i += 1
+    }
+    out.push(Tok { kind: 2, s: ";", v: 0.0, line })
+    out
+}
+
+/// What is known while a formula is read.
+struct Maker { toks: Vec<Tok>, at: u64, vars: Vec<Bound>, known: Vec<Known>, raw: Vec<Raw>, when: Vec<u8>, flat: Vec<bool>, seen: Map<u64, u32>, deep: u64, loops: Vec<Round>, answer: Option<u32>, shape: bool, swell: bool }
+/// A loop that is being read: the names it changes, each with the value that carries them from one round to the next. `below` is how many functions were open where it starts.
+struct Round { names: Vec<str>, vals: Vec<u32> }
+
+const FUNCTIONS: [str; 33] = ["sin", "cos", "tan", "atan", "exp", "log", "pow", "sqrt", "abs", "sign", "floor", "round", "fract", "min", "max", "mix", "clamp", "sat", "smooth", "step", "mod", "length", "noise", "fbm", "hash", "smin", "smax", "shape", "swell", "ease", "pulse", "dot", "tri"]
+
+fn Maker.value(mut m: Maker, when: u8) -> u32 { m.when.push(when); m.flat.push(when < 2); (m.when.len() - 1).to_u32() }
+
+@overflow(wrap)
+fn Maker.put(mut m: Maker, op: Op, a: u32, b: u32, c: u32, n: f64) -> u32 {
+    let key = op_code(op) | (a.to_u64() << 8) | (b.to_u64() << 24) | (c.to_u64() << 40)
+    if op != .Num { if m.seen.lookup(key) is .Some(v) { return v } }
+    let when = m.when[a.to_u64()] | m.when[b.to_u64()] | m.when[c.to_u64()]
+    let out = m.value(if op == .Num { 0 } else { when })
+    m.raw.push(Raw { op, a, b, c, out, n, when: if op == .Num { 0 } else { when } })
+    if op != .Num { m.seen.insert(key, out) }
+    out
+}
+fn op_code(op: Op) -> u64 {
+    let k: u64 = 0
+    for q in [Op.Same, .Add, .Sub, .Mul, .Div, .Mod, .Neg, .Less, .Upto, .Equal, .And, .Or, .Not, .Pick, .Min, .Max, .Abs, .Floor, .Round, .Fract, .Sqrt, .Sin, .Cos, .Atan, .Exp, .Log, .Pow, .Sign, .Mix, .Clamp, .Smooth, .Noise, .Hash, .Smin, .Shape, .Swell] { k += 1; if q == op { return k } }
+    0
+}
+fn Maker.num(mut m: Maker, x: f64) -> u32 {
+    for r in m.raw { if r.op == .Num && r.n == x && r.when == 0 { return r.out } }
+    m.put(.Num, 0, 0, 0, x)
+}
+fn Maker.literal(m: Maker, v: u32) -> Option<f64> { for r in m.raw { if r.op == .Num && r.out == v { return .Some(r.n) } }; .None }
+
+fn Maker.no(m: Maker, why: str) -> BadFormula { BadFormula { line: m.toks[std.num.min(m.at, m.toks.len() - 1)].line, why: why.clone() } }
+fn Maker.peek(m: Maker, s: str) -> bool { m.at < m.toks.len() && m.toks[m.at].kind == 2 && m.toks[m.at].s == s }
+fn Maker.take(mut m: Maker, s: str) -> bool { if m.peek(s) { m.at += 1; true } else { false } }
+fn Maker.want(mut m: Maker, s: str) fails { BadFormula } { if !m.take(s) { fail m.no(if m.at >= m.toks.len() { "ends too soon: \"$s\" is missing" } else if m.toks[m.at].s == ";" { "\"$s\" is missing at the end of the line" } else { "expected \"$s\" before \"${m.toks[m.at].s}\"" }) } }
+fn Maker.word(m: Maker, s: str) -> bool { m.at < m.toks.len() && m.toks[m.at].kind == 1 && m.toks[m.at].s == s }
+
+fn Maker.look(m: Maker, name: str) -> Option<u32> { let i = m.vars.len(); while i > 0 { i -= 1; if m.vars[i].name == name { return .Some(m.vars[i].v) } }; .None }
+fn Maker.set(mut m: Maker, name: str, v: u32) { let i = m.vars.len(); while i > 0 { i -= 1; if m.vars[i].name == name { m.vars[i].v = v; return } }; m.vars.push(Bound { name: name.clone(), v }) }
+
+fn Maker.expr(mut m: Maker) -> u32 fails { BadFormula } {
+    let c = m.either()?
+    if !m.take("?") { return c }
+    let a = m.expr()?
+    m.want(":")?
+    let b = m.expr()?
+    m.put(.Pick, c, a, b, 0.0)
+}
+fn Maker.either(mut m: Maker) -> u32 fails { BadFormula } { let a = m.both()?; while m.take("||") { let b = m.both()?; a = m.put(.Or, a, b, 0, 0.0) }; a }
+fn Maker.both(mut m: Maker) -> u32 fails { BadFormula } { let a = m.compare()?; while m.take("&&") { let b = m.compare()?; a = m.put(.And, a, b, 0, 0.0) }; a }
+fn Maker.compare(mut m: Maker) -> u32 fails { BadFormula } {
+    let a = m.sum()?
+    if m.take("<") { let b = m.sum()?; return m.put(.Less, a, b, 0, 0.0) }
+    if m.take(">") { let b = m.sum()?; return m.put(.Less, b, a, 0, 0.0) }
+    if m.take("<=") { let b = m.sum()?; return m.put(.Upto, a, b, 0, 0.0) }
+    if m.take(">=") { let b = m.sum()?; return m.put(.Upto, b, a, 0, 0.0) }
+    if m.take("==") { let b = m.sum()?; return m.put(.Equal, a, b, 0, 0.0) }
+    if m.take("!=") { let b = m.sum()?; let e = m.put(.Equal, a, b, 0, 0.0); return m.put(.Not, e, 0, 0, 0.0) }
+    a
+}
+fn Maker.sum(mut m: Maker) -> u32 fails { BadFormula } {
+    let a = m.times()?
+    loop () {
+        if m.take("+") { let b = m.times()?; a = m.put(.Add, a, b, 0, 0.0) } else if m.take("-") { let b = m.times()?; a = m.put(.Sub, a, b, 0, 0.0) } else { break a }
+        continue()
+    }
+}
+fn Maker.times(mut m: Maker) -> u32 fails { BadFormula } {
+    let a = m.minus()?
+    loop () {
+        if m.take("*") { let b = m.minus()?; a = m.put(.Mul, a, b, 0, 0.0) } else if m.take("/") { let b = m.minus()?; a = m.put(.Div, a, b, 0, 0.0) } else if m.take("%") { let b = m.minus()?; a = m.put(.Mod, a, b, 0, 0.0) } else { break a }
+        continue()
+    }
+}
+fn Maker.minus(mut m: Maker) -> u32 fails { BadFormula } {
+    if m.take("-") { let a = m.minus()?; if m.literal(a) is .Some(x) { return m.num(0.0 - x) }; return m.put(.Neg, a, 0, 0, 0.0) }
+    if m.take("!") { let a = m.minus()?; return m.put(.Not, a, 0, 0, 0.0) }
+    let a = m.atom()?
+    if m.take("^") { let b = m.minus()?; return m.power(a, b) }
+    a
+}
+fn Maker.power(mut m: Maker, a: u32, b: u32) -> u32 {
+    if m.literal(b) is .Some(x) {
+        if x == 0.5 { return m.put(.Sqrt, a, 0, 0, 0.0) }
+        if x == 2.0 { return m.put(.Mul, a, a, 0, 0.0) }
+        if x == 3.0 { let q = m.put(.Mul, a, a, 0, 0.0); return m.put(.Mul, q, a, 0, 0.0) }
+        if x == 4.0 { let q = m.put(.Mul, a, a, 0, 0.0); return m.put(.Mul, q, q, 0, 0.0) }
+    }
+    m.put(.Pow, a, b, 0, 0.0)
+}
+fn Maker.atom(mut m: Maker) -> u32 fails { BadFormula } {
+    if m.at >= m.toks.len() { fail m.no("ends too soon") }
+    if m.take("(") { let a = m.expr()?; m.want(")")?; return a }
+    let k = m.toks[m.at].kind
+    if k == 0 { let x = m.toks[m.at].v; m.at += 1; return m.num(x) }
+    if k != 1 { fail m.no(if m.toks[m.at].s == ";" { "the line ends where a number or a name should be" } else { "expected a number or a name before \"${m.toks[m.at].s}\"" }) }
+    let name = m.toks[m.at].s.clone()
+    m.at += 1
+    if m.take("(") {
+        let args: Vec<u32> = []
+        if !m.peek(")") { args.push(m.expr()?); while m.take(",") { args.push(m.expr()?) } }
+        m.want(")")?
+        return m.call(name, args)?
+    }
+    if name == "pi" { return m.num(std.f64.PI) }
+    if name == "tau" { return m.num(2.0 * std.f64.PI) }
+    match m.look(name) {
+        .Some(v) => v
+        .None => { let names: Vec<str> = []; for v in m.vars { names.push(v.name.clone()) }; m.at -= 1; fail m.no("nothing is called \"$name\" yet.${guess(name, names.view_of())}") }
+    }
+}
+
+fn Maker.call(mut m: Maker, name: str, args: Vec<u32>) -> u32 fails { BadFormula } {
+    let n = args.len()
+    let i = m.known.len()
+    while i > 0 {
+        i -= 1
+        if m.known[i].name != name { continue }
+        if m.known[i].args.len() != n { fail m.no("\"$name\" takes ${m.known[i].args.len()} numbers, not $n") }
+        if m.deep > 12 { fail m.no("\"$name\" calls itself, and that has no end here") }
+        // The body is read again here, with its names standing for what was given. What it sets is gone afterwards.
+        let back = m.at
+        let vars = m.vars.clone()
+        let loops = std.mem.replace(mut m.loops, [])
+        for j in 0..n { m.vars.push(Bound { name: m.known[i].args[j].clone(), v: args[j] }) }
+        m.at = m.known[i].at
+        let block = m.known[i].block
+        m.deep += 1
+        let v = if block {
+            m.answer = .None
+            m.lines(true)?
+            let a = m.answer
+            m.answer = .None
+            match a { .Some(v) => v, .None => fail m.no("\"$name\" has no \"return\"") }
+        } else { m.expr()? }
+        m.deep -= 1
+        m.at = back
+        m.vars = move vars
+        m.loops = move loops
+        return v
+    }
+    let low: u64 = 1
+    let high: u64 = 1
+    match takes(name) { 2 => { low = 2; high = 2 }, 3 => { low = 3; high = 3 }, 4 => { low = 1; high = 3 }, 5 => { low = 2; high = 3 }, 6 => { low = 2; high = 4 }, 7 => { low = 2; high = 8 }, 1 => {}, _ => fail m.no("no function is called \"$name\".${guess(name, FUNCTIONS)} Functions: ${quoted(FUNCTIONS)}") }
+    if n < low || n > high { fail m.no("\"$name\" takes ${if low == high { "$low" } else { "$low to $high" }} numbers, not $n") }
+    let a = args[0]
+    let b = if n > 1 { args[1] } else { m.num(0.0) }
+    let c = if n > 2 { args[2] } else { m.num(0.0) }
+    if name == "sin" { return m.put(.Sin, a, 0, 0, 0.0) }
+    if name == "cos" { return m.put(.Cos, a, 0, 0, 0.0) }
+    if name == "tan" { let s = m.put(.Sin, a, 0, 0, 0.0); let q = m.put(.Cos, a, 0, 0, 0.0); return m.put(.Div, s, q, 0, 0.0) }
+    if name == "atan" { return m.put(.Atan, a, b, 0, 0.0) }
+    if name == "exp" { return m.put(.Exp, a, 0, 0, 0.0) }
+    if name == "log" { return m.put(.Log, a, 0, 0, 0.0) }
+    if name == "pow" { return m.power(a, b) }
+    if name == "sqrt" { return m.put(.Sqrt, a, 0, 0, 0.0) }
+    if name == "abs" { return m.put(.Abs, a, 0, 0, 0.0) }
+    if name == "sign" { return m.put(.Sign, a, 0, 0, 0.0) }
+    if name == "floor" { return m.put(.Floor, a, 0, 0, 0.0) }
+    if name == "round" { return m.put(.Round, a, 0, 0, 0.0) }
+    if name == "fract" { return m.put(.Fract, a, 0, 0, 0.0) }
+    if name == "min" || name == "max" { let v = a; for i in 1..n { v = m.put(if name == "min" { .Min } else { .Max }, v, args[i], 0, 0.0) }; return v }
+    if name == "mix" { return m.put(.Mix, a, b, c, 0.0) }
+    if name == "clamp" { return m.put(.Clamp, a, b, c, 0.0) }
+    if name == "sat" { let lo = m.num(0.0); let hi = m.num(1.0); return m.put(.Clamp, a, lo, hi, 0.0) }
+    if name == "smooth" { return m.put(.Smooth, a, b, c, 0.0) }
+    if name == "step" { return m.put(.Upto, a, b, 0, 0.0) }
+    if name == "mod" { return m.put(.Mod, a, b, 0, 0.0) }
+    if name == "length" { let s = m.put(.Mul, a, a, 0, 0.0); let q = m.put(.Mul, b, b, 0, 0.0); s = m.put(.Add, s, q, 0, 0.0); if n > 2 { let q = m.put(.Mul, c, c, 0, 0.0); s = m.put(.Add, s, q, 0, 0.0) }; return m.put(.Sqrt, s, 0, 0, 0.0) }
+    if name == "dot" { if n != 6 { fail m.no("\"dot\" takes 6 numbers: x, y, z of one arrow and of the other") }; let x = m.put(.Mul, a, args[3], 0, 0.0); let y = m.put(.Mul, b, args[4], 0, 0.0); let z = m.put(.Mul, c, args[5], 0, 0.0); x = m.put(.Add, x, y, 0, 0.0); return m.put(.Add, x, z, 0, 0.0) }
+    if name == "noise" { return m.put(.Noise, a, b, c, 0.0) }
+    if name == "hash" { return m.put(.Hash, a, b, c, 0.0) }
+    if name == "smin" { return m.put(.Smin, a, b, c, 0.0) }
+    if name == "smax" { let x = m.put(.Neg, a, 0, 0, 0.0); let y = m.put(.Neg, b, 0, 0, 0.0); let s = m.put(.Smin, x, y, c, 0.0); return m.put(.Neg, s, 0, 0, 0.0) }
+    if name == "shape" { m.shape = true; return m.put(.Shape, a, b, 0, 0.0) }
+    if name == "swell" { m.shape = true; m.swell = true; return m.put(.Swell, a, b, 0, 0.0) }
+    if name == "ease" { let lo = m.num(0.0); let hi = m.num(1.0); return m.put(.Smooth, lo, hi, a, 0.0) }
+    // A bump of height 1 at 0 that is gone at `b`.
+    if name == "pulse" { let q = m.put(.Div, a, b, 0, 0.0); let s = m.put(.Mul, q, q, 0, 0.0); let e = m.put(.Neg, s, 0, 0, 0.0); let k = m.num(4.0); e = m.put(.Mul, e, k, 0, 0.0); return m.put(.Exp, e, 0, 0, 0.0) }
+    // Up and down in straight lines, once for every whole number, from 0 to 1.
+    if name == "tri" { let f = m.put(.Fract, a, 0, 0, 0.0); let two = m.num(2.0); let one = m.num(1.0); let q = m.put(.Mul, f, two, 0, 0.0); q = m.put(.Sub, q, one, 0, 0.0); q = m.put(.Abs, q, 0, 0, 0.0); return m.put(.Sub, one, q, 0, 0.0) }
+    // Noise on noise, each layer half as large and half as strong as the one before.
+    let times: u64 = 4
+    if n > 3 { match m.literal(args[3]) { .Some(x) => { times = std.f64.max(1.0, std.f64.min(8.0, x)).to_u64() }, .None => fail m.no("the 4th number of \"fbm\" is how many layers: write it out, 1 to 8") } }
+    let total = m.num(0.0)
+    let size = 1.0
+    let much = 0.5
+    for i in 0..times {
+        let k = m.num(size)
+        let off = m.num(i.to_f64() * 17.3)
+        let x = m.put(.Mul, a, k, 0, 0.0)
+        let y = m.put(.Mul, b, k, 0, 0.0)
+        let z = m.put(.Mul, c, k, 0, 0.0)
+        x = m.put(.Add, x, off, 0, 0.0)
+        y = m.put(.Add, y, off, 0, 0.0)
+        let v = m.put(.Noise, x, y, z, 0.0)
+        let a = m.num(much)
+        v = m.put(.Mul, v, a, 0, 0.0)
+        total = if i == 0 { v } else { m.put(.Add, total, v, 0, 0.0) }
+        size *= 2.03
+        much *= 0.5
+    }
+    total
+}
+
+/// How many numbers a function takes, as a kind; 0 when there is none.
+fn takes(s: str) -> u64 {
+    if named(["sin", "cos", "tan", "exp", "log", "sqrt", "abs", "sign", "floor", "round", "fract", "sat", "ease", "tri"], s) { return 1 }
+    if named(["atan", "pow", "step", "mod", "shape", "swell", "pulse"], s) { return 2 }
+    if named(["mix", "clamp", "smooth", "smin", "smax"], s) { return 3 }
+    if named(["noise", "hash"], s) { return 4 }
+    if s == "length" { return 5 }
+    if s == "fbm" { return 6 }
+    if named(["min", "max", "dot"], s) { return 7 }
+    0
+}
+
+/// The names that the lines from here to the closing bracket set.
+fn Maker.changed(m: Maker) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = m.at
+    let open: u64 = 1
+    while i + 1 < m.toks.len() && open > 0 {
+        if m.toks[i].kind == 2 && m.toks[i].s == "{" { open += 1 }
+        if m.toks[i].kind == 2 && m.toks[i].s == "}" { open -= 1 }
+        let next = m.toks[i + 1].s.clone()
+        if m.toks[i].kind == 1 && m.toks[i + 1].kind == 2 && (next == "=" || next == "+=" || next == "-=" || next == "*=" || next == "/=") && !named(out.view_of(), m.toks[i].s) { out.push(m.toks[i].s.clone()) }
+        i += 1
+    }
+    out
+}
+
+/// Keeps the new values of the names a loop changes, for its next round.
+fn Maker.carry(mut m: Maker) -> u64 {
+    let at = m.loops.len() - 1
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    for i in 0..m.loops[at].names.len() {
+        let was = m.loops[at].vals[i]
+        let now = match m.look(m.loops[at].names[i]) { .Some(v) => v, .None => was }
+        if now == was { continue }
+        // Two names that swap: the first copy must not spoil the second.
+        if m.loops[at].vals.contains(now) { let t = m.value(3); m.raw.push(Raw { op: .Same, a: now, b: now, c: now, out: t, n: 0.0, when: 3 }); now = t }
+        from.push(now)
+        to.push(was)
+    }
+    let extra: u64 = 0
+    for i in 0..from.len() { m.raw.push(Raw { op: .Same, a: from[i], b: from[i], c: from[i], out: to[i], n: 0.0, when: 3 }); extra += 1 }
+    extra
+}
+
+fn Maker.lines(mut m: Maker, inside: bool) fails { BadFormula } {
+    loop () {
+        if m.at >= m.toks.len() { if inside { fail m.no("ends too soon: \"}\" is missing") }; return }
+        if m.take(";") { continue() }
+        if m.take("}") { if inside { return }; m.at -= 1; fail m.no("a \"}\" too many") }
+        if m.toks[m.at].kind != 1 { fail m.no("expected a name, like x = 3, before \"${m.toks[m.at].s}\"") }
+        let name = m.toks[m.at].s.clone()
+        if name == "return" {
+            if m.deep == 0 { fail m.no("\"return\" only works in a function") }
+            m.at += 1
+            let v = m.expr()?
+            m.answer = .Some(v)
+            let open: u64 = 1
+            while m.at < m.toks.len() && open > 0 { if m.peek("{") { open += 1 }; if m.peek("}") { open -= 1 }; m.at += 1 }
+            return
+        }
+        if name == "break" {
+            if m.loops.len() == 0 { fail m.no("\"break if\" only works in a loop") }
+            m.at += 1
+            if !m.word("if") { fail m.no("\"break\" needs a reason, like break if d < 1") }
+            m.at += 1
+            let v = m.expr()?
+            let at = m.raw.len()
+            m.raw.push(Raw { op: .Break, a: v, b: v, c: v, out: v, n: 0.0, when: 3 })
+            m.carry()
+            // The copies that a swap needs count too.
+            m.raw[at].n = (m.raw.len() - at - 1).to_f64()
+            continue()
+        }
+        if name == "for" {
+            m.at += 1
+            if m.toks[m.at].kind != 1 { fail m.no("expected a name after \"for\", like for k in 5 {") }
+            let count = m.toks[m.at].s.clone()
+            m.at += 1
+            if !m.word("in") { fail m.no("expected \"in\", like for k in 5 {") }
+            m.at += 1
+            if m.toks[m.at].kind != 0 || m.toks[m.at].v < 1.0 || m.toks[m.at].v > 1000.0 { fail m.no("a loop goes round a fixed number of times, 1 to 1000: write it out") }
+            let times = std.f64.floor(m.toks[m.at].v)
+            m.at += 1
+            m.want("{")?
+            if m.loops.len() >= 6 { fail m.no("too many loops inside each other") }
+            let q = Round { names: [], vals: [] }
+            let names = m.changed()
+            let first = m.raw.len()
+            for w in names { if m.look(w) is .Some(v) { let c = m.value(3); m.raw.push(Raw { op: .Same, a: v, b: v, c: v, out: c, n: 0.0, when: 3 }); q.names.push(w.clone()); q.vals.push(c) } }
+            for i in 0..q.names.len() { m.set(q.names[i], q.vals[i]) }
+            m.loops.push(move q)
+            let had = m.vars.len()
+            let turn = m.value(3)
+            m.flat[turn.to_u64()] = true
+            m.vars.push(Bound { name: count.clone(), v: turn })
+            m.raw.push(Raw { op: .For, a: 0, b: 0, c: 0, out: turn, n: times, when: 3 })
+            m.seen.clear()
+            m.lines(true)?
+            m.carry()
+            m.raw.push(Raw { op: .End, a: 0, b: 0, c: 0, out: turn, n: times, when: 3 })
+            m.seen.clear()
+            // What was first named inside is gone; the rest keeps what the last round left.
+            m.vars.truncate(had)
+            let done = try { m.loops.pop()? } catch { _ => Round { names: [], vals: [] } }
+            for i in 0..done.names.len() { m.set(done.names[i], done.vals[i]) }
+            // All of a loop runs together: it depends on whatever any of it depends on.
+            let when: u8 = 0
+            for i in first..m.raw.len() { let r = m.raw[i]; for v in [r.a, r.b, r.c] { let mine = false; for j in first..m.raw.len() { if m.raw[j].out == v && m.raw[j].op != .Num && m.raw[j].op != .Break { mine = true; break } }; if !mine { when |= m.when[v.to_u64()] } } }
+            for i in first..m.raw.len() { if m.raw[i].op == .Num { continue }; m.raw[i].when = when; if m.raw[i].op != .Break { let o = m.raw[i].out.to_u64(); m.when[o] = when; m.flat[o] = when < 2 || o == turn.to_u64() } }
+            continue()
+        }
+        m.at += 1
+        if m.take("(") {
+            let args: Vec<str> = []
+            while m.at < m.toks.len() && m.toks[m.at].kind == 1 { args.push(m.toks[m.at].s.clone()); m.at += 1; if !m.take(",") { break } }
+            m.want(")")?
+            if named(FUNCTIONS, name) { fail m.no("\"$name\" is a function already: choose another name") }
+            let block = m.take("{")
+            if !block { m.want("=")? }
+            m.known.push(Known { name: name.clone(), args: move args, at: m.at, block })
+            if block { let open: u64 = 1; while m.at < m.toks.len() && open > 0 { if m.peek("{") { open += 1 }; if m.peek("}") { open -= 1 }; m.at += 1 } } else { while m.at < m.toks.len() && !m.peek(";") { m.at += 1 } }
+            continue()
+        }
+        if named(["pi", "tau"], name) { fail m.no("\"$name\" has its value already: choose another name") }
+        let sign = if m.at < m.toks.len() { m.toks[m.at].s.clone() } else { ";" }
+        if !(sign == "=" || sign == "+=" || sign == "-=" || sign == "*=" || sign == "/=") { fail m.no("expected \"=\" after \"$name\"") }
+        m.at += 1
+        let v = m.expr()?
+        if sign != "=" {
+            let .Some(was) = m.look(name) else { fail m.no("nothing is called \"$name\" yet, so \"$sign\" has nothing to change") }
+            v = m.put(if sign == "+=" { .Add } else if sign == "-=" { .Sub } else if sign == "*=" { .Mul } else { .Div }, was, v, 0, 0.0)
+        }
+        m.set(name, v)
+        if !(m.peek(";") || m.peek("}")) { fail m.no("does not know what to do with \"${m.toks[m.at].s}\" here") }
+        continue()
+    }
+}
+
+/// Finds a place for every value of a program: `spot[v]` is where it is, or -1. Values that nothing needs any more leave theirs to others.
+fn places(code: Vec<Raw>, mut spot: Vec<i64>, flat: Vec<bool>, from: u64, stay: Vec<u32>) -> u64 {
+    let last: Vec<u64> = Vec.filled<u64>(spot.len(), 0)
+    let born: Vec<u64> = Vec.filled<u64>(spot.len(), NOTHING)
+    let open: Vec<(u64, u64)> = []
+    let loops: Vec<(u64, u64)> = []
+    for i in 0..code.len() {
+        if code[i].op == .For { open.push((i, 0)) }
+        if code[i].op == .End { let q = try { open.pop()? } catch { _ => (0u64, 0u64) }; loops.push((q.0, i)) }
+    }
+    for i in 0..code.len() { let o = code[i].out.to_u64(); if born[o] == NOTHING { born[o] = i } }
+    for i in 0..code.len() {
+        for v in [code[i].a, code[i].b, code[i].c, code[i].out] {
+            let k = v.to_u64()
+            last[k] = std.num.max(last[k], i)
+            // What was there before a loop is needed until its last round.
+            for q in loops { if i > q.0 && i <= q.1 && born[k] != NOTHING && born[k] < q.0 { last[k] = std.num.max(last[k], q.1) } }
+        }
+    }
+    for v in stay { last[v.to_u64()] = NOTHING }
+    let free: Vec<i64> = []
+    let top = from
+    let dead: Vec<Vec<u64>> = []
+    for _ in 0..code.len() { dead.push([]) }
+    for v in 0..spot.len() { if born[v] != NOTHING && last[v] < code.len() { dead[last[v]].push(v) } }
+    for i in 0..code.len() {
+        let o = code[i].out.to_u64()
+        for v in dead[i] { if spot[v] >= 0 && !flat[v] && v != o { free.push(spot[v]) } }
+        if spot[o] < 0 && code[i].op != .Break {
+            if flat[o] { spot[o] = top.to_i64(); top += 8 } else if free.len() > 0 { spot[o] = try { free.pop()? } catch { _ => 0i64 } } else { spot[o] = top.to_i64(); top += BLOCK }
+        }
+        // Never read again: its place is free after this step.
+        for v in dead[i] { if v == o && !flat[v] && spot[v] >= 0 { free.push(spot[v]) } }
+    }
+    top
+}
+
+/// The steps of a program that `need` asks for. A break knows how many steps after it save what the loop leaves behind.
+fn picked(code: Vec<Raw>, need: Vec<bool>) -> Vec<Raw> {
+    let out: Vec<Raw> = []
+    for i in 0..code.len() {
+        let r = code[i]
+        if !(r.op == .For || r.op == .End || r.op == .Break || need[r.out.to_u64()]) { continue }
+        out.push(r)
+        if r.op == .Break { let n: u64 = 0; for j in i + 1..std.num.min(code.len(), i + 1 + r.n.to_u64()) { if need[code[j].out.to_u64()] { n += 1 } }; let last = out.len() - 1; out[last].n = n.to_f64() }
+    }
+    out
+}
+
+/// Marks everything that the marked values are worked out from.
+fn trace(code: Vec<Raw>, mut need: Vec<bool>) {
+    let again = true
+    while again {
+        again = false
+        let i = code.len()
+        while i > 0 {
+            i -= 1
+            let r = code[i]
+            let must = r.op == .For || r.op == .End || r.op == .Break || need[r.out.to_u64()]
+            if must { for v in [r.a, r.b, r.c] { if !need[v.to_u64()] { need[v.to_u64()] = true; again = true } } }
+        }
+    }
+}
+
+fn placed(code: Vec<Raw>, spot: Vec<i64>, flat: Vec<bool>) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for r in code {
+        let at: [u32; 3] = [0u32; 3]
+        let mask: [u32; 3] = [0u32; 3]
+        let all = [r.a, r.b, r.c]
+        for k in 0..3u64 { let v = all[k].to_u64(); at[k] = std.num.max(0i64, spot[v]).to_u64().to_u32(); mask[k] = if flat[v] { 0 } else { 0xFFFFFFFF } }
+        out.push(Step { op: r.op, a: at[0], b: at[1], c: at[2], am: mask[0], bm: mask[1], cm: mask[2], out: std.num.max(0i64, spot[r.out.to_u64()]).to_u64().to_u32(), n: r.n })
+    }
+    out
+}
+
+/// Reads a formula. `timed` are the names that change with the time only, `own` those every point has its own of, `wanted` those that are asked for afterwards.
+/// `keep` works out what never changes once; without it all that differs from point to point is worked out in every frame.
+pub fn Formula.read(text: str, timed: [str], own: [str], wanted: [str], keep: bool) -> Formula fails { BadFormula } {
+    let m = Maker { toks: tokens(text)?, at: 0, vars: [], known: [], raw: [], when: [], flat: [], seen: Map.new<u64, u32>(), deep: 0, loops: [], answer: .None, shape: false, swell: false }
+    let zero = m.value(0)
+    m.raw.push(Raw { op: .Num, a: zero, b: zero, c: zero, out: zero, n: 0.0, when: 0 })
+    let f = Formula.none()
+    for w in timed { let v = m.value(1); m.vars.push(Bound { name: w.clone(), v }); f.inputs.push(Bound { name: w.clone(), v }) }
+    for w in own { let v = m.value(if keep { 2 } else { 3 }); m.vars.push(Bound { name: w.clone(), v }); f.inputs.push(Bound { name: w.clone(), v }) }
+    m.lines(false)?
+    f.shape = m.shape
+    f.swell = m.swell
+    let outs: Vec<u32> = []
+    for w in wanted {
+        // A name that was given and never set is not an answer, except where asking for it makes sense.
+        if m.look(w) is .Some(v) { f.outputs.push(Bound { name: w.clone(), v }); outs.push(v) }
+    }
+    // Only what something asked for needs.
+    let need: Vec<bool> = Vec.filled<bool>(m.when.len(), false)
+    for v in outs { need[v.to_u64()] = true }
+    trace(m.raw, mut need)
+    let slow: Vec<Raw> = []
+    let once: Vec<Raw> = []
+    let each: Vec<Raw> = []
+    for r in picked(m.raw, need) { if r.when < 2 { slow.push(r) } else if r.when == 2 { once.push(r) } else { each.push(r) } }
+    f.still = true
+    for v in outs { if m.when[v.to_u64()] & 1 == 1 { f.still = false } }
+    for i in 0..m.when.len() { m.flat[i] = m.flat[i] || m.when[i] < 2 }
+    // The values that are the same for all come first, with eight places each.
+    let spot: Vec<i64> = Vec.filled<i64>(m.when.len(), -1)
+    let top: u64 = 0
+    for v in 0..m.when.len() { if m.when[v] < 2 { spot[v] = top.to_i64(); top += 8 } }
+    f.slow = placed(slow, spot, m.flat)
+    // What the points work out once and need later.
+    let later: Vec<u32> = []
+    for r in each { for v in [r.a, r.b, r.c] { if m.when[v.to_u64()] == 2 && !later.contains(v) { later.push(v) } } }
+    for v in outs { if m.when[v.to_u64()] == 2 && !later.contains(v) { later.push(v) } }
+    let own_vals: Vec<u32> = []
+    for b in f.inputs { if m.when[b.v.to_u64()] >= 2 { own_vals.push(b.v) } }
+    let first = spot.clone()
+    let high = top
+    for v in own_vals { first[v.to_u64()] = high.to_i64(); high += BLOCK }
+    let stay = later.clone()
+    for v in own_vals { stay.push(v) }
+    f.size_once = places(once, mut first, m.flat, high, stay)
+    f.once = placed(once, first, m.flat)
+    let second = spot.clone()
+    let high = top
+    if !keep { for v in own_vals { second[v.to_u64()] = high.to_i64(); high += BLOCK } }
+    for v in later { second[v.to_u64()] = high.to_i64(); f.kept.push((first[v.to_u64()].to_u64().to_u32(), high.to_u32())); high += BLOCK }
+    let stay = outs.clone()
+    for v in later { stay.push(v) }
+    if !keep { for v in own_vals { stay.push(v) } }
+    f.size = places(each, mut second, m.flat, high, stay)
+    f.each = placed(each, second, m.flat)
+    // Where a point is at another moment takes only some of the steps.
+    let place: Vec<bool> = Vec.filled<bool>(m.when.len(), false)
+    for b in f.outputs { if b.name == "x" || b.name == "y" || b.name == "z" { place[b.v.to_u64()] = true } }
+    trace(each, mut place)
+    f.way = placed(picked(each, place), second, m.flat)
+    // From here on names lead to places.
+    for b in mut f.inputs { let v = b.v.to_u64(); b.v = std.num.max(0i64, if m.when[v] < 2 { spot[v] } else if keep { first[v] } else { second[v] }).to_u64().to_u32() }
+    for b in mut f.outputs { let v = b.v.to_u64(); f.flat.push(m.flat[v]); b.v = std.num.max(0i64, second[v]).to_u64().to_u32() }
+    f
+}
+
+pub fn Formula.input(f: Formula, name: str) -> Option<u64> { for b in f.inputs { if b.name == name { return .Some(b.v.to_u64()) } }; .None }
+/// Where an answer is, and whether it is one number for all.
+pub fn Formula.output(f: Formula, name: str) -> Option<(u64, bool)> { for i in 0..f.outputs.len() { if f.outputs[i].name == name { return .Some((f.outputs[i].v.to_u64(), f.flat[i])) } }; .None }
+
+/// Room for the values, with the ones that depend on the time ready. `vals` go with the first names in the order they were given.
+pub fn Formula.start(f: Formula, mut r: Vec<f32>, vals: [f64], once: bool) {
+    let n = (if once { f.size_once } else { f.size }) + BLOCK
+    while r.len() < n { r.push(0.0) }
+    let d = r.view_of_mut()
+    for i in 0..vals.len { for k in 0..8u64 { d[f.inputs[i].v.to_u64() + k] = vals[i].to_f32() } }
+    run(f.slow.view_of(), mut d, 8, Field.none())
+}

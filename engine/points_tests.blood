@@ -1,0 +1,77 @@
+namespace arteria
+
+test "a point of a formula lies where the formula says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"points\", \"count\": 2, \"colors\": [\"#ffffff\"], \"formula\": \"x = i == 0 ? -16 : 16; y = 0; size = 8; light = 1\"}", 0)
+        assert at(c, 16, 32).0 > 120
+        assert at(c, 48, 32).0 > 120
+        assert at(c, 32, 32) == (0, 0, 0)
+        assert at(c, 16, 50) == (0, 0, 0)
+    }
+}
+
+test "points are the same whoever draws them, and follow the time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"points\", \"count\": 3000, \"formula\": [\"a = r1 * tau; x = 20 * cos(a + t); y = 20 * sin(a + t) * r2\", \"light = 0.2\"]}" }
+        let a = one(l, 3)
+        let b = one(l, 3)
+        let same = true
+        for i in 0..a.px.len() { if a.px[i] != b.px[i] { same = false } }
+        assert same
+        assert light(a) > 0
+        assert light(one("{\"type\": \"points\", \"count\": 3000, \"formula\": \"x = 0; y = 0; light = t < 0.5\"}", 9)) == 0
+    }
+}
+
+test "what is behind a surface of points is hidden" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // A wall of points at the front, one bright red point behind it.
+        let l = { "{\"type\": \"points\", \"count\": 40000, \"colors\": [\"#0000ff\", \"#ff0000\"], HIDE\"formula\": \"far = i == 0; x = far ? 0 : (r1 - 0.5) * 50; y = far ? 0 : (r2 - 0.5) * 50; z = far ? -60 : 0; tone = far; size = far ? 6 : 1; light = far ? 1 : 0.02\"}" }
+        assert at(one(l.replace("HIDE", ""), 0), 32, 32).0 > 100
+        assert at(one(l.replace("HIDE", "\"hide\": 10, "), 0), 32, 32).0 < 30
+    }
+}
+
+test "a formula paints every pixel" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"pixels\", \"formula\": \"r = x > 0; g = y > 0; b = 0; a = 1\"}", 0)
+        assert at(c, 10, 10) == (0, 0, 0)
+        assert at(c, 50, 10) == (255, 0, 0)
+        assert at(c, 10, 50) == (0, 255, 0)
+        assert at(c, 50, 50) == (255, 255, 0)
+        // A box keeps it in its place.
+        let c = one("{\"type\": \"pixels\", \"w\": 20, \"h\": 20, \"formula\": \"r = 1; g = 1; b = 1; a = 1\"}", 0)
+        assert at(c, 32, 32) == (255, 255, 255)
+        assert at(c, 12, 32) == (0, 0, 0)
+    }
+}
+
+test "leaving out the empty squares changes nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"pixels\", SKIP\"formula\": \"d = 14 - length(x - 9, y + 6); r = 1; g = 0.5 + 0.02 * x; b = 0.2; a = sat(d / 3)\"}" }
+        let a = one(l.replace("SKIP", ""), 0)
+        let b = one(l.replace("SKIP", "\"skip\": 8, "), 0)
+        let same = true
+        for i in 0..a.px.len() { if a.px[i] != b.px[i] { same = false } }
+        assert same
+        assert light(a) > 0
+    }
+}
+
+test "a formula knows how far it is inside a shape" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"pixels\", \"shape\": {\"type\": \"rect\", \"w\": 32, \"h\": 32}, \"formula\": \"d = shape(x, y); r = d > 1; g = d > 9; b = d > -5 && d < 0; a = 1\"}", 0)
+        assert at(c, 32, 32).0 > 250 && at(c, 32, 32).1 > 250
+        assert at(c, 20, 32).0 > 250 && at(c, 20, 32).1 == 0
+        assert at(c, 13, 32).0 == 0 && at(c, 13, 32).2 > 250
+        assert at(c, 4, 32) == (0, 0, 0)
+    }
+}
+
+test "a wrong formula names its line" {
+    provide { std.sys.Host } {
+        assert wrong(with_layer("{\"type\": \"points\", \"count\": 5, \"formula\": [\"x = 1\", \"y = sine(u)\"]}"))[0].contains("no function is called \"sine\"")
+        assert wrong(with_layer("{\"type\": \"pixels\", \"skipp\": 5, \"formula\": \"r = 1\"}"))[0].contains("Did you mean \"skip\"?")
+        assert wrong(with_layer("{\"type\": \"points\", \"count\": 5}")).len() > 0
+    }
+}

@@ -1,0 +1,94 @@
+{
+  "note": "Layers that are drawn by a formula, and what goes with them. One thing in each scene.",
+  "size": [1920, 1080],
+  "fps": 60,
+  "background": "ink",
+  "colors": {"ink": "#0a0708", "bone": "#f4ebdf", "red": "#e3142b"},
+  "styles": {"says": {"type": "text", "font": "flex", "weight": 700, "size": 64, "color": "bone", "anchor": "left", "x": 120, "y": 960}},
+  "scenes": [
+    {
+      "id": "light", "duration": 2, "post": {"bloom": 0.4},
+      "layers": [
+        {"note": "300,000 points of light: a stone has fallen into water", "type": "points", "count": 300000, "colors": ["#2a0008", "#e3142b", "#fff3ea"], "rotateX": -28, "y": 500, "formula": [
+          "x = (r1 - 0.5) * 2600; z = (r2 - 0.5) * 2000",
+          "d = length(x, z)",
+          "y = 150 * cos(d / 60 - t * 9) * exp(-d / 520)",
+          "tone = 0.4 + y / 220",
+          "light = 0.5 * smooth(1250, 300, d); size = 2.2"
+        ]},
+        {"style": "says", "text": "points: light"}
+      ]
+    },
+    {
+      "id": "ink", "duration": 2, "background": "bone", "transition": {"type": "cells", "duration": 0.5, "size": 30, "look": "dots", "from": "center"},
+      "layers": [
+        {"note": "The same kind of layer as ink on paper. hide leaves out what is behind.", "type": "points", "count": 500000, "look": "ink", "hide": 14, "gain": 2, "colors": ["#45030f", "#e3142b", "#ff5a4a"], "rotateX": -40, "y": 500, "animate": {"open": [[0, 0.2], [1, 1, "out-expo"]], "rotateY": [[0, -80], [2, 20, "out-cubic"]]}, "formula": [
+          "a = r1 * tau; k = floor(r3 * 6); v = r2",
+          "far = (170 + 70 * k) * (0.5 + 0.5 * abs(cos(a * 2.5 + k * 0.63))) * open",
+          "x = v * far * cos(a); z = v * far * sin(a)",
+          "y = 90 - (330 - 50 * k) * pow(v, 1.7)",
+          "tone = 0.2 + 0.7 * pow(v, 3); light = 0.1 + 0.5 * pow(v, 6); size = 2"
+        ]},
+        {"style": "says", "text": "points: ink", "color": "ink"}
+      ]
+    },
+    {
+      "id": "letters", "duration": 2, "transition": {"type": "cells", "duration": 0.5, "from": "left"},
+      "layers": [
+        {"note": "The points can be the letters of a text or a file. row and col say which one a point is.", "type": "points", "file": "formulas.json", "lines": [1, 60], "wrap": 120, "font": "mono-bold", "colors": ["#e3142b", "#fff3ea"], "hide": 40, "animate": {"rotateY": [[0, 0], [2, 70, "linear"]]}, "formula": [
+          "a = col / 120 * tau; b = (row % 40 - 19.5) / 40 * pi",
+          "x = 420 * cos(b) * sin(a); y = 420 * sin(b); z = 420 * cos(b) * cos(a)",
+          "size = 34; tone = hash(row, 1); light = 0.2 + 0.8 * smooth(-420, 420, z)"
+        ]},
+        {"style": "says", "text": "points: letters"}
+      ]
+    },
+    {
+      "id": "pattern", "duration": 2, "transition": {"type": "cells", "duration": 0.5, "look": "mosaic", "size": 60},
+      "layers": [
+        {"note": "Every pixel is worked out. every: 2 is a quarter of the work and still soft enough here.", "type": "pixels", "every": 2, "colors": ["#0a0708", "#7d0818", "#e3142b", "#ffb08a"], "formula": [
+          "a = x / 420; b = y / 420",
+          "for k in 4 { a += 0.7 * sin(b * 1.7 + t + k); b += 0.7 * cos(a * 1.5 - t * 0.7 + k) }",
+          "tone = 0.5 + 0.5 * sin(a + b)"
+        ]},
+        {"style": "says", "text": "pixels"}
+      ]
+    },
+    {
+      "id": "liquid", "duration": 2, "background": "bone",
+      "layers": [
+        {"note": "shape(x, y) is how far a place is inside the text, swell(x, y) how high it stands there if the letters are blown up.", "type": "pixels", "skip": 16, "shapeBlur": 4, "shape": {"type": "text", "text": "wet", "font": "flex", "weight": 900, "size": 620}, "formula": [
+          "p = x + 12 * noise(x / 160, y / 160, t); q = y + 12 * noise(x / 160 + 9, y / 160, t)",
+          "nx = swell(p - 2, q) - swell(p + 2, q); ny = swell(p, q - 2) - swell(p, q + 2)",
+          "l = 1 / length(nx, ny, 4); lit = sat((-0.5 * nx - 0.7 * ny + 2) * l)",
+          "shine = pow(lit, 40)",
+          "r = 0.35 + 0.55 * lit + shine; g = 0.02 + 0.07 * lit + shine; b = 0.04 + 0.12 * lit + shine",
+          "a = smooth(-1, 1, shape(p, q))"
+        ]},
+        {"style": "says", "text": "pixels: a shape", "color": "ink"}
+      ]
+    },
+    {
+      "id": "track", "duration": 2, "background": "red",
+      "layers": [
+        {"note": "A frame around every letter that says where it is, joined by dashed lines.", "type": "text", "text": "track", "font": "flex", "weight": 900, "size": 420, "color": "bone", "letters": {"stagger": 0.05, "animate": {"y": [[0, 260], [0.7, 0, "out-back"]], "rotate": [[0, 40], [0.9, 0, "out-back"]]}}, "track": {"by": "char", "color": "ink", "labelColor": "ink", "size": 26, "label": "{x}", "link": true, "stagger": 0.06}},
+        {"style": "says", "text": "track"}
+      ]
+    },
+    {
+      "id": "cells", "duration": 2, "background": "bone",
+      "layers": [
+        {"note": "A layer turned into a grid of marks, and back.", "type": "text", "text": "cells", "font": "flex", "weight": 900, "size": 520, "color": "red", "cells": {"size": 28, "look": "squares", "ground": "bone", "from": "left"}, "animate": {"cells": [[0, 1], [0.5, 1], [1.4, 0, "in-out-cubic"]]}},
+        {"style": "says", "text": "cells on one layer", "color": "ink"}
+      ]
+    },
+    {
+      "id": "signal", "duration": 2,
+      "post": {"smearAt": 0.5, "animate": {"smear": [[0, 1], [0.6, 0, "out-expo"]], "tear": [[1, 0], [1.05, 160], [1.4, 0, "out-cubic"]], "aberration": [[1, 0], [1.05, 20], [1.4, 0, "out-cubic"]]}},
+      "layers": [
+        {"type": "text", "text": "signal", "font": "flex", "weight": 900, "size": 480, "color": "bone"},
+        {"style": "says", "text": "smear, then tear"}
+      ]
+    }
+  ]
+}

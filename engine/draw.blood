@@ -2,7 +2,7 @@ namespace arteria
 
 
 /// A scene with everything it needs loaded. Workers only read it.
-pub struct Show { scene: Scene, fonts: Vec<Font>, pics: Vec<Mips>, reels: Vec<Film> }
+pub struct Show { scene: Scene, fonts: Vec<Font>, pics: Vec<Mips>, reels: Vec<Film>, made: Vec<Made> }
 
 /// Frames of one clip. `first` is the frame of the video its first frame belongs to.
 /// `long` is how many seconds the whole file has, 0 when it does not say.
@@ -20,12 +20,16 @@ pub struct Desk {
     dark: Vec<u8>, dark_of: f64, open: f64, row: Vec<u8>, shape: Outline, faces: Vec<Face>, film: Mips, film_of: (u64, u64),
     // Whether what is drawn is in a group, whose place does not change while the shutter is open.
     nested: bool,
+    // The marks of "cells", kept from one frame to the next, and the frames of "track" that wait to be drawn.
+    marks: Marks, held: Vec<Held>, measure: bool, took: Vec<Took>,
+    // What formulas are worked out in.
+    dust: Dust, sums: Sums,
 }
 
 pub fn Desk.new(w: u64, h: u64) -> Desk {
     Desk {
         cv: Canvas.new(w, h), spare: Canvas.new(0, 0), brush: Brush.new(w), frame: 0, kept: Canvas.new(0, 0), kept_of: NOTHING, pool: [], soft: Soft.new(), pile: Pile.new(), lens: Lens.new(w.to_f64(), h.to_f64()), part: NOTHING,
-        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false,
+        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false, marks: Marks.none(), held: [], measure: false, took: [], dust: Dust.new(), sums: Sums.new(),
     }
 }
 
@@ -101,6 +105,8 @@ pub fn Layer.box(l: Layer, t: f64, sh: Show, laid: Laid) -> (f64, f64) {
         .Box { .. } => (l.w.at(t), l.h.at(t))
         .Path { shape } => if shape.free { (shape.w, shape.h) } else { sized(l.w.at(t), l.h.at(t), shape.w, shape.h) }
         .Particles { .. } => (0.0, 0.0)
+        .Points { .. } => (0.0, 0.0)
+        .Pixels { .. } => (if l.w.at(t) > 0.0 { l.w.at(t) } else { sh.scene.w.to_f64() }, if l.h.at(t) > 0.0 { l.h.at(t) } else { sh.scene.h.to_f64() })
     }
 }
 
@@ -113,6 +119,8 @@ fn Layer.middle(l: Layer, w: f64, h: f64) -> (f64, f64) {
         .Group { px, py, .. } => (px, py)
         .Path { shape } => if shape.free { (shape.x + shape.w / 2.0, shape.y + shape.h / 2.0) } else { (l.ax * w, l.ay * h) }
         .Words { w: q } => if q.along.len() > 0 { (0.0, 0.0) } else { (l.ax * w, l.ay * h) }
+        .Points { .. } => (0.0, 0.0)
+        .Pixels { .. } => (0.0, 0.0)
         _ => (l.ax * w, l.ay * h)
     }
 }
@@ -188,6 +196,8 @@ fn Desk.pace(mut d: Desk, sh: Show, l: Layer, t0: f64, t1: f64, b0: Space, b1: S
         }
     }
     match l.kind {
+        .Points { .. } => { return 0.0 }
+        .Pixels { .. } => { return 0.0 }
         .Group { inside, .. } if inner => {
             let m0 = l.place(t0, b0, w, h, 0.0, 0.0)
             let m1 = l.place(t1, b1, w, h, 0.0, 0.0)
@@ -220,7 +230,9 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
     if a <= 0.0 && long <= 0.0 { return }
     let blur = l.blur.at(t)
     let group = match l.kind { .Group { .. } => true, _ => false }
-    let own = match l.kind { .Particles { .. } => true, .Group { .. } => true, _ => false }
+    let own = match l.kind { .Particles { .. } => true, .Points { .. } => true, .Pixels { .. } => true, .Group { .. } => true, _ => false }
+    // These work their own movement out.
+    let sums = match l.kind { .Points { .. } => true, .Pixels { .. } => true, _ => false }
     if !own && d.part != NOTHING {
         if sh.scene.parts[d.part].cam.len() > 0 {
             let (w, h) = l.box(t, sh, Laid.none())
@@ -231,14 +243,16 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
             if a <= 0.0 { return }
         }
     }
+    if l.tag.len() > 0 { d.mark(sh, l, t, base, a) }
     let glow = l.glow.at(t)
+    let turned = if l.grid.len() > 0 { l.grid[0].much.at(t) } else { 0.0 }
     let times: u64 = 1
     let each = -1.0
     if long > 0.0 {
         let then = if d.nested { base } else { d.world(sh, t + long) }
         // A group that stays where it is leaves it to what is inside: only that is smeared.
         if group && d.pace(sh, l, t, t + long, base, then, false) <= 1.2 { each = open }
-        let k = if each >= 0.0 { 0.0 } else { d.pace(sh, l, t, t + long, base, then, true) }
+        let k = if each >= 0.0 || sums { 0.0 } else { d.pace(sh, l, t, t + long, base, then, true) }
         if k > 1.2 { times = std.num.max(2u64, std.num.min(28u64, std.f64.ceil(k / 2.6).to_u64())) }
     }
     d.open = if times == 1 { long } else { 0.0 }
@@ -248,7 +262,7 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
     let solid = false
     let cut = false
     if l.kind is .Group { inside, cut: c, .. } { solid = inside.len() > 1; if c { let (w, h) = l.box(t, sh, Laid.none()); cut = l.radius.at(t) > 0.0 || !straight(d.lens.see(l.place(t, base, w, h, 0.0, 0.0))) } }
-    if times == 1 && l.blend == .Normal && l.mask.len() == 0 && blur < 0.05 && glow <= 0.0 && !(whole_a && solid) && !cut { d.plain(sh, l, t, base, a, clip, each)?; return }
+    if times == 1 && l.blend == .Normal && l.mask.len() == 0 && blur < 0.05 && glow <= 0.0 && turned <= 0.0 && !(whole_a && solid) && !cut { d.plain(sh, l, t, base, a, clip, each)?; return }
     let all = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
     // Draw it on its own. What may spread needs room around the clip.
     let room = if blur > 0.05 || glow > 0.0 { grown(clip, std.f64.max(blur, l.glow_r) * 3.0, all) } else { clip }
@@ -285,6 +299,11 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
         d.cv = move mine
     }
     let mine = std.mem.replace(mut d.cv, move under)
+    if turned > 0.0 {
+        let g = l.grid[0]
+        d.marks.want(std.f64.max(3.0, g.side.at(t) + 0.5).to_u64(), g.look)
+        mine.cells(d.marks, mine.touched().meet(all), turned, g.first, 0, g.seed)
+    }
     let q = mine.touched().meet(all)
     if !q.empty() {
         let size = std.f64.max(0.05, d.lens.see(l.place(t, base, 0.0, 0.0, 0.0, 0.0)).size())
@@ -467,6 +486,8 @@ fn Desk.plain(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, a0: f64, cli
         }
         .Path { shape } => d.path(l, shape, t, s, w, h, area, a, deep)
         .Particles { cells } => d.particles(sh, l, cells, t, base, s, area, a)
+        .Points { points } => d.points(sh, l, points, t, base, s, area, a)?
+        .Pixels { pixels } => d.pixels(sh, l, pixels, t, m, w, h, area, a)?
         .Words { .. } => {}
     }
 }
@@ -684,6 +705,14 @@ fn Desk.words(mut d: Desk, sh: Show, l: Layer, w: Words, laid: Laid, t: f64, bas
                 mu = d.lens.see(ms)
             }
             if !ps.shown || ps.alpha * fade <= 0.0 { continue }
+            if d.measure {
+                let f = sh.fonts[p.font]
+                if f.masters.len() > 0 { f.shape(p.slot, p.b, false, mut d.shape) }
+                let q = seg_box(if f.masters.len() > 0 { d.shape } else { f.glyphs[p.slot].coarse })
+                let s = laid.size
+                if q.2 > q.0 { d.took.push(Took { p, m: mu, x0: p.x + q.0 * s, y0: p.y + q.1 * s, x1: p.x + q.2 * s, y1: p.y + q.3 * s, a: ps.alpha * fade }) }
+                continue
+            }
             let g = mu.on(Affine.move_by(p.x, p.y)).on(Affine.scale(laid.size, laid.size))
             let f = sh.fonts[p.font]
             let coarse = g.size() < 90.0
@@ -708,7 +737,7 @@ fn Desk.words(mut d: Desk, sh: Show, l: Layer, w: Words, laid: Laid, t: f64, bas
         }
         if rounds == 2 && round == 0 { d.show_sides() }
     }
-    if w.cursor {
+    if w.cursor && !d.measure {
         // Steady while typing, then blinking twice a second.
         let done = t - l.start - l.enter.secs
         if typed < laid.letters || std.f64.floor(done * 2.0).to_i64() % 2 == 0 {
@@ -732,6 +761,7 @@ fn Desk.scene(mut d: Desk, sh: Show, i: u64, t: f64, then: Affine, clip: Clip) n
     d.part = i
     match p.back { .Some(b) => d.back(sh, b, (p.at * 1000.0).to_u64() + 1, then, clip), .None => d.back(sh, sh.scene.back, 0, then, clip) }
     d.several(sh, p.layers, t, d.world(sh, t), 1.0, clip, p.sort, p.smear)?
+    d.show_held(sh, t)
     d.part = NOTHING
     d.lens = Lens.new(sh.scene.w.to_f64(), sh.scene.h.to_f64())
 }
@@ -781,6 +811,15 @@ pub fn Desk.draw(mut d: Desk, sh: Show, n: u64) needs { std.sys.Fs } fails { std
             }
             .Fade => { d.scene(sh, i, now, id, all)?; d.swap(); d.scene(sh, i - 1, before, id, all)?; d.under(k) }
             .Zoom => { d.scene(sh, i, now, around(w, h, 1.3 - 0.3 * k), all)?; d.swap(); d.scene(sh, i - 1, before, around(w, h, 1.0 + 0.5 * k), all)?; d.under(unit(k * 1.4 - 0.2)) }
+            .Cells => {
+                d.scene(sh, i, now, id, all)?
+                d.swap()
+                d.scene(sh, i - 1, before, id, all)?
+                d.swap()
+                let g = p.turn_grid[0]
+                d.marks.want(g.side.at(now).to_u64(), g.look)
+                d.cv.cells_over(d.spare, d.marks, k, g.first, ink_of(g.ground), g.seed)
+            }
             _ => {
                 let o = Outline.new()
                 match p.turn {
@@ -813,6 +852,7 @@ pub fn Desk.draw(mut d: Desk, sh: Show, n: u64) needs { std.sys.Fs } fails { std
     } else { d.scene(sh, i, now, id, all)? }
     if p.post.len() > 0 { d.finish(p.post[0], now) }
     d.several(sh, sh.scene.over, t, Space.id(), 1.0, all, false, 0.0)?
+    d.show_held(sh, t)
     if p.post.len() > 0 { if p.post[0].grain > 0.0 { d.cv.grain(p.post[0].grain, n) } }
 }
 
@@ -825,6 +865,15 @@ fn Desk.under(mut d: Desk, k: f64) { let over = std.mem.replace(mut d.spare, Can
 /// What "post" asks for, on the finished picture.
 fn Desk.finish(mut d: Desk, p: Post, t: f64) {
     let all = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
+    let far = p.tear.at(t)
+    if far >= 1.0 { d.cv.tear(far, d.frame / 2, mut d.row) }
+    let pull = p.smear.at(t)
+    if pull > 0.0 { d.cv.smear(pull, p.slit, mut d.row) }
+    if p.grid.len() > 0 {
+        let g = p.grid[0]
+        let much = g.much.at(t)
+        if much > 0.0 { d.marks.want((g.side.at(t) + 0.5).to_u64(), g.look); d.cv.cells(d.marks, all, much, g.first, ink_of(g.ground), g.seed) }
+    }
     let k = p.bloom.at(t)
     if k > 0.0 {
         d.soft.take(d.cv, all, shrink_for(p.reach), p.floor * 255.0)
