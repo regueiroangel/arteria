@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0 (23 December 2026)
+
+- First release: downloads for Linux x86-64, macOS (Apple silicon) and Windows x86-64, a Windows installer, and one-line install scripts.
+- The engine is a Blood library (`engine/`); the `arteria` command is its own package (`engine/cli/`).
+
 ## Windows (23 December 2026)
 
 - CI builds and tries `arteria.exe` for Windows x86-64.

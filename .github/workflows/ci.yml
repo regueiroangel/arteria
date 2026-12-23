@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -50,10 +51,14 @@ jobs:
           bin/arteria render examples/tour.json -o /tmp/tour.mp4
           test -s /tmp/tour-frame.png
           test -s /tmp/tour.mp4
+      - name: Package
+        run: |
+          tools/package.sh bin/arteria arteria-linux-x86_64
+          tar -czf arteria-linux-x86_64.tar.gz arteria-linux-x86_64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arteria-linux-x86_64
-          path: bin/arteria
+          name: dist-linux
+          path: arteria-linux-x86_64.tar.gz
           retention-days: 14
       # Blood has no Windows release yet: write the LLVM IR here, compile it on Windows.
       - name: Emit Windows IR
@@ -99,8 +104,89 @@ jobs:
           foreach ($f in 'tour-frame.png', 'tour.mp4', 'effects.mp4') {
             if ((Get-Item "$env:RUNNER_TEMP\$f").Length -eq 0) { throw "$f is empty" }
           }
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          bash tools/package.sh bin/arteria.exe package
+          # The C runtime goes beside the program, so nobody has to install it first.
+          $crt = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140*.dll"
+          if (-not $crt) { throw 'vcruntime140.dll was not found' }
+          $crt | Copy-Item -Destination package -Force
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path package\* -DestinationPath dist\arteria-windows-x86_64.zip
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+          Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$env:RUNNER_TEMP\InnoSetup" -Wait
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.1.0' }
+          & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" "/DMyAppVersion=$version" tools\windows\arteria.iss
+      - name: Install and run what the installer leaves
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Start-Process dist\arteria-windows-x86_64-setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $app = Join-Path $env:LOCALAPPDATA "Programs\arteria"
+          & "$app\arteria.exe" check "$app\examples\tour.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arteria-windows-x86_64
-          path: bin/arteria.exe
+          name: dist-windows
+          path: dist/*
           retention-days: 14
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: anomalyco/blood/.github/actions/setup-blood@2d107f137191b2c89b36998034017627a48fbf34 # v0.0.19
+        with:
+          version: "0.0.19"
+          working-directory: engine
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+      - name: Build
+        run: mkdir -p bin && cd engine && blood pkg fetch && blood build arteria.cli.main --release -o ../bin/arteria
+      - name: Smoke check examples
+        run: |
+          bin/arteria --help
+          bin/arteria check examples/tour.json
+          bin/arteria check examples/effects.json
+          bin/arteria render examples/tour.json -o "$RUNNER_TEMP/tour.mp4"
+          test -s "$RUNNER_TEMP/tour.mp4"
+      - name: Package
+        run: |
+          tools/package.sh bin/arteria arteria-macos-arm64
+          tar -czf arteria-macos-arm64.tar.gz arteria-macos-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-macos
+          path: arteria-macos-arm64.tar.gz
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: dist-*
+          path: programs
+          merge-multiple: true
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd programs && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Arteria ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md." programs/*
