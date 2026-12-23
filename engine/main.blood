@@ -53,7 +53,7 @@ fn frame_at(s: Scene, secs: f64, name: str) -> u64 fails { Broken } {
     std.num.min(s.frames - 1, std.f64.floor(secs * s.fps.to_f64() + 0.5).to_u64())
 }
 
-fn folder(path: str) -> str { let at: Option<u64> = .None; for i in 0..path.len() { if path.byte(i) == 47 { at = .Some(i) } }; match at { .Some(0) => "/", .Some(i) => path[0..i].clone(), .None => "" } }
+fn folder(path: str) -> str { let at: Option<u64> = .None; for i in 0..path.len() { if path.byte(i) == 47 || path.byte(i) == 92 { at = .Some(i) } }; match at { .Some(0) => "/", .Some(i) => path[0..i].clone(), .None => "" } }
 
 fn say(s: str) needs { std.sys.Stdio } { let b = std.bytes.of_str("$s\n"); try { std.sys.Stdio.write_out(b.view_of())? } catch { _ => {} } }
 

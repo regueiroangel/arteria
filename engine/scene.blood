@@ -406,7 +406,10 @@ fn Reader.fx(mut r: Reader, v: std.json.Value, key: str, path: str, words: bool,
     f
 }
 
-fn joined(dir: str, file: str) -> str { if file.starts_with("/") || dir.len() == 0 { file.clone() } else { "$dir/$file" } }
+/// From the root: "/a", "\\a" (network shares too) or a Windows drive like "C:/a".
+fn rooted(file: str) -> bool { file.starts_with("/") || file.starts_with("\\") || (file.len() > 2 && file.byte(1) == 58 && (file.byte(2) == 47 || file.byte(2) == 92)) }
+
+fn joined(dir: str, file: str) -> str { if rooted(file) || dir.len() == 0 { file.clone() } else { "$dir/$file" } }
 
 /// Checks the file is there. Says where it looked.
 fn Reader.file(mut r: Reader, v: std.json.Value, key: str, path: str) -> str needs { std.sys.Fs } {
@@ -720,7 +723,7 @@ fn Reader.words(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std
 /// Part of a file: [first, last] counted from 1, or ["words to find", how many]. The indent all of it shares goes away.
 fn Reader.lines(mut r: Reader, v: std.json.Value, path: str, all: str) -> str {
     let rows: Vec<str> = []
-    for s in all.split("\n") { rows.push(s.replace("\t", "    ")) }
+    for s in all.split("\n") { rows.push(s.replace("\t", "    ").replace("\r", "")) }
     let from: u64 = 0
     let to = rows.len()
     if v.get_view("lines") is .Some(l) {

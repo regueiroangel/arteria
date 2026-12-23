@@ -94,3 +94,18 @@ test "focus must lie inside the picture" {
         assert wrong(with_layer("{\"type\": \"image\", \"src\": \"a.png\", \"focus\": [0.5, 2]}"))[0].starts_with("scenes[0].layers[0].focus: expected [x, y] from 0 to 1")
     }
 }
+
+test "Windows paths: folder of the scene file" {
+    assert folder("examples\\tour.json") == "examples"
+    assert folder("C:\\work/films\\a.json") == "C:\\work/films"
+    assert folder("tour.json") == ""
+    assert folder("/a.json") == "/"
+}
+
+test "Windows paths: absolute file names are not joined to the scene folder" {
+    assert joined("films", "C:\\media\\a.png") == "C:\\media\\a.png"
+    assert joined("films", "d:/media/a.png") == "d:/media/a.png"
+    assert joined("films", "\\\\server\\share\\a.png") == "\\\\server\\share\\a.png"
+    assert joined("films", "media\\a.png") == "films/media\\a.png"
+    assert joined("", "a.png") == "a.png"
+}
