@@ -1,5 +1,11 @@
 # Changelog
 
+## Windows (23 December 2026)
+
+- CI builds and tries `arteria.exe` for Windows x86-64.
+- Paths with `\` and drive letters work for the scene file and for the files it names.
+- Text files with Windows line endings show without stray characters.
+
 ## Arteria (23 December 2026)
 
 The project was called bloodyframes. Folder, command, package, docs, tests and examples now say Arteria. The first film and its ten versions are in `video/archive-bloodyframes/`.

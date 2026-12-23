@@ -7,7 +7,7 @@ description: Make motion graphics videos (kinetic type, charts, 3D titles, parti
 
 You write one JSON file that describes a video. `arteria` draws it on every CPU core and hands it to ffmpeg. No browser, and no GPU needed. A single frame of a normal scene takes a few hundredths of a second, so look often.
 
-The program is `bin/arteria` next to this file (build it with `./build.sh` if it is missing). It needs `ffmpeg` and `ffprobe` on `PATH`. Fonts are built in.
+The program is `bin/arteria` next to this file (build it with `./build.sh` if it is missing). On Windows it is `bin\\arteria.exe` (see Install in the README). It needs `ffmpeg` and `ffprobe` on `PATH`. Fonts are built in.
 
 Examples to copy from: `examples/effects.json` (one effect in each scene), `video/arteria.json` (the launch film: a clean product presentation in one scene), `examples/tidepool/` (14 s for an app, with a phone and a chart, made by an agent that had read only this page), `examples/tour.json` (the basics).
 
