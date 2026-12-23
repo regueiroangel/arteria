@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0, pictures from formulas (23 December 2026)
+
+### Engine
+
+- **`points`:** up to two million points of light or ink, each where a formula puts it, with depth, surfaces that hide what is behind them, and letters in place of dots.
+- **`pixels`:** a picture worked out pixel by pixel. The formula can ask how far a place is inside a text or a path and how high it would stand if it was blown up, which is how letters become liquid.
+- **The formula language** behind both: assignments, loops, functions, noise. It runs on eight points at once and works out only once what never changes. A line it does not understand is an error of `check`, with the word.
+- **`cells`:** a layer, the whole picture or a transition as a grid of glyphs, dots, squares, bars or plain colour.
+- **`track`:** frames that follow a layer, or each of its letters, and say where it is.
+- **`tear` and `smear`** in `post`, and `form.grid` for particles in straight rows.
+- **`examples/formulas.json`:** one of each.
+- The other examples come out pixel for pixel the same as before. The program grew from 3.5 to 3.8 MB.
+
+### Launch film, v15 to v17: "One drop"
+
+A new film; nothing of the old one is left but its colours and its typeface. v14 explained the engine on a page. This one is made to be watched: everything in it is a formula, the score is a piece of music with its own theme, and the first second changes every 0.18 s. The figures about Arteria are new measurements against Remotion and MoviePy, and its size on the disk. See the [storyboard](video/STORYBOARD.md). `video/build_film.py` now writes the scene file and the times of the sounds. v16 stops for the figures: the music pauses when the race is won, and the three shots with numbers last twice as long (48 s in all). v17 has the same picture with a deeper and slower score: the band plays about an octave lower and at half the speed, with long notes in place of sixteenths.
+
 ## 0.1.0 (23 December 2026)
 
 - First release: downloads for Linux x86-64, macOS (Apple silicon) and Windows x86-64, a Windows installer, and one-line install scripts.

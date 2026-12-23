@@ -100,7 +100,7 @@ Text (with a variable font whose weight and width can move, letter by letter), r
 
 ## Examples & launch film
 
-- [`video/arteria.mp4`](video/arteria.mp4): the 41.6 s launch film, made with Arteria itself ([storyboard](video/STORYBOARD.md); [`video/build_film.py`](video/build_film.py) writes [`video/arteria.json`](video/arteria.json); rebuilt via `video/make.sh vNN`).
+- [`video/arteria.mp4`](video/arteria.mp4): the 48 s launch film, made with Arteria itself ([storyboard](video/STORYBOARD.md); [`video/build_film.py`](video/build_film.py) writes [`video/arteria.json`](video/arteria.json); rebuilt via `video/make.sh vNN`).
 - [`examples/effects.json`](examples/effects.json): one effect in each scene.
 - [`examples/formulas.json`](examples/formulas.json): points and pixels from formulas, cells, tracking frames, glitches.
 - [`examples/tour.json`](examples/tour.json): the basics.

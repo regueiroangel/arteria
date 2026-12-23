@@ -1,181 +1,1205 @@
 {
-  "//": "The Arteria launch film. 42 s at 120 beats a minute. One card, the video itself, travels through one plain page while the page explains it. Built by make.sh; the plan is in STORYBOARD.md.",
-  "size": [1920, 1080], "fps": 60, "background": "bone", "motionBlur": 0.5,
-  "colors": { "bone": "#f4ebdf", "ink": "#140a0c", "red": "#e3142b", "blue": "#2b3cff", "grey": "#6f6562", "dim": "#a3938a", "string": "#ffb3a8", "number": "#ffd27a", "good": "#9be8a4" },
-  "data": { "ms": "data/ms.json" },
-  "styles": {
-    "title": { "type": "text", "font": "flex", "weight": 900, "size": 250, "lineHeight": 1.08, "anchor": "left", "x": 130, "y": 470 },
-    "head": { "type": "text", "font": "flex", "weight": 800, "width": 108, "size": 100, "anchor": "left", "x": 110, "y": 150, "color": "ink", "enter": { "type": "rise", "by": "word", "stagger": 0.04, "duration": 0.45 }, "exit": { "type": "fade", "duration": 0.12 } },
-    "code": { "type": "text", "font": "mono-bold", "size": 43, "anchor": "left", "x": 146, "color": "bone" },
-    "say": { "type": "text", "font": "mono-bold", "size": 43, "anchor": "left", "x": 146, "color": "bone" },
-    "item": { "type": "text", "font": "flex", "size": 74, "anchor": "left", "x": 110, "color": "ink" },
-    "time": { "type": "text", "font": "flex", "weight": 900, "width": 108, "text": "{value} s", "decimals": 1, "motionBlur": 0, "size": 228, "anchor": "left", "y": 420, "color": "red", "start": 26.4, "enter": { "type": "rise", "duration": 0.45 } },
-    "track": { "type": "rect", "anchor": "left", "y": 620, "w": 810, "h": 40, "radius": 20, "fill": "#140a0c1f", "start": 26.5, "enter": { "type": "wipe", "duration": 0.4 } },
-    "done": { "type": "rect", "anchor": "left", "y": 620, "h": 40, "radius": 20, "fill": "red", "start": 26.6, "enter": { "type": "fade", "duration": 0.2 } },
-    "under": { "type": "text", "font": "flex", "weight": 700, "size": 54, "anchor": "top-left", "y": 680, "color": "ink", "start": 26.7, "enter": { "type": "fade", "duration": 0.2 } },
-    "note": { "type": "text", "font": "flex", "weight": 600, "size": 50, "anchor": "left", "x": 110, "color": "ink", "enter": { "type": "fade", "duration": 0.25 } },
-    "tool": { "type": "text", "font": "flex", "weight": 800, "width": 108, "size": 90, "anchor": "left", "x": 110, "color": "ink" },
-    "race": { "type": "rect", "anchor": "left", "x": 620, "h": 90, "radius": 12, "fill": "ink", "motionBlur": 0 },
-    "lap": { "type": "text", "font": "flex", "weight": 900, "width": 108, "text": "{value} s", "decimals": 1, "motionBlur": 0, "size": 90, "anchor": "left", "color": "ink" },
-    "panel": { "type": "rect", "anchor": "left", "x": 110, "y": 565, "w": 1010, "h": 630, "radius": 24, "fill": "ink", "shadow": { "blur": 60, "y": 24, "color": "#140a0c40" } }
-  },
-  "audio": [{ "src": "sound/score.wav" }],
+  "//": "One drop. Written by build_film.py", "size": [1920, 1080], "fps": 60, "motionBlur": 0.5,
+  "audio": [{"src": "sound/score.wav"}],
   "scenes": [
-    { "id": "film", "duration": 42, "layers": [
-
-      { "//": "The page: the headline of each part." , "style": "head", "text": "The video is a JSON file.", "start": 3, "end": 4.95 },
-      { "style": "head", "text": "Edit the file, the video changes.", "start": 5, "end": 8.6 },
-      { "style": "head", "text": "What it can draw", "start": 9.2, "end": 19.9 },
-      { "style": "head", "text": "The AI checks its own work.", "start": 20, "end": 26 },
-
-      { "//": "The file", "type": "group", "start": 2.8, "end": 9.1, "animate": { "x": [[2.8, -1000], [3.5, 0, "out-expo"], [8.6, 0], [9.1, -1100, "in-cubic"]] }, "layers": [
-        { "style": "panel" },
-        { "type": "text", "font": "mono-bold", "text": "video.json", "size": 36, "anchor": "left", "x": 146, "y": 296, "color": "dim" },
-        { "type": "rect", "anchor": "left", "x": 110, "w": 1010, "h": 66, "fill": "#ffffff26", "start": 5, "enter": { "type": "wipe", "duration": 0.25 }, "animate": { "y": [[5.9, 596], [6.1, 668, "out-expo"], [6.9, 668], [7.1, 740, "out-expo"]] } },
-        { "style": "code", "y": 380, "text": "… {" },
-        { "style": "code", "y": 452, "text": ["  \"text\": ", { "text": "\"An AI made\\nthis video.\"", "color": "string" }, ","], "start": 3.1, "enter": { "type": "type", "duration": 0.35 } },
-        { "style": "code", "y": 524, "text": ["  \"style\": ", { "text": "\"title\"", "color": "string" }, ","], "start": 3.3, "enter": { "type": "type", "duration": 0.35 } },
-        { "style": "code", "y": 596, "text": ["  \"color\": ", { "text": "\"bone\"", "color": "string" }, ","], "start": 3.45, "end": 5.25, "enter": { "type": "type", "duration": 0.35 } },
-        { "style": "code", "y": 596, "text": ["  \"color\": ", { "text": "\"ink\"", "color": "string" }, ","], "start": 5.25 },
-        { "style": "code", "y": 668, "text": ["  \"rotate\": ", { "text": "{value}", "color": "number" }, ","], "start": 3.6, "enter": { "type": "type", "duration": 0.35 }, "animate": { "value": [[6.25, 0], [6.75, -8, "out-expo"]] } },
-        { "style": "code", "y": 740, "text": ["  \"width\": ", { "text": "{value}", "color": "number" }], "start": 3.75, "enter": { "type": "type", "duration": 0.35 }, "animate": { "value": [[7.25, 108], [7.75, 70, "out-expo"]] } },
-        { "style": "code", "y": 812, "text": "}, …", "start": 4 }
-      ] },
-
-      { "//": "What it can draw: the list", "type": "group", "start": 9.3, "end": 20.05, "animate": { "x": [[19.7, 0], [20.05, -700, "in-cubic"]] }, "layers": [
-        { "style": "item", "y": 320, "text": "Type", "start": 9.3, "enter": { "type": "fade", "duration": 0.2 }, "animate": { "weight": [[9.5, 500], [9.8, 900, "out-expo"], [11, 900], [11.2, 500]], "color": [[9.5, "red", "hold"], [11, "grey", "hold"]] } },
-        { "style": "item", "y": 436, "text": "Shapes", "start": 9.35, "enter": { "type": "fade", "duration": 0.2 }, "animate": { "weight": [[11, 500], [11.3, 900, "out-expo"], [12.5, 900], [12.7, 500]], "color": [[9, "grey", "hold"], [11, "red", "hold"], [12.5, "grey", "hold"]] } },
-        { "style": "item", "y": 552, "text": "Charts", "start": 9.4, "enter": { "type": "fade", "duration": 0.2 }, "animate": { "weight": [[12.5, 500], [12.8, 900, "out-expo"], [15.5, 900], [15.7, 500]], "color": [[9, "grey", "hold"], [12.5, "red", "hold"], [15.5, "grey", "hold"]] } },
-        { "style": "item", "y": 668, "text": "3D", "start": 9.45, "enter": { "type": "fade", "duration": 0.2 }, "animate": { "weight": [[15.5, 500], [15.8, 900, "out-expo"], [17, 900], [17.2, 500]], "color": [[9, "grey", "hold"], [15.5, "red", "hold"], [17, "grey", "hold"]] } },
-        { "style": "item", "y": 784, "text": "Video", "start": 9.5, "enter": { "type": "fade", "duration": 0.2 }, "animate": { "weight": [[17, 500], [17.3, 900, "out-expo"], [18.5, 900], [18.7, 500]], "color": [[9, "grey", "hold"], [17, "red", "hold"], [18.5, "grey", "hold"]] } },
-        { "style": "item", "y": 900, "text": "Particles", "start": 9.55, "enter": { "type": "fade", "duration": 0.2 }, "animate": { "weight": [[18.5, 500], [18.8, 900, "out-expo"]], "color": [[9, "grey", "hold"], [18.5, "red", "hold"]] } }
-      ] },
-
-      { "//": "The terminal", "type": "group", "start": 20.05, "end": 26.5, "animate": { "x": [[20.1, -1050], [20.8, 0, "out-expo"], [26, 0], [26.4, -1100, "in-cubic"]] }, "layers": [
-        { "style": "panel" },
-        { "style": "say", "y": 310, "text": "$ arteria check video.json", "start": 20.4, "enter": { "type": "type", "duration": 0.3 } },
-        { "style": "say", "y": 376, "text": "warning: \"An AI made this video.\"", "color": "string", "start": 20.85 },
-        { "style": "say", "y": 428, "text": "goes outside the frame at 0.2s", "color": "string", "start": 20.85 },
-        { "style": "say", "y": 520, "text": "video.json", "size": 36, "color": "dim", "start": 22 },
-        { "style": "say", "y": 580, "text": "+ \"fitWidth\": 1640", "color": "number", "start": 22.25, "enter": { "type": "type", "duration": 0.3 } },
-        { "style": "say", "y": 700, "text": "$ arteria check video.json", "start": 23.25, "enter": { "type": "type", "duration": 0.3 } },
-        { "type": "rect", "anchor": "left", "x": 110, "y": 768, "w": 1010, "h": 76, "fill": "#9be8a433", "start": 24, "enter": { "type": "wipe", "duration": 0.25 } },
-        { "style": "say", "y": 768, "text": "ok: 0 warnings", "color": "good", "start": 24 }
-      ] },
-
-      { "//": "The card: the video itself. First its shadow, then the picture.", "type": "rect", "fill": "red", "start": 2.6, "end": 27.2, "shadow": { "blur": 60, "y": 24, "color": "#140a0c40" }, "radius": 24, "animate": {
-          "w": [[2.6, 1910], [3.4, 950, "in-out-expo"], [8.6, 950], [9.4, 1290, "in-out-expo"], [20.05, 1290], [20.8, 950, "in-out-expo"]], "h": [[2.6, 1070], [3.4, 530, "in-out-expo"], [8.6, 530], [9.4, 724, "in-out-expo"], [20.05, 724], [20.8, 530, "in-out-expo"]],
-          "x": [[2.6, 960], [3.4, 1330, "in-out-expo"], [8.6, 1330], [9.4, 1160, "in-out-expo"], [20.05, 1160], [20.8, 1330, "in-out-expo"]], "y": [[2.6, 540], [3.4, 755, "in-out-expo"], [8.6, 755], [9.4, 612, "in-out-expo"], [20.05, 612], [20.8, 755, "in-out-expo"], [26, 755], [26.5, 1500, "in-cubic"]] } },
-      { "type": "group", "clip": true, "w": 1920, "h": 1080, "end": 27.2, "animate": {
-          "scale": [[2.6, 1], [3.4, 0.5, "in-out-expo"], [8.6, 0.5], [9.4, 0.68, "in-out-expo"], [20.05, 0.68], [20.8, 0.5, "in-out-expo"]], "radius": [[2.6, 0], [3.4, 48, "in-out-expo"], [8.6, 48], [9.4, 35, "in-out-expo"], [20.05, 35], [20.8, 48, "in-out-expo"]],
-          "x": [[2.6, 0], [3.4, 370, "in-out-expo"], [8.6, 370], [9.4, 200, "in-out-expo"], [20.05, 200], [20.8, 370, "in-out-expo"]], "y": [[2.6, 0], [3.4, 215, "in-out-expo"], [8.6, 215], [9.4, 72, "in-out-expo"], [20.05, 72], [20.8, 215, "in-out-expo"], [26, 215], [26.5, 960, "in-cubic"]] }, "layers": [
-
-        { "type": "rect", "w": 1920, "h": 1080, "fill": "red" },
-        { "style": "title", "text": "An AI made\nthis video.", "end": 9.9, "animate": { "weight": [[0, 700], [0.6, 900, "out-expo"]], "scale": [[0, 1.05], [0.6, 1, "out-expo"]], "color": [[0, "bone"], [5.25, "bone"], [5.5, "ink"]], "rotate": [[6.25, 0], [6.75, -8, "out-back"]], "width": [[0, 108], [7.25, 108], [7.75, 70, "out-back"]], "y": [[6.25, 470], [6.75, 560, "out-back"], [9.5, 560], [9.9, -520, "out-expo"]] } },
-        { "type": "text", "font": "flex", "weight": 700, "width": 108, "text": "With an engine it built: Arteria.", "size": 100, "anchor": "left", "x": 136, "y": 830, "color": "bone", "start": 0.5, "end": 2.6, "enter": { "type": "rise", "by": "word", "stagger": 0.04, "duration": 0.4 }, "exit": { "type": "fade", "duration": 0.2 } },
-
-        { "//": "Type", "type": "group", "start": 9.5, "end": 11.4, "animate": { "y": [[9.5, 1080], [9.9, 0, "out-expo"], [11, 0], [11.4, -1080, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": "red" },
-          { "type": "text", "font": "flex", "text": "Type", "size": 640, "color": "bone", "weight": 100, "width": 62, "letters": { "stagger": 0.1, "animate": { "weight": { "keys": [[9.5, 0], [10, 800, "in-out-sine"], [10.5, 0, "in-out-sine"]], "loop": "repeat" }, "width": { "keys": [[9.5, 0], [10, 50, "in-out-sine"], [10.5, 0, "in-out-sine"]], "loop": "repeat" } } } }
-        ] },
-        { "//": "Shapes", "type": "group", "clip": true, "w": 1920, "h": 1080, "start": 11, "end": 12.9, "animate": { "y": [[11, 1080], [11.4, 0, "out-expo"], [12.5, 0], [12.9, -1080, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": "ink" },
-          { "//": "A download button: the ring fills, the arrow becomes a tick", "type": "path", "d": "M0 -330 A330 330 0 0 1 330 0 A330 330 0 0 1 0 330 A330 330 0 0 1 -330 0 A330 330 0 0 1 0 -330 Z", "x": 960, "y": 540, "stroke": "#ffffff24", "strokeWidth": 34, "fill": "#00000000" },
-          { "type": "path", "d": "M0 -330 A330 330 0 0 1 330 0 A330 330 0 0 1 0 330 A330 330 0 0 1 -330 0 A330 330 0 0 1 0 -330 Z", "x": 960, "y": 540, "stroke": "red", "strokeWidth": 34, "fill": "#00000000", "animate": { "trimEnd": [[11.15, 0], [11.85, 1, "in-out-cubic"]] } },
-          { "type": "path", "d": "M0 -330 A330 330 0 0 1 330 0 A330 330 0 0 1 0 330 A330 330 0 0 1 -330 0 A330 330 0 0 1 0 -330 Z", "x": 960, "y": 540, "stroke": "red", "strokeWidth": 10, "fill": "#00000000", "start": 11.85, "animate": { "scale": [[11.85, 1], [12.5, 2.1, "out-expo"]], "opacity": [[11.85, 1], [12.5, 0]] } },
-          { "type": "path", "d": "M0 -330 A330 330 0 0 1 330 0 A330 330 0 0 1 0 330 A330 330 0 0 1 -330 0 A330 330 0 0 1 0 -330 Z", "x": 960, "y": 540, "fill": "red", "start": 11.8, "animate": { "scale": [[11.8, 0], [12.15, 1.05, "out-back"]] } },
-          { "type": "path", "d": "M-26 -150 H26 V20 H96 L0 130 L-96 20 H-26 Z", "to": "M-120 0 L-86 -34 L-40 12 L86 -114 L120 -80 L-40 80 Z", "x": 960, "fill": "bone", "scale": 1.5, "animate": { "y": [[11.15, 555], [11.5, 575, "in-out-sine"], [11.85, 540, "in-out-sine"]], "morph": [[11.8, 0], [12.1, 1, "out-back"]] } }
-        ] },
-        { "//": "Charts", "type": "group", "start": 12.5, "end": 15.9, "animate": { "y": [[12.5, 1080], [12.9, 0, "out-expo"], [15.5, 0], [15.9, -1080, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": "#ffffff" },
-          { "type": "text", "font": "flex", "weight": 700, "text": "Time to draw each frame of this video, on one core", "size": 66, "anchor": "left", "x": 130, "y": 130, "color": "ink" },
-          { "type": "rect", "anchor": "left", "x": 130, "y": 880, "w": 1660, "h": 4, "fill": "#140a0c40" },
-          { "type": "rect", "//": "scale", "anchor": "left", "x": 130, "y": 725, "w": 1660, "h": 2, "fill": "#140a0c30" },
-          { "type": "text", "font": "flex", "weight": 600, "//": "scale name", "text": "100 ms", "size": 56, "anchor": "bottom-right", "x": 1790, "y": 708, "color": "grey" },
-          { "type": "path", "plot": { "data": "ms", "w": 1660, "h": 560, "min": 0 }, "anchor": "bottom-left", "x": 130, "y": 878, "stroke": "red", "strokeWidth": 9, "cap": "flat", "tip": 34, "animate": { "trimEnd": [[12.7, 0], [13.9, 1, "in-out-cubic"]] } },
-          { "type": "rect", "//": "peak dot", "x": 802, "y": 318, "w": 34, "h": 34, "radius": 17, "fill": "ink", "start": 13.6, "enter": { "type": "pop", "duration": 0.2 } },
-          { "type": "text", "font": "flex", "weight": 700, "//": "peak", "text": "slowest 366 ms, motion blur", "size": 58, "anchor": "bottom-left", "x": 802, "y": 285, "color": "ink", "start": 13.6, "enter": { "type": "fade", "duration": 0.15 } },
-          { "type": "text", "font": "flex", "weight": 900, "width": 108, "//": "typical", "text": "13 ms", "size": 170, "anchor": "top-left", "x": 124, "y": 235, "color": "red" },
-          { "type": "text", "font": "flex", "weight": 700, "//": "total", "text": "typical frame", "size": 60, "anchor": "top-left", "x": 130, "y": 408, "color": "red" },
-          { "type": "text", "font": "flex", "weight": 600, "text": "0 s", "size": 56, "anchor": "top-left", "x": 130, "y": 920, "color": "grey" },
-          { "type": "text", "font": "flex", "weight": 600, "text": "42 s", "size": 56, "anchor": "top-right", "x": 1790, "y": 920, "color": "grey" }
-        ] },
-        { "//": "3D", "type": "group", "start": 15.5, "end": 17.4, "animate": { "y": [[15.5, 1080], [15.9, 0, "out-expo"], [17, 0], [17.4, -1080, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": { "type": "linear", "angle": 90, "stops": ["#ff4a4f", "#c90f24"] } },
-          { "//": "A phone that plays this video", "type": "rect", "y": 965, "h": 56, "radius": 28, "fill": "#5a000ab0", "blur": 26, "animate": { "w": [[15.5, 500], [16.3, 1240, "out-cubic"], [17.4, 1090, "in-out-sine"]] } },
-          { "type": "group", "pivot": [960, 520], "rotateX": -10, "animate": { "rotateY": [[15.5, -80], [17.4, 28, "out-cubic"]], "scale": [[15.5, 0.9], [17.4, 1, "out-cubic"]] }, "layers": [
-            { "type": "path", "d": "M-630 -365 H630 A110 110 0 0 1 740 -255 V255 A110 110 0 0 1 630 365 H-630 A110 110 0 0 1 -740 255 V-255 A110 110 0 0 1 -630 -365 Z", "x": 960, "y": 520, "fill": "#2a2023", "extrude": { "depth": 90, "color": "#b3a5a4" } },
-            { "type": "group", "z": 1, "x": 258, "y": 187, "clip": true, "w": 1404, "h": 666, "radius": 78, "layers": [
-              { "type": "rect", "x": 702, "y": 333, "w": 1404, "h": 666, "fill": "bone" },
-              { "type": "text", "font": "flex", "weight": 900, "width": 108, "text": "An AI made\nthis video.", "size": 190, "lineHeight": 1.08, "anchor": "left", "x": 110, "y": 333, "color": "red" },
-              { "//": "Light that slides over the glass", "type": "rect", "y": 333, "w": 520, "h": 1500, "rotate": 24, "fill": { "type": "linear", "angle": 0, "stops": ["#ffffff00", "#ffffff80", "#ffffff00"] }, "animate": { "x": [[15.6, -500], [17.3, 1500, "in-out-sine"]] } }
-            ] }
-          ] }
-        ] },
-        { "//": "Video", "type": "group", "start": 17, "end": 18.9, "animate": { "y": [[17, 1080], [17.4, 0, "out-expo"], [18.5, 0], [18.9, -1080, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": "#ffffff" },
-          { "type": "video", "src": "media/keys.mp4", "w": 1920, "h": 1080, "start": 17, "end": 18.9 },
-          { "type": "group", "start": 17.35, "animate": { "x": [[17.35, -1300], [17.75, 0, "out-expo"]] }, "layers": [
-            { "type": "rect", "anchor": "left", "x": 100, "y": 900, "w": 1070, "h": 170, "radius": 24, "fill": "ink" },
-            { "type": "text", "font": "flex", "weight": 800, "text": "Footage, with text on top", "size": 80, "anchor": "left", "x": 150, "y": 900, "color": "bone" }
-          ] }
-        ] },
-        { "//": "Particles", "type": "group", "clip": true, "w": 1920, "h": 1080, "start": 18.5, "end": 20.15, "animate": { "y": [[18.5, 1080], [18.9, 0, "out-expo"], [19.9, 0], [20.15, -1080, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": "ink" },
-          { "type": "particles", "shape": "dot", "colors": ["red", "red", "#ff5a50", "bone"], "form": { "text": "Arteria", "font": "flex", "weight": 900, "width": 108, "size": 420 }, "x": 960, "y": 540, "count": 3200, "size": [14, 22], "spread": [1900, 1060], "depth": 0, "swirl": 0.5, "animate": { "progress": [[18.5, 0.1], [19.55, 1, "in-out-sine"]] } }
-        ] },
-        { "//": "The mistake, on purpose", "check": false, "type": "group", "start": 19.9, "animate": { "y": [[19.9, 1080], [20.15, 0, "out-expo"]] }, "layers": [
-          { "type": "rect", "w": 1920, "h": 1080, "fill": "red" },
-          { "type": "text", "font": "flex", "weight": 900, "text": "An AI made this video.", "size": 220, "color": "bone", "animate": { "scale": [[22.75, 1], [23.15, 0.6416, "out-back"]] } }
-        ] }
-      ] },
-
-      { "//": "How fast", "type": "group", "start": 26.1, "end": 30.3, "animate": { "y": [[29.6, 0], [30.3, -1080, "in-out-expo"]] }, "layers": [
-        { "style": "head", "text": "This whole video rendered in", "start": 26.15, "end": 30.3 },
-        { "style": "time", "//": "gpu seconds", "x": 96, "animate": { "value": [[27, 0], [28.01, 10.6, "linear"]] } },
-        { "style": "time", "//": "cpu seconds", "x": 986, "color": "ink", "animate": { "value": [[27, 0], [28.5, 15.8, "linear"]] } },
-        { "style": "track", "x": 110 }, { "style": "track", "x": 1000 },
-        { "style": "done", "//": "gpu bar", "x": 110, "animate": { "w": [[27, 40], [28.01, 204, "linear"]] } },
-        { "style": "done", "//": "cpu bar", "x": 1000, "fill": "ink", "animate": { "w": [[27, 40], [28.5, 305, "linear"]] } },
-        { "style": "under", "x": 110, "text": "With an RTX 4050 laptop GPU", "color": "red" },
-        { "style": "under", "x": 1000, "text": "CPU only, Core i7-13620H" },
-        { "style": "note", "y": 915, "text": "A full bar is the 42 s this video lasts: 2,520 frames at 1080p60.", "start": 26.9 },
-        { "style": "note", "y": 990, "text": "The GPU only encodes. Drawing takes 8.3 s on 16 CPU threads.", "start": 26.9 }
-      ] },
-
-      { "//": "Against other tools", "type": "group", "start": 29.6, "end": 34, "animate": { "y": [[29.6, 1080], [30.3, 0, "in-out-expo"], [33.3, 0], [34, -1080, "in-out-expo"]] }, "layers": [
-        { "style": "head", "text": "One 5 s scene, three tools", "enter": "none", "exit": "none" },
-        { "style": "tool", "y": 340, "text": "Arteria", "color": "red" }, { "style": "tool", "y": 530, "text": "Remotion" }, { "style": "tool", "y": 720, "text": "MoviePy" },
-        { "style": "race", "//": "arteria bar", "y": 340, "fill": "red", "animate": { "w": [[30.4, 0], [30.49, 55, "linear"]] } },
-        { "style": "race", "//": "remotion bar", "y": 530, "animate": { "w": [[30.4, 0], [30.81, 240, "linear"]] } },
-        { "style": "race", "//": "moviepy bar", "y": 720, "animate": { "w": [[30.4, 0], [31.9, 880, "linear"]] } },
-        { "style": "lap", "//": "arteria lap", "y": 340, "color": "red", "animate": { "value": [[30.4, 0], [30.49, 2.0, "linear"]], "x": [[30.4, 650], [30.49, 705, "linear"]] } },
-        { "style": "lap", "//": "remotion lap", "y": 530, "animate": { "value": [[30.4, 0], [30.81, 8.7, "linear"]], "x": [[30.4, 650], [30.81, 890, "linear"]] } },
-        { "style": "lap", "//": "moviepy lap", "y": 720, "animate": { "value": [[30.4, 0], [31.9, 31.9, "linear"]], "x": [[30.4, 650], [31.9, 1530, "linear"]] } },
-        { "style": "note", "y": 915, "text": "1080p60, from the command to the finished MP4. Shorter is better.", "start": 30.4 },
-        { "style": "note", "y": 990, "text": "Same laptop, CPU only. Remotion 4.0 and MoviePy 2.2.", "start": 30.4 }
-      ] },
-
-      { "//": "What it is", "type": "group", "start": 33.3, "end": 38.2, "animate": { "y": [[33.3, 1080], [34, 0, "in-out-expo"], [37.5, 0], [38.2, -1080, "in-out-expo"]] }, "layers": [
-        { "style": "head", "text": "What it is", "enter": "none", "exit": "none" },
-        { "type": "rect", "anchor": "left", "x": 110, "y": 262, "w": 1700, "h": 4, "fill": "ink" },
-        { "type": "text", "font": "flex", "weight": 800, "width": 108, "text": "One program", "size": 78, "anchor": "left", "x": 110, "y": 380, "color": "red" },
-        { "type": "text", "//": "size", "font": "flex", "weight": 600, "text": "3.5 MB, plus ffmpeg.", "size": 62, "anchor": "left", "x": 860, "y": 380, "color": "ink" },
-        { "type": "rect", "anchor": "left", "x": 110, "y": 498, "w": 1700, "h": 2, "fill": "#140a0c40" },
-        { "type": "text", "font": "flex", "weight": 800, "width": 108, "text": "Written in Blood", "size": 78, "anchor": "left", "x": 110, "y": 616, "color": "red", "start": 34.5, "enter": { "type": "up", "duration": 0.35 } },
-        { "type": "text", "font": "flex", "weight": 600, "text": "A new programming language.", "size": 62, "anchor": "left", "x": 860, "y": 616, "color": "ink", "start": 34.5, "enter": { "type": "up", "duration": 0.35 } },
-        { "type": "rect", "anchor": "left", "x": 110, "y": 734, "w": 1700, "h": 2, "fill": "#140a0c40", "start": 34.5, "enter": { "type": "wipe", "duration": 0.35 } },
-        { "type": "text", "font": "flex", "weight": 800, "width": 108, "text": "Made for agents", "size": 78, "anchor": "left", "x": 110, "y": 852, "color": "red", "start": 35.5, "enter": { "type": "up", "duration": 0.35 } },
-        { "type": "text", "font": "flex", "weight": 600, "text": "SKILL.md teaches them to use it.", "size": 62, "anchor": "left", "x": 860, "y": 852, "color": "ink", "start": 35.5, "enter": { "type": "up", "duration": 0.35 } }
-      ] },
-
-      { "//": "The end", "type": "rect", "fill": "red", "w": 1920, "h": 1080, "start": 37.5, "animate": { "y": [[37.5, 1620], [38.2, 540, "in-out-expo"]] } },
-      { "type": "text", "font": "flex", "width": 108, "text": "Arteria", "size": 420, "anchor": "left", "x": 124, "y": 400, "color": "bone", "start": 37.85, "enter": { "type": "rise", "by": "char", "stagger": 0.03, "duration": 0.5 }, "animate": { "weight": [[38, 400], [39, 900, "out-expo"]] } },
-      { "type": "text", "font": "flex", "weight": 700, "width": 104, "text": "Motion graphics from a JSON file.", "size": 84, "anchor": "left", "x": 130, "y": 680, "color": "bone", "start": 38.6, "enter": { "type": "rise", "by": "word", "stagger": 0.04, "duration": 0.4 } },
-      { "type": "group", "pivot": [470, 880], "start": 39.5, "animate": { "scale": [[39.5, 0.8], [39.8, 1, "out-back"]], "opacity": [[39.5, 0], [39.6, 1]] }, "layers": [
-        { "type": "rect", "anchor": "left", "x": 130, "y": 880, "w": 820, "h": 130, "radius": 65, "fill": "bone" },
-        { "type": "text", "font": "flex", "weight": 800, "width": 104, "text": "Get it: link in the post", "size": 62, "x": 540, "y": 880, "color": "red" }
-      ] }
-    ] }
+    {
+      "id": "claim", "duration": 1.6, "background": "#f4ebdf", "camera": {"perspective": 1700},
+      "post": {
+        "animate": {
+          "aberration": [[0, 0], [0.64, 0, "hold"], [0.66, 16], [0.84, 0, "out-cubic"], [1.3, 0, "hold"], [1.6, 26, "in-cubic"]]
+        }
+      },
+      "layers": [
+        {
+          "type": "pixels", "skip": 16,
+          "animate": {
+            "m1": [[0, 0], [0.08, 0, "hold"], [0.28, 1, "out-back"]],
+            "m2": [[0, 0], [0.26, 0, "hold"], [0.46, 1, "out-back"]],
+            "m3": [[0, 0], [0.44, 0, "hold"], [0.64, 1, "out-back"]],
+            "m4": [[0, 0], [0.62, 0, "hold"], [0.88, 1, "out-back"]],
+            "kick": [
+              [0, 0], [0.1, 0, "hold"], [0.17, 1], [0.27, 0.25, "out-quad"], [0.28, 0, "hold"], [0.35, 1],
+              [0.45, 0.25, "out-quad"], [0.46, 0, "hold"], [0.53, 1], [0.63, 0.25, "out-quad"], [0.64, 0, "hold"],
+              [0.71, 1], [0.87, 0.25, "out-quad"], [1.05, 0]
+            ],
+            "press": [[0, 0], [1.02, 0, "hold"], [1.1, 1, "out-cubic"], [1.24, 0, "in-out-sine"]],
+            "zoom": [
+              [0, 1.12], [0.12, 1, "out-cubic"], [0.64, 1, "hold"], [0.8, 1.14, "out-back"], [1.02, 1.12, "linear"],
+              [1.11, 0.96, "out-cubic"], [1.24, 1.06, "in-out-sine"], [1.52, 9, "in-expo"], [1.6, 26, "linear"]
+            ],
+            "dark": [[0, 0], [1.36, 0, "hold"], [1.6, 0.85, "in-quad"]]
+          },
+          "formula": [
+            "play(p, v) { a1 = ((272 - p) * 230 - v * 420) / 479; b1 = ((272 - p) * 230 + v * 420) / 479; return smin(smin(a1, b1, 70), p + 196, 70) + 16 }",
+            "bar(p, v, c, d, k) = 52 - length(max(abs(p - c) - k, 0), v - d)",
+            "lines(p, v) = 0 - smin(smin(0 - bar(p, v, 0, -150, 240), 0 - bar(p, v, 0, 0, 240), 26), 0 - bar(p, v, -80, 150, 160), 26)",
+            "photo(p, v) = smin(smin(310 - abs(p), 222 - abs(v), 90) + 12, length(p - 150, v + 84) - 50, 24)",
+            "icon(p, v) = 232 - pow(pow(abs(p), 5) + pow(abs(v), 5), 0.2)",
+            "deep(p, q) { u1 = p / zoom; v1 = (q + 132) / zoom; o1 = atan(v1, u1); d1 = mix(mix(mix(mix(play(u1, v1), lines(u1, v1), m1), photo(u1, v1), m2), icon(u1, v1), m3), play(u1, v1), m4); return d1 + smooth(0, 150, length(u1, v1)) * (3 * sin(3 * o1 + t * 5) + 15 * kick * sin(4 * o1 - t * 40)) }",
+            "M = mix(mix(mix(mix(150, 56, m1), 150, m2), 200, m3), 150, m4)",
+            "rise(p, q) { s1 = 1 - sat(deep(p, q) / M); return 0.92 * M * pow(1 - s1 * s1, 0.6) * mix(1, 0.72, press) }",
+            "brim(p, q) = deep(p, q) * zoom",
+            "h = rise(x, y); e = 2 * max(1, zoom * 0.5)",
+            "nx = (rise(x - e, y) - rise(x + e, y)) / (2 * e); ny = (rise(x, y - e) - rise(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(brim(x, y) * 0.8 + 0.5); far = brim(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)",
+            "r *= 1 - dark; g *= 1 - dark; b *= 1 - dark"
+          ]
+        },
+        {
+          "type": "group", "pivot": [960, 420],
+          "layers": [
+            {
+              "type": "text", "text": "An AI made this", "font": "flex", "weight": 780, "width": 100, "size": 150,
+              "anchor": "left", "x": 196, "y": 890, "color": "#0a0708"
+            },
+            {
+              "type": "group",
+              "layers": [
+                {
+                  "type": "group",
+                  "layers": [
+                    {
+                      "type": "text", "text": "film.", "font": "flex", "weight": 900, "width": 100, "size": 150,
+                      "anchor": "left", "x": 1370, "y": 890, "color": "#e3142b"
+                    },
+                    {
+                      "type": "text", "text": "text", "font": "flex", "weight": 780, "width": 100, "size": 150,
+                      "anchor": "left", "x": 1370, "y": 1190, "color": "#0a0708"
+                    },
+                    {
+                      "type": "text", "text": "image", "font": "flex", "weight": 780, "width": 100, "size": 150,
+                      "anchor": "left", "x": 1370, "y": 1490, "color": "#0a0708"
+                    },
+                    {
+                      "type": "text", "text": "app", "font": "flex", "weight": 780, "width": 100, "size": 150,
+                      "anchor": "left", "x": 1370, "y": 1790, "color": "#0a0708"
+                    },
+                    {
+                      "type": "text", "text": "film.", "font": "flex", "weight": 900, "width": 100, "size": 150,
+                      "anchor": "left", "x": 1370, "y": 2090, "color": "#e3142b",
+                      "track": {
+                        "color": "#e3142b", "dotColor": "#e3142b", "labelColor": "#0a0708", "width": 3, "size": 26,
+                        "pad": 16, "start": 0.88, "end": 1.26, "snap": 0.14
+                      }
+                    }
+                  ],
+                  "check": false,
+                  "animate": {
+                    "y": [
+                      [0, 0], [0.1, 0, "hold"], [0.24, -300, "in-out-cubic"], [0.28, -300, "hold"],
+                      [0.42, -600, "in-out-cubic"], [0.46, -600, "hold"], [0.6, -900, "in-out-cubic"],
+                      [0.64, -900, "hold"], [0.84, -1200, "out-back"]
+                    ]
+                  }
+                }
+              ],
+              "mask": {
+                "type": "rect", "anchor": "left", "x": 1330, "y": 890, "w": 760, "h": 390,
+                "fill": {
+                  "type": "linear", "angle": 90,
+                  "stops": [[0, "#ffffff00"], [0.3, "#ffffff"], [0.7, "#ffffff"], [1, "#ffffff00"]]
+                }
+              }
+            }
+          ],
+          "animate": {
+            "scale": [[0, 1.04], [0.4, 1, "out-expo"], [1.24, 1.01, "linear"], [1.56, 4.6, "in-expo"]],
+            "opacity": [[0, 1], [1.5, 1, "hold"], [1.56, 0]]
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera", "duration": 0.8, "background": "#050203",
+      "camera": {
+        "perspective": 1700,
+        "animate": {"z": [[0, 320], [0.25, 0, "out-expo"], [0.8, 60, "linear"]], "rotate": [[0, -5], [0.3, 0, "out-expo"]]}
+      },
+      "post": {
+        "bloom": 0.45, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 30], [0.16, 0, "out-cubic"]], "bloom": [[0, 1.65], [0.2, 0.45, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 900000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "motionBlur": 0,
+          "animate": {
+            "grow": [[0, 0.1], [0.45, 0.72, "out-expo"], [0.8, 0.86, "linear"]],
+            "rotateY": [[0, -30], [0.8, 14, "out-cubic"]], "seed": [[0, 0], [1, 0]]
+          },
+          "formula": [
+            "k = floor(r3 * 5); R = 60 + 52 * k; a = r1 * tau; b = r2 * 2 - 1; q = sqrt(1 - b * b)",
+            "x = q * cos(a) * R; y = b * R; z = q * sin(a) * R",
+            "f = 0.0040; m = 250 * grow; T = t + seed",
+            "for j in 5 { x += m * sin(y * f + T * 0.55 + j + k * 0.35); y += 0.8 * m * cos(z * f + 1.3 * j + T * 0.4); z += m * sin(x * f + 2.1 + T * 0.5); f *= 1.60; m *= 0.60 }",
+            "s = 0.35 + 1.5 * grow; x *= s; y *= s; z *= s",
+            "tone = 0.32 + 0.08 * k + 0.32 * noise(x / 300, y / 300, z / 300)",
+            "light = 0.020 + 0.14 * smooth(0.05, 1.0, grow); size = 1.8"
+          ]
+        },
+        {
+          "type": "text", "text": "No camera.", "font": "flex", "weight": 800, "width": 100, "size": 250,
+          "anchor": "top", "color": "#ffffff", "along": "M250 500 Q960 720 1670 500", "progress": 0.5,
+          "letters": {
+            "stagger": 0.016, "from": "center",
+            "animate": {
+              "scale": [[0, 1.5], [0.16, 1, "out-expo"]], "rotate": [[0, -14], [0.2, 0, "out-expo"]],
+              "opacity": [[0, 0], [0.04, 1]]
+            }
+          },
+          "track": {
+            "color": "#ff4a5c", "dotColor": "#00000000", "labelColor": "#ffffff", "width": 2, "size": 24, "pad": 8,
+            "by": "char", "link": true, "bow": 60, "start": 0.1, "stagger": 0.02, "snap": 0.12, "label": "{x}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "footage", "duration": 0.8, "background": "#f4ebdf",
+      "camera": {
+        "perspective": 1700,
+        "animate": {"z": [[0, 320], [0.25, 0, "out-expo"], [0.8, 60, "linear"]], "rotate": [[0, 5], [0.3, 0, "out-expo"]]}
+      },
+      "post": {
+        "bloom": 0, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0,
+        "animate": {"aberration": [[0, 30], [0.16, 0, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 900000, "colors": ["#3a0610", "#8a0c1e", "#e3142b", "#ff5a4a"], "look": "ink",
+          "motionBlur": 0,
+          "animate": {
+            "grow": [[0, 0.1], [0.45, 0.72, "out-expo"], [0.8, 0.86, "linear"]],
+            "rotateY": [[0, 150], [0.8, 106, "out-cubic"]], "seed": [[0, 6], [1, 6]],
+            "y": [[0, 540], [0.45, 660, "out-expo"], [0.8, 700, "linear"]]
+          },
+          "formula": [
+            "k = floor(r3 * 5); R = 60 + 52 * k; a = r1 * tau; b = r2 * 2 - 1; q = sqrt(1 - b * b)",
+            "x = q * cos(a) * R; y = b * R; z = q * sin(a) * R",
+            "f = 0.0040; m = 250 * grow; T = t + seed",
+            "for j in 5 { x += m * sin(y * f + T * 0.55 + j + k * 0.35); y += 0.8 * m * cos(z * f + 1.3 * j + T * 0.4); z += m * sin(x * f + 2.1 + T * 0.5); f *= 1.60; m *= 0.60 }",
+            "s = 0.35 + 1.5 * grow; x *= s; y *= s; z *= s",
+            "tone = 0.32 + 0.08 * k + 0.32 * noise(x / 300, y / 300, z / 300)",
+            "light = 0.08 + 0.15 * smooth(0.05, 1.0, grow); size = 1.9"
+          ]
+        },
+        {
+          "type": "text", "text": "No footage.", "font": "flex", "weight": 800, "width": 100, "size": 250,
+          "anchor": "center", "x": 960, "y": 540, "color": "#0a0708", "fitWidth": 1640,
+          "letters": {
+            "stagger": 0.016, "from": "center",
+            "animate": {
+              "scale": [[0, 1.5], [0.16, 1, "out-expo"]], "rotate": [[0, -14], [0.2, 0, "out-expo"]],
+              "opacity": [[0, 0], [0.04, 1]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "code", "duration": 3.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"rotate": [[0, 0], [1.4, 0, "hold"], [3.2, 70, "in-cubic"]]}},
+      "transition": {
+        "type": "cells", "duration": 0.44, "from": "left", "size": 30, "look": "glyphs", "ground": "#050203",
+        "ease": "linear"
+      },
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0,
+        "animate": {"bloom": [[0, 0], [0.24, 0, "hold"], [0.5, 0.4]]}
+      },
+      "layers": [
+        {
+          "type": "points", "colors": ["#e3142b", "#ff8a6a", "#ffffff"],
+          "animate": {
+            "curl": [[0, 0], [1.3, 0, "hold"], [2.3, 1, "in-out-cubic"]],
+            "lean": [[0, 0], [1.3, 0, "hold"], [2.3, 1, "in-out-cubic"]],
+            "go": [[0, 0], [1.6, 900, "linear"], [3.2, 9500, "in-quad"]],
+            "dim": [[0, 0], [0.4, 0, "hold"], [0.5, 1], [1.5, 1, "hold"], [1.7, 0]]
+          },
+          "formula": [
+            "cu = max(curl, 0.004); R = 120 * 27 / tau; th = (col - 120 / 2 + 0.5) / 120 * tau * cu; R1 = R / cu",
+            "px = R1 * sin(th) + 640 * (1 - curl); pz = R1 * (cos(th) - 1); py = (row - 9) * 48 - go",
+            "tip = lean * pi / 2; pz += R * lean; y = py * cos(tip) + pz * sin(tip); z = pz * cos(tip) - py * sin(tip); x = px; y -= 0",
+            "size = 46",
+            "tone = 0.1 + hash(row, 2) * 0.5 + 0.4 * hash(col, row)",
+            "light = (0.95 - 0.72 * dim) * smooth(-9000, -1500, z) * smooth(1600, 900, z)"
+          ],
+          "file": "arteria.json", "wrap": 120, "font": "mono-bold"
+        },
+        {
+          "type": "text", "text": "One text file.", "font": "flex", "weight": 800, "width": 100, "size": 190,
+          "anchor": "center", "x": 960, "y": 540, "color": "#ffffff", "start": 0.4, "end": 1.6,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.06, "duration": 0.3}
+        }
+      ]
+    },
+    {
+      "id": "artery", "duration": 3.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"rotate": [[0, 0], [3.2, -38, "in-out-sine"]]}},
+      "post": {"bloom": 0.3, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.45},
+      "layers": [
+        {
+          "type": "pixels", "every": 3,
+          "animate": {"go": [[0, 0], [3.2, 46, "in-quad"]], "end": [[0, 0], [1.8, 0, "hold"], [3.2, 1, "in-quad"]]},
+          "formula": [
+            "px = x / 540; py = y / 540; s = 3; qx = px; qy = py",
+            "for k in 5 { bx = 0.9 * (sin((s + go) * 0.21) - sin(go * 0.21) - 0.2 * s * cos(go * 0.21)); by = 0.7 * (sin((s + go) * 0.17 + 1) - sin(go * 0.17 + 1) - 0.16 * s * cos(go * 0.17 + 1)); qx = px - bx / s; qy = py - by / s; s = clamp(1.25 / max(length(qx, qy), 0.02), 0.4, 60) }",
+            "a = atan(qy, qx); d = s + go",
+            "wall(a, d) { ca = cos(a); sa = sin(a); f1 = sin(d * 2.6 + 2.2 * noise(ca * 1.4, sa * 1.4, d * 0.4)); return 0.34 * f1 * abs(f1) + 0.50 * noise(ca * 1.9, sa * 1.9, d * 1.1) + 0.16 * noise(ca * 5, sa * 5, d * 3.2) + 0.03 * noise(ca * 19, sa * 19, d * 13) }",
+            "h = wall(a, d); ha = (wall(a + 0.03, d) - h) / 0.03; hd = (wall(a, d + 0.04) - h) / 0.04",
+            "nx = -ha * 0.5; ny = -hd * 0.62; m = 1 / length(nx, ny, 1); nx *= m; ny *= m; nz = m",
+            "lit = sat(0.30 + 0.55 * nz - 0.62 * ny - 0.20 * nx); wet = pow(sat(0.80 * nz - 0.56 * ny + 0.16 * nx), 26)",
+            "vein = pow(1 - abs(noise(cos(a) * 2.6, sin(a) * 2.6, d * 0.9 + 4)), 26) + 0.6 * pow(1 - abs(noise(cos(a) * 5, sin(a) * 5, d * 1.9)), 26)",
+            "far = exp(-s * 0.085); lamp = 1.25 / (0.55 + 0.16 * s); body = lit * lit * lamp",
+            "r = 0.02 + 0.86 * body - 0.22 * vein * body; g = 0.003 + 0.17 * body * lit - 0.13 * vein * body; b = 0.008 + 0.16 * body * lit - 0.09 * vein * body",
+            "r += wet * 0.62 * far; g += wet * 0.44 * far; b += wet * 0.40 * far",
+            "f = 1 - exp(-s * s * (0.0011 + 0.05 * end * end)); r = mix(r, 1.0, f); g = mix(g, 0.16 + 0.80 * f * f, f); b = mix(b, 0.12 + 0.80 * f * f, f)",
+            "f = smooth(0.80, 1, end); r += f; g += f; b += f; a = 1"
+          ]
+        },
+        {
+          "type": "points", "count": 620000, "colors": ["#1c0004", "#8c0716", "#ff1f33", "#ffe9df"], "look": "ink",
+          "hide": 40,
+          "animate": {"go": [[0, 0], [3.2, 46, "in-quad"]], "end": [[0, 0], [1.8, 0, "hold"], [3.2, 1, "in-quad"]]},
+          "formula": [
+            "k = floor(u * 44); a = r1 * tau; q = sqrt(r2); side = r3 < 0.5 ? -1 : 1",
+            "R = 104; e = sqrt(max(1 - q * q, 0.02)); w = 0.42 + 1.45 * q * q; lx = R * q * cos(a); lz = R * q * sin(a); ly = side * R * 0.34 * e * w",
+            "slope = 0.34 * (2.9 * q * e - q * w / e); m = 1 / length(slope, 1); mx = -slope * cos(a) * m; my = side * m; mz = -slope * sin(a) * m",
+            "w1 = hash(k, 1) * tau + t * (1 + 2 * hash(k, 2)); w2 = hash(k, 3) * tau + t * (0.6 + 1.6 * hash(k, 4)); c1 = cos(w1); s1 = sin(w1); c2 = cos(w2); s2 = sin(w2)",
+            "ux = lx * c1 - ly * s1; uy = lx * s1 + ly * c1; vy = uy * c2 - lz * s2; vz = uy * s2 + lz * c2",
+            "nx = mx * c1 - my * s1; uy = mx * s1 + my * c1; ny = uy * c2 - mz * s2; nz = uy * s2 + mz * c2",
+            "cz = (hash(k, 5) * 7600 + go * 190 * (0.75 + 0.5 * hash(k, 6))) % 7600 - 6300; o = hash(k, 7) * tau; Q = 150 + 330 * sqrt(hash(k, 8))",
+            "x = ux + Q * cos(o); y = vy + Q * sin(o); z = vz + cz",
+            "lit = sat(-0.40 * nx - 0.60 * ny + 0.69 * nz); wet = pow(sat(-0.22 * nx - 0.33 * ny + 0.92 * nz), 30); back = pow(1 - abs(nz), 2.5)",
+            "on = smooth(-6300, -4000, cz) * smooth(1250, 700, cz) * (1 - end); tone = sat(0.04 + 0.62 * lit * lit + 0.22 * back) + 0.6 * wet",
+            "light = on; size = 3.6 * (on > 0)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eye", "duration": 1.6, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 520], [0.3, 60, "out-expo"], [1.6, 160, "linear"]]}},
+      "post": {
+        "bloom": 0.45, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {
+          "aberration": [[0, 30], [0.16, 0, "out-cubic"]], "bloom": [[0, 2.0500000000000003], [0.2, 0.45, "out-cubic"]]
+        }
+      },
+      "layers": [
+        {
+          "type": "points", "count": 620000, "colors": ["#200006", "#e3142b", "#ff9a70", "#fff4e8"], "gain": 1.2,
+          "x": 1090, "y": 490,
+          "animate": {
+            "open": [
+              [0, 40], [0.16, 262, "out-expo"], [0.75, 205, "in-out-sine"], [0.8, 205], [0.92, 262, "out-expo"],
+              [1.6, 190, "in-out-sine"]
+            ],
+            "rotate": [[0, -14], [1.6, 6, "out-cubic"]], "rotateY": [[0, -16], [1.6, 12, "in-out-sine"]]
+          },
+          "formula": [
+            "k = floor(r1 * 460); a = (k + hash(k) * 0.8) / 460 * tau; s = r2",
+            "rad = open + (440 - open) * s",
+            "w = 0.10 * noise(k * 0.7, s * 3, 1) + 0.05 * noise(cos(a) * 6, sin(a) * 6, s * 7 + open / 60)",
+            "x = rad * cos(a + w); y = rad * sin(a + w); z = 60 * sin(s * pi) + 20 * hash(k, 5)",
+            "tone = 0.22 + 0.62 * pow(1 - s, 1.5) + 0.38 * noise(cos(a) * 9, sin(a) * 9, s * 2)",
+            "light = (0.10 + 0.34 * hash(k, 3) + 0.25 * smooth(0.10, 0, abs(s - 0.34))) * smooth(0, 0.04, s) * (1 - smooth(0.92, 1, s)); size = 1.9"
+          ]
+        },
+        {
+          "type": "pixels", "x": 1090, "y": 490,
+          "formula": [
+            "d1 = max(abs(x + 118 + y * 0.12) - 74, abs(y + 172) - 92); d2 = max(abs(x + 118 + y * 0.12) - 5, 0 - 1000); d3 = abs(y + 172) - 5; v = smooth(6, -6, d1) * smooth(-2, 4, abs(x + 118 + y * 0.12) - 5) * smooth(-2, 4, d3); r = 1; g = 0.96; b = 0.93; a = 0.82 * v"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rose", "duration": 1.6, "background": "#f4ebdf",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 300], [0.3, 0, "out-expo"], [1.6, 60, "linear"]]}},
+      "layers": [
+        {
+          "type": "points", "count": 1400000, "colors": ["#45030f", "#980b1d", "#e3142b", "#ff5a4a"], "look": "ink",
+          "hide": 14, "gain": 2.5, "x": 1080, "y": 520, "rotateX": -52,
+          "animate": {
+            "grow": [[0, 0.25], [0.7, 0.94, "out-expo"], [1.6, 1.04, "linear"]],
+            "rotateY": [[0, -100], [0.7, 0, "out-expo"], [1.6, 40, "linear"]]
+          },
+          "formula": [
+            "a = (4 + 20 * pow(r2, 1.15)) * pi; v = pow(r1, 0.62); p = pi / 2 * exp(-a / (8 * pi))",
+            "m = 1 - (3.6 * a % tau) / pi; q = 1 - m * m * m * m / 2 + sin(15 * a) / 150",
+            "e = 2 * (v * v - v) * (v * v - v) * sin(p); s = q * (v * sin(p) + e * cos(p)); k = q * (v * cos(p) - e * sin(p))",
+            "g = grow",
+            "x = 520 * s * cos(a) * g",
+            "z = 520 * s * sin(a) * g; y = 190 - 520 * k * (0.55 + 0.45 * g)",
+            "tone = 0.12 + 0.75 * pow(v, 5) + 0.25 * noise(x / 60, y / 60, z / 60)",
+            "light = 0.05 + 0.34 * pow(1 - v, 2) + 0.55 * pow(v, 14) + 0.10 * r3; size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jellyfish", "duration": 1.6, "background": "#050203", "camera": {"perspective": 1700},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 18], [0.16, 0, "out-cubic"]], "bloom": [[0, 1.0], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 620000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "x": 1080, "rotateX": -14, "scale": 0.95, "rotate": -14,
+          "animate": {
+            "beat": [[0, 1], [0.5, 0, "in-out-sine"], [0.8, 1, "out-cubic"], [1.4, 0, "in-out-sine"], [1.6, 0.4]],
+            "y": [[0, 760], [0.5, 560, "out-expo"], [1.6, 470, "linear"]], "rotateY": [[0, -30], [1.6, 30, "linear"]]
+          },
+          "formula": [
+            "part = r1 < 0.42 ? 0 : (r1 < 0.80 ? 1 : 2)",
+            "a = r2 * tau; s = sqrt(r3); lat = s * 1.72; R = 330 * (1 - 0.18 * beat * s); rim = 1 + 0.045 * sin(a * 16) * smooth(0.7, 1, s)",
+            "bx = R * sin(lat) * cos(a) * rim; bz = R * sin(lat) * sin(a) * rim",
+            "by = -250 * cos(lat) * (1 + 0.16 * beat) + 24 * beat * s",
+            "k = floor(r2 * 46); b = k / 46 * tau; h = r3; w = h * 900; sway = 26 * h * sin(w / 92 - t * 4 + k * 1.7) + 90 * h * noise(k * 3.1, w / 420 - t * 0.7, 2)",
+            "tx = R * 0.96 * (1 - 0.34 * h) * cos(b) + sway * cos(b * 3); tz = R * 0.96 * (1 - 0.34 * h) * sin(b) + sway * sin(b * 3); ty = 40 + 24 * beat + w",
+            "j = floor(r2 * 5); c = j / 5 * tau; f = r4 * 2 - 1; g = r3 * 640; fr = (30 + 46 * sin(g / 110)) * f; cu = g / 60 + j * 2 - t * 3",
+            "ax = 74 * cos(c) + fr * cos(cu) + 22 * f * sin(g / 9 + j); az = 74 * sin(c) + fr * sin(cu); ay = -60 + g + 30 * beat",
+            "x = part == 0 ? bx : (part == 1 ? tx : ax); y = (part == 0 ? by : (part == 1 ? ty : ay)) - 190; z = part == 0 ? bz : (part == 1 ? tz : az)",
+            "rib = pow(abs(cos(a * 8)), 40)",
+            "light = part == 0 ? 0.07 + 0.5 * pow(s, 9) + 0.30 * rib * s : (part == 1 ? 0.55 * (1 - h) * (1 - h) + 0.03 : 0.16 * (1 - g / 660))",
+            "tone = part == 0 ? 0.52 + 0.4 * pow(s, 5) + 0.25 * rib : (part == 1 ? 0.85 - 0.6 * h : 0.50 + 0.3 * abs(f)); size = 1.8"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree", "duration": 1.6, "background": "#f4ebdf",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 160], [0.3, 0, "out-expo"], [1.6, 60, "linear"]]}},
+      "layers": [
+        {
+          "type": "points", "count": 620000, "colors": ["#12060a", "#4a0510", "#e3142b", "#ff4438"], "look": "ink",
+          "x": 1130, "y": 570,
+          "animate": {
+            "grow": [[0, 0.3], [0.7, 1, "out-quad"]], "rotateY": [[0, -60], [0.7, 10, "out-expo"], [1.6, 40, "linear"]]
+          },
+          "formula": [
+            "L = floor(pow(r1, 0.62) * 13); x = 0; y = 470; z = 0; dx = 0; dy = -1; dz = 0; len = 200; w = 34; last = 34; path = floor(r2 * 8192)",
+            "for k in 13 {",
+            "  on = k <= L; go = on * len * (k == L ? r3 : 1)",
+            "  x += dx * go; y += dy * go; z += dz * go; last = on ? w * (1 - 0.32 * (k == L ? r3 : 1)) : last",
+            "  me = path % pow(2, k + 1); s = floor(me / pow(2, k)) * 2 - 1",
+            "  an = hash(me, k) * tau; tilt = s * (0.30 + 0.34 * hash(me, k, 3))",
+            "  dx += cos(an) * tilt; dz += sin(an) * tilt; dy -= 0.03; m = 1 / length(dx, dy, dz)",
+            "  dx *= m; dy *= m; dz *= m; len *= 0.80; w *= 0.68",
+            "}",
+            "o = r4 * tau; q = last * sqrt(hash(i)) * 0.5; x += q * cos(o); z += q * sin(o); y += q * 0.3 * sin(o)",
+            "leaf = L >= 11; far = leaf * 58; x += far * (hash(i, 1) - 0.5); y += far * (hash(i, 2) - 0.5); z += far * (hash(i, 3) - 0.5)",
+            "sway = (470 - y) / 900; x += 26 * sway * sway * sin(t * 2.2 + y / 190 + z / 300)",
+            "tone = leaf ? 0.62 + 0.38 * r4 : 0.05; light = (leaf ? 0.42 : 0.6) * sat((grow * 14.4 - L - (L < 12) * r3) * 3); size = leaf ? 2.4 : 1.9"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "butterfly", "duration": 0.8, "background": "#e3142b", "camera": {"perspective": 1700},
+      "layers": [
+        {
+          "type": "points", "count": 420000, "colors": ["#ffffff", "#ffffff"], "gain": 1.6, "x": 1080, "y": 530,
+          "rotateX": -16,
+          "animate": {
+            "flap": [
+              [0, 1.1], [0.2, 0, "out-cubic"], [0.42, 0.62, "in-out-sine"], [0.6, 0, "in-out-sine"],
+              [0.8, 0.3, "in-sine"]
+            ],
+            "rotateY": [[0, -26], [0.8, 10, "out-cubic"]], "rotate": [[0, -14], [0.8, 6, "out-cubic"]]
+          },
+          "formula": [
+            "a = u * 24 * pi",
+            "R = exp(sin(a)) - 2 * cos(4 * a) + pow(abs(sin((2 * a - pi) / 24)), 5); s = pow(r1, 0.35); lines = pow(abs(cos(s * 22)), 12)",
+            "px = R * sin(a) * s * 116; py = -R * cos(a) * s * 116 + 40; fl = 0.18 + 0.95 * flap",
+            "x = px * cos(fl); z = abs(px) * sin(fl); y = py",
+            "light = 0.02 + 0.16 * pow(s, 12) + 0.08 * lines; size = 1.8"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sea", "duration": 0.8, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"y": [[0, 130], [0.8, -40, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 18], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 800000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.3, "hide": 60,
+          "formula": [
+            "px = (r1 - 0.5) * 5200; pz = 900 - r2 * r2 * 5200; h = 0; f = 0.0018; m = 120; q = px; w = pz - t * 900; c = 0",
+            "for k in 5 {",
+            "  h += m * (1 - 2 * abs(sin(q * f + t * 1.5 + 0.9 * sin(w * f * 1.2 + k))))",
+            "  c = q * 0.8 - w * 0.6; w = q * 0.6 + w * 0.8; q = c; f *= 1.75; m *= 0.5",
+            "}",
+            "sun = r3 < 0.25; o = r1 * tau; Q = 1500 * sqrt(r2); x = sun ? Q * cos(o) : px; y = sun ? Q * sin(o) - 560 : 330 - h * 1.35; z = sun ? -5200 : pz",
+            "tone = sun ? 0.50 + 0.10 * smooth(300, -1900, y) : smooth(-120, 250, h); light = sun ? 0.085 * smooth(-0.15, 0.1, sin(y / 74) + 1 - (y + 1700) / 1500) : 0.12 + 0.9 * pow(tone, 3); size = sun ? 24 : 3.4"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "galaxy", "duration": 0.8, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 600], [0.36, 60, "out-expo"], [0.8, 100, "linear"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 18], [0.16, 0, "out-cubic"]], "bloom": [[0, 1.0], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 800000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"], "y": 500,
+          "rotateX": -58, "rotate": -18, "animate": {"rotateY": [[0, -30], [0.8, 24, "out-cubic"]]},
+          "formula": [
+            "q = pow(r1, 1.7); R = 40 + 900 * q; arm = floor(r2 * 2) * pi; n1 = r3 + hash(i, 5) + hash(i, 6) - 1.5; n2 = r4 + hash(i, 7) + hash(i, 8) - 1.5",
+            "a = arm + log(R / 40) * 2.35 + n1 * (0.55 + 0.35 * (1 - q)) - t * 190 / (R + 90); core = r2 > 0.86",
+            "x = core ? 130 * n1 : R * cos(a); z = core ? 130 * n2 : R * sin(a); y = core ? 70 * (hash(i, 9) + hash(i, 10) - 1) : 26 * n2 * (1 - 0.6 * q)",
+            "tone = core ? 0.95 : 0.80 - 0.65 * q + 0.35 * noise(x / 90, z / 90, 1)",
+            "light = (core ? 0.4 : 0.35) * (hash(i, 11) > 0.995 ? 14 : 1) * (0.4 + 0.6 * smooth(-0.3, 0.4, noise(x / 130, z / 130, 4))); size = 1.8"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chaos", "duration": 0.8, "background": "#050203",
+      "camera": {
+        "perspective": 1700,
+        "animate": {"z": [[0, 240], [0.4, 0, "out-expo"]], "rotateY": [[0, -22], [0.8, 12, "out-cubic"]]}
+      },
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 18], [0.16, 0, "out-cubic"]], "bloom": [[0, 1.0], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 700000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 2.4, "y": 520,
+          "formula": [
+            "x = (r1 - 0.5) * 4; y = (r2 - 0.5) * 4; q = 0; w = 0; A = 1.4 + 0.10 * t; B = -2.3; C = 2.4 - 0.12 * t; D = -2.1",
+            "for k in 7 {",
+            "  q = sin(A * y) - cos(B * x); w = sin(C * x) - cos(D * y); x = q; y = w",
+            "}",
+            "tone = 0.45 + 0.28 * x; x *= 400; y *= 250; z = 160 * sin(x / 260); light = 0.10; size = 1.6"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shell", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 700000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "hide": 10, "rotateX": 20,
+          "animate": {"rotateY": [[0, -50], [0.2, -20]], "rotate": [[0, -10], [0.2, 10]]},
+          "formula": [
+            "a = (pow(r1, 0.55) - 1) * 6.2 * pi; g = exp(0.175 * a); b = r2 * tau; c = 225 * g; R = 375 * g",
+            "x = (R + c * cos(b)) * cos(a); y = (R + c * cos(b)) * sin(a) - 20; z = c * sin(b); nx = cos(b) * cos(a); ny = cos(b) * sin(a); nz = sin(b)",
+            "lit = sat(-0.5 * nx - 0.6 * ny + 0.62 * nz); back = pow(1 - abs(nz), 3)",
+            "rib = pow(0.5 + 0.5 * sin(a * 34 + 2 * sin(b)), 3); light = 0.03 + 0.4 * lit * lit + 0.2 * back + 0.1 * rib; tone = 0.25 + 0.5 * lit + 0.25 * rib; size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "moon", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 700000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "hide": 14, "animate": {"rotateY": [[0, -20], [0.2, 20]]},
+          "formula": [
+            "nz = r2 * 2 - 1; q = sqrt(1 - nz * nz); a = r1 * tau; nx = q * cos(a); ny = q * sin(a)",
+            "c = 0; f = 1.7; m = 1; for k in 5 { d = abs(noise(nx * f + 3, ny * f, nz * f + k)); c += m * (smooth(0.0, 0.16, d) - 1.3 * smooth(0.30, 0.12, d)); f *= 1.9; m *= 0.55 }",
+            "R = 390 + 9 * c; x = nx * R; y = ny * R; z = nz * R; l = sat(-0.75 * nx - 0.35 * ny + 0.35 * nz); light = 0.01 + 0.62 * l * (0.55 + 0.20 * c); tone = 0.3 + 0.65 * l; size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "knot", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 700000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "hide": 16, "animate": {"rotateY": [[0, -40], [0.2, 0]], "rotate": [[0, 0], [0.2, 20]]},
+          "formula": [
+            "a = r1 * tau; b = r2 * tau; P(k) = cos(3 * k) * 0.45 + 1; X(k) = P(k) * cos(2 * k) * 300; Y(k) = P(k) * sin(2 * k) * 300; Z(k) = sin(3 * k) * 150",
+            "e = 0.01; tx = X(a + e) - X(a); ty = Y(a + e) - Y(a); tz = Z(a + e) - Z(a); m = 1 / length(tx, ty, tz); tx *= m; ty *= m; tz *= m",
+            "ux = ty; uy = -tx; uz = 0; m = 1 / length(ux, uy); ux *= m; uy *= m; vx = ty * uz - tz * uy; vy = tz * ux - tx * uz; vz = tx * uy - ty * ux",
+            "nx = ux * cos(b) + vx * sin(b); ny = uy * cos(b) + vy * sin(b); nz = uz * cos(b) + vz * sin(b); R = 74; x = X(a) + nx * R; y = Y(a) + ny * R; z = Z(a) + nz * R",
+            "lit = sat(-0.5 * nx - 0.6 * ny + 0.62 * nz); back = pow(1 - abs(nz), 3)",
+            "light = 0.03 + 0.42 * lit * lit + 0.35 * back + 1.6 * pow(sat(-0.28 * nx - 0.33 * ny + 0.9 * nz), 40); tone = 0.2 + 0.55 * lit + 0.2 * back; size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunflower", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 420000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "rotateX": -30, "animate": {"rotate": [[0, -16], [0.2, 10]]},
+          "formula": [
+            "k = floor(u * 1400); a = k * 2.399963; R = 12.4 * sqrt(k); q = sqrt(r1) * (5 + 0.012 * k * 0.9); b = r2 * tau; h = sqrt(max(1 - r1, 0))",
+            "x = R * cos(a) + q * cos(b); y = R * sin(a) + q * sin(b); z = 60 - R * R / 1900 + q * h; tone = 0.15 + 0.8 * h * (0.4 + 0.6 * hash(k)) ; light = 0.10 + 0.55 * pow(h, 3) * (0.5 + 0.5 * sin(k / 12 - t * 20)); size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "helix", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 700000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "rotate": 24, "animate": {"rotateX": [[0, 0], [0.2, 40]]},
+          "formula": [
+            "k = floor(r1 * 34); bar = r2 < 0.42; c = (r3 - 0.5); s = r4 < 0.5 ? 0 : pi; x = bar ? (k - 16.5) * 62 : (r1 - 0.5) * 2200; a = x / 210; b = hash(i, 1) * tau; q = 24 * (bar ? 0.5 : 1)",
+            "R = 250; y = bar ? R * 2 * c * cos(a) : R * cos(a + s); z = bar ? R * 2 * c * sin(a) : R * sin(a + s); x += q * cos(b); y += q * sin(b) * 0.8; z += q * sin(b) * 0.6",
+            "tone = bar ? 0.35 + 0.5 * (c > 0) : 0.62 + 0.3 * cos(b); light = (0.16 + 0.3 * sat(cos(b + 2))) * smooth(-420, 260, z); size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 700000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "animate": {"rotateX": [[0, -52], [0.2, -44]], "rotateY": [[0, -10], [0.2, 10]]},
+          "formula": [
+            "x = (r1 - 0.5) * 2400; z = (r2 - 0.5) * 2000; R = length(x, z); y = 190 * cos(R / 46 - t * 16) * exp(-R / 420); tone = 0.42 + y / 260; light = (0.14 + 0.6 * sat(y / 150)) * smooth(1150, 300, R); size = 2.2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bloom", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 800000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "rotateX": -46, "animate": {"rotateY": [[0, -10], [0.2, 26]]}, "hide": 12,
+          "formula": [
+            "a = r1 * tau; v = r2; k = floor(r3 * 6); R = (150 + 72 * k) * (0.55 + 0.45 * abs(cos(a * 2.5 + k * 0.63))) ; x = v * R * cos(a); z = v * R * sin(a); y = 60 - (330 - 52 * k) * pow(v, 1.7) + 30 * v * sin(a * 9 + k)",
+            "tone = 0.22 + 0.34 * pow(v, 3) + 0.05 * k; light = 0.05 + 0.34 * pow(v, 6) + 0.08 * pow(abs(sin(a * 40)), 6); size = 2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "star", "duration": 0.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 260], [0.2, 0, "out-cubic"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.25,
+        "animate": {"aberration": [[0, 16], [0.16, 0, "out-cubic"]], "bloom": [[0, 0.9], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 800000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"],
+          "gain": 1.5, "animate": {"rotate": [[0, 0], [0.2, 14]]},
+          "formula": [
+            "nz = r2 * 2 - 1; q = sqrt(1 - nz * nz); a = r1 * tau; nx = q * cos(a); ny = q * sin(a); s = fbm(nx * 2.2, ny * 2.2, nz * 2.2 + t * 2, 5); R = 150 + 900 * pow(sat(0.5 + s), 3) * pow(r3, 2.4) + 60 * r3",
+            "x = nx * R; y = ny * R; z = nz * R; tone = 1.05 - R / 620; light = 0.16 * exp(-(R - 150) / 260) + 0.02; size = 1.8"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "heart", "duration": 6.4, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, -60], [5.4, 60, "in-out-sine"], [6.4, 200, "in-cubic"]]}},
+      "post": {"bloom": 0.42, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.3},
+      "layers": [
+        {
+          "type": "points", "count": 160000, "colors": ["#2a0008", "#8c0a1c", "#e3142b", "#ff7a58", "#fff3ea"], "y": 550,
+          "x": 590, "animate": {"on": [[0, 0], [0.8, 0, "hold"], [1.2000000000000002, 1], [5.4, 1, "hold"], [5.9, 0]]},
+          "formula": [
+            "R = 300 + 1500 * pow(r1, 0.6); a = r2 * tau; v = r3 * 2 - 1; w = sqrt(1 - v * v); q = (t - 0.8) % 0.8; near = exp(0 - pow((R - 260 - q * 2300) / 110, 2)) * (t > 0.8) * (t < 5.6)",
+            "R += 60 * near; x = R * w * cos(a + t * 0.05); y = R * v * 0.8; z = R * w * sin(a + t * 0.05) - 200; y += 14 * noise(x / 200, z / 200, t)",
+            "tone = 0.25 + 0.55 * near; light = (0.06 + 0.9 * near * smooth(1700, 300, R)) * on; size = 2.4"
+          ]
+        },
+        {
+          "type": "points", "count": 1000000, "colors": ["#1c0005", "#7d0818", "#e3142b", "#ff8468", "#fff6ef"],
+          "hide": 20, "gain": 1.1, "y": 550, "scale": 1.06,
+          "animate": {
+            "beat": [
+              [0, 0], [0.8, 0, "hold"], [0.87, 1.0, "out-cubic"], [1.04, 0.05, "in-out-sine"], [1.11, 0.5, "out-cubic"],
+              [1.4, 0, "in-out-sine"], [1.6, 0, "hold"], [1.67, 1.0, "out-cubic"], [1.84, 0.05, "in-out-sine"],
+              [1.91, 0.5, "out-cubic"], [2.2, 0, "in-out-sine"], [2.4, 0, "hold"], [2.47, 1.0, "out-cubic"],
+              [2.64, 0.05, "in-out-sine"], [2.71, 0.5, "out-cubic"], [3.0, 0, "in-out-sine"], [3.2, 0, "hold"],
+              [3.27, 1.0, "out-cubic"], [3.44, 0.05, "in-out-sine"], [3.51, 0.5, "out-cubic"], [3.8, 0, "in-out-sine"],
+              [4.0, 0, "hold"], [4.07, 1.0, "out-cubic"], [4.24, 0.05, "in-out-sine"], [4.31, 0.5, "out-cubic"],
+              [4.6, 0, "in-out-sine"], [4.8, 0, "hold"], [4.87, 1.0, "out-cubic"], [5.04, 0.05, "in-out-sine"],
+              [5.11, 0.5, "out-cubic"], [5.4, 0, "in-out-sine"]
+            ],
+            "spin": [[0, -0.9], [0.8, -0.75], [5.4, 0.55, "in-out-sine"], [6.4, 2.2, "in-cubic"]],
+            "on": [[0, 0], [0.78, 0, "hold"], [0.8500000000000001, 1.0], [1.5, 0.62, "out-cubic"], [1.62, 1]],
+            "fall": [[0, 0], [5.5, 0, "hold"], [6.25, 1, "in-out-quad"]],
+            "x": [[0, 590], [5.4, 590, "hold"], [6.25, 960, "in-out-cubic"]]
+          },
+          "formula": [
+            "ball(x, y, z, a, b, c, R) = length(x - a, y - b, z - c) - R",
+            "tube(x, y, z, ax, ay, az, bx, by, bz, R, Q) { ux = bx - ax; uy = by - ay; uz = bz - az; l = length(ux, uy, uz); px = x - ax; py = y - ay; pz = z - az; v = (px * ux + py * uy + pz * uz) / l; q = sqrt(max(px * px + py * py + pz * pz - v * v, 0)); s = (R - Q) / l; k = sat((v - q * s / sqrt(1 - s * s)) / l); return length(q, v - k * l) - mix(R, Q, k) }",
+            "body(x, y, z) {",
+            "  d = tube(x, y, z, -30, -44, -4, 70, 190, 16, 170, 66)",
+            "  d = smin(d, tube(x, y, z, 62, -40, 44, 86, 140, 34, 134, 80), 60)",
+            "  d = smin(d, ball(x, y, z, -132, -142, -14, 88), 72)",
+            "  d = smin(d, ball(x, y, z, 124, -160, -40, 78), 70)",
+            "  arch = y > -285 ? length(length(x + 6, y + 285) - 88, z + 14) : length(length(x + 6, y + 285) - 88, z + 14)",
+            "  arch = max(arch - 41, y + 262)",
+            "  d = smin(d, arch, 24)",
+            "  d = smin(d, tube(x, y, z, -92, -280, -14, -70, -120, 6, 41, 44), 26)",
+            "  d = smin(d, tube(x, y, z, 82, -280, -14, 96, -120, -60, 38, 34), 22)",
+            "  d = smin(d, tube(x, y, z, 52, -120, 66, -4, -286, 50, 50, 42), 26)",
+            "  d = smin(d, tube(x, y, z, -4, -286, 50, 96, -330, -20, 40, 30), 18)",
+            "  d = smin(d, tube(x, y, z, -150, -180, -20, -160, -420, -16, 38, 34), 24)",
+            "  d = smin(d, tube(x, y, z, -44, -350, -14, -62, -462, -14, 19, 16), 14)",
+            "  d = smin(d, tube(x, y, z, 2, -366, -14, 4, -476, -14, 18, 15), 14)",
+            "  d = smin(d, tube(x, y, z, 44, -350, -14, 70, -456, -14, 18, 15), 14)",
+            "  return d }",
+            "x = 0; y = 0; z = 0; d = 999; got = 0",
+            "for k in 9 { px = (hash(i, k, 1) - 0.5) * 620; py = -120 + (hash(i, k, 2) - 0.5) * 790; pz = (hash(i, k, 3) - 0.5) * 470; pd = body(px, py, pz); hit = (1 - got) * (abs(pd) < 26); x = hit ? px : x; y = hit ? py : y; z = hit ? pz : z; got = max(got, hit) }",
+            "e = 3; gx = 0; gy = 0; gz = 0; m = 0",
+            "for k in 4 { d = body(x, y, z); gx = body(x + e, y, z) - d; gy = body(x, y + e, z) - d; gz = body(x, y, z + e) - d; m = 1 / length(gx, gy, gz); gx *= m; gy *= m; gz *= m; x -= gx * d; y -= gy * d; z -= gz * d }",
+            "low = smooth(-190, -60, y + 0.25 * x); side = gz > 0 ? 1 : -1; run = (y + 150) / 380; cx = 36 + 62 * run + 16 * sin(run * 7) - 60 * (side < 0); off = x - cx; o = abs(off)",
+            "step_ = 96; v = y - o * (0.55 + 0.35 * noise(y / 130, side)) - 0.0016 * o * o + 20 * noise(x / 46, y / 90, side * 3) + 26 * noise(y / 90, 2 + side) + (off > 0 ? 40 : 0); near = abs(fract(v / step_) - 0.5) * step_",
+            "wide = 8 - 0.026 * o; twig = o > 4 ? sat(1 - near / max(wide, 2)) * sat(1.7 - o / 105) : 0; trunk = sat(1 - abs(off) / (12 - 6 * run)); ring = sat(1 - abs(y + 112 + 0.25 * x + 14 * sin(x / 44)) / 9) * 0.8",
+            "v2 = x * 0.8 + y * 0.5 + 12 * noise(x / 30, y / 30, 5); fine = pow(sat(1 - abs(fract(v2 / 37) - 0.5) * 37 / 2.6), 1) * smooth(0.1, 0.5, noise(x / 70, y / 70, side)) * 0.5",
+            "vein = max(max(twig, trunk), max(ring, fine)) * low; vein = max(vein, ring); up = sqrt(sat(vein))",
+            "fib = noise(x / 13 + y / 26, y / 60 - x / 40, z / 13); fat = smooth(0.1, 0.6, noise(x / 60, y / 60, z / 60 + 9)) * smooth(60, -120, y) * low",
+            "x += gx * (up * 5.5 + fib * 2.2); y += gy * (up * 5.5 + fib * 2.2); z += gz * (up * 5.5 + fib * 2.2)",
+            "gx += 0.24 * noise(x / 9 + y / 20, y / 44, 1) + 0.3 * twig * sign(fract(v / step_) - 0.5) * low; gy += 0.24 * noise(x / 9 + y / 20, y / 44, 7) + 0.3 * twig * sign(fract(v / step_) - 0.5) * low; m = 1 / length(gx, gy, gz); gx *= m; gy *= m; gz *= m",
+            "bt = beat * (0.35 + 0.65 * smooth(-220, 160, y)); X = x * (1 - 0.095 * bt); Z0 = z * (1 - 0.095 * bt); Y = y + 118 - 20 * bt - 12 * beat",
+            "c = cos(spin); s = sin(spin); x = X * c + Z0 * s; z = Z0 * c - X * s; y = Y; nx = gx * c + gz * s; nz = gz * c - gx * s; ny = gy",
+            "lit = sat(-0.48 * nx - 0.36 * ny + 0.80 * nz); wet = pow(sat(-0.25 * nx - 0.19 * ny + 0.95 * nz), 90); back = pow(1 - abs(nz), 3) * sat(0.4 + nx); wet2 = pow(sat(0.62 * nx - 0.1 * ny + 0.78 * nz), 60)",
+            "tone = 0.13 + 0.46 * lit + 0.10 * fib + 0.30 * vein + 0.10 * fat + 0.5 * wet + 0.05 * beat; light = got * (0.03 + 0.26 * lit * lit + 0.30 * back + 0.40 * wet + 0.4 * wet2 + 0.28 * vein * (0.3 + lit) + 0.03 * beat) * on; size = 2",
+            "f = sat(fall * 1.45 - 0.45 * r4); f = f * f * (3 - 2 * f); q = mix(1, 0.02, f); w = f * 4; X = x * q; Z0 = z * q; m = 46 * f / length(nx, ny, nz); x = X * cos(w) + Z0 * sin(w) + nx * m; z = Z0 * cos(w) - X * sin(w) + nz * m; y = y * q + ny * m",
+            "light *= mix(1 + 14 * f * (1 - f), 0.05, smooth(0.75, 1, f)); tone = mix(tone, 0.3 + 0.4 * lit, f)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "race", "duration": 4.8, "background": "#f4ebdf",
+      "camera": {
+        "perspective": 1700,
+        "animate": {
+          "z": [
+            [0, 180], [0.3, 0, "out-expo"], [1.67, 0, "hold"], [1.73, 46, "out-cubic"], [2.4, 20, "out-cubic"],
+            [4.8, 36, "linear"]
+          ]
+        }
+      },
+      "layers": [
+        {
+          "type": "text", "text": "The same video, in real time.", "font": "flex", "weight": 820, "width": 100,
+          "size": 118, "anchor": "left", "x": 96, "y": 186, "color": "#0a0708",
+          "enter": {"type": "rise", "by": "word", "stagger": 0.025, "duration": 0.2}
+        },
+        {
+          "type": "text", "text": "Arteria", "font": "flex", "weight": 860, "width": 100, "size": 92, "anchor": "left",
+          "x": 96, "y": 452, "color": "#e3142b"
+        },
+        {
+          "type": "rect", "x": 560, "y": 386, "w": 892, "h": 132, "radius": 66, "fill": "#e3d6c6", "anchor": "top-left"
+        },
+        {
+          "type": "pixels", "x": 1006.0, "y": 452, "w": 1112, "h": 312, "skip": 8,
+          "animate": {
+            "front": [[0, 132], [1.67, 892, "linear"]],
+            "hit": [[0, 0], [1.67, 0, "hold"], [1.72, 1], [2.4, 0, "out-quad"]]
+          },
+          "formula": [
+            "L = 446; ripple(p) = 5 * sin(p / 44 - t * 11) * exp(-abs(p + L - front) / 210) + 9 * hit * sin((p + L) / 60 - t * 24)",
+            "deep(p, q) { c1 = front / 2 - L; return 66 - 3 - length(max(abs(p - c1) - (front / 2 - 66), 0), q + 0.5 * ripple(p)) }",
+            "rise(p, q) { s1 = 1 - sat(deep(p, q) / 66); return 0.80 * 66 * pow(1 - s1 * s1, 0.6) }",
+            "brim(p, q) = deep(p, q)",
+            "h = rise(x, y); e = 2",
+            "nx = (rise(x - e, y) - rise(x + e, y)) / (2 * e); ny = (rise(x, y - e) - rise(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(brim(x, y) * 0.8 + 0.5); far = brim(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "text", "text": "{value} s", "font": "flex", "weight": 880, "width": 100, "size": 106,
+          "anchor": "right", "x": 1824, "y": 452, "color": "#e3142b", "decimals": 1, "motionBlur": 0,
+          "animate": {
+            "value": [[0, 0], [1.67, 1.7, "linear"]],
+            "scale": [[0, 1], [1.67, 1, "hold"], [1.73, 1.16, "out-cubic"], [1.97, 1, "out-back"]]
+          }
+        },
+        {
+          "type": "text", "text": "Remotion", "font": "flex", "weight": 700, "width": 100, "size": 92, "anchor": "left",
+          "x": 96, "y": 664, "color": "#0a0708"
+        },
+        {
+          "type": "rect", "x": 560, "y": 598, "w": 892, "h": 132, "radius": 66, "fill": "#e3d6c6", "anchor": "top-left"
+        },
+        {
+          "type": "pixels", "x": 1006.0, "y": 664, "w": 1112, "h": 312, "skip": 8,
+          "animate": {"front": [[0, 132], [4.8, 589.7164, "linear"]], "hit": [[0, 0], [1, 0]]},
+          "formula": [
+            "L = 446; ripple(p) = 5 * sin(p / 44 - t * 11) * exp(-abs(p + L - front) / 210) + 9 * hit * sin((p + L) / 60 - t * 24)",
+            "deep(p, q) { c1 = front / 2 - L; return 66 - 3 - length(max(abs(p - c1) - (front / 2 - 66), 0), q + 0.5 * ripple(p)) }",
+            "rise(p, q) { s1 = 1 - sat(deep(p, q) / 66); return 0.80 * 66 * pow(1 - s1 * s1, 0.6) }",
+            "brim(p, q) = deep(p, q)",
+            "h = rise(x, y); e = 2",
+            "nx = (rise(x - e, y) - rise(x + e, y)) / (2 * e); ny = (rise(x, y - e) - rise(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.20, 0.035, thick) * dif + shine * 0.9 + ground * 0.24 + rim * 0.20",
+            "g = mix(0.15, 0.022, thick) * dif + shine * 0.9 + ground * 0.20 + rim * 0.18",
+            "b = mix(0.15, 0.026, thick) * dif + shine * 0.9 + ground * 0.19 + rim * 0.18",
+            "inside = sat(brim(x, y) * 0.8 + 0.5); far = brim(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.10, r, inside); g = mix(0.06, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "text", "text": "8.0 s", "font": "flex", "weight": 880, "width": 100, "size": 106, "anchor": "right",
+          "x": 1824, "y": 664, "color": "#0a0708"
+        },
+        {
+          "type": "text", "text": "MoviePy", "font": "flex", "weight": 700, "width": 100, "size": 92, "anchor": "left",
+          "x": 96, "y": 876, "color": "#0a0708"
+        },
+        {
+          "type": "rect", "x": 560, "y": 810, "w": 892, "h": 132, "radius": 66, "fill": "#e3d6c6", "anchor": "top-left"
+        },
+        {
+          "type": "pixels", "x": 1006.0, "y": 876, "w": 1112, "h": 312, "skip": 8,
+          "animate": {"front": [[0, 132], [4.8, 250.4031, "linear"]], "hit": [[0, 0], [1, 0]]},
+          "formula": [
+            "L = 446; ripple(p) = 5 * sin(p / 44 - t * 11) * exp(-abs(p + L - front) / 210) + 9 * hit * sin((p + L) / 60 - t * 24)",
+            "deep(p, q) { c1 = front / 2 - L; return 66 - 3 - length(max(abs(p - c1) - (front / 2 - 66), 0), q + 0.5 * ripple(p)) }",
+            "rise(p, q) { s1 = 1 - sat(deep(p, q) / 66); return 0.80 * 66 * pow(1 - s1 * s1, 0.6) }",
+            "brim(p, q) = deep(p, q)",
+            "h = rise(x, y); e = 2",
+            "nx = (rise(x - e, y) - rise(x + e, y)) / (2 * e); ny = (rise(x, y - e) - rise(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.20, 0.035, thick) * dif + shine * 0.9 + ground * 0.24 + rim * 0.20",
+            "g = mix(0.15, 0.022, thick) * dif + shine * 0.9 + ground * 0.20 + rim * 0.18",
+            "b = mix(0.15, 0.026, thick) * dif + shine * 0.9 + ground * 0.19 + rim * 0.18",
+            "inside = sat(brim(x, y) * 0.8 + 0.5); far = brim(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.10, r, inside); g = mix(0.06, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "text", "text": "30.8 s", "font": "flex", "weight": 880, "width": 100, "size": 106, "anchor": "right",
+          "x": 1824, "y": 876, "color": "#0a0708"
+        }
+      ],
+      "post": {
+        "bloom": 0, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0,
+        "animate": {"aberration": [[0, 22], [0.16, 0, "out-cubic"]]}
+      }
+    },
+    {
+      "id": "weight", "duration": 4.8, "background": "#f4ebdf", "camera": {"perspective": 1700},
+      "post": {
+        "bloom": 0, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0,
+        "animate": {"aberration": [[0, 22], [0.16, 0, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "pixels", "x": 960, "y": 540, "start": 1.5, "skip": 16, "check": false,
+          "animate": {
+            "zoom": [[0, 8.9823], [1.5, 9.4613, "linear"], [2.0, 1, "in-out-expo"], [4.8, 0.975, "linear"]],
+            "x": [[0, 960], [1.5, 960, "hold"], [2.0, 330, "in-out-expo"]]
+          },
+          "formula": [
+            "wideB(a) = 484.0 * (1 + 0.012 * sin(3 * a + t * 2.2) + 0.0084 * sin(5 * a - t * 3.1))",
+            "inB(p, q) { u1 = p / zoom - 1040; v1 = q / zoom - 0; return (wideB(atan(v1, u1)) - length(u1, v1)) * zoom }",
+            "upB(p, q) { s1 = 1 - sat(inB(p, q) / (484.0 * zoom)); return 0.9 * 484.0 * zoom * pow(1 - s1 * s1, 0.6) }",
+            "h = upB(x, y); e = 2",
+            "nx = (upB(x - e, y) - upB(x + e, y)) / (2 * e); ny = (upB(x, y - e) - upB(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.20, 0.035, thick) * dif + shine * 0.9 + ground * 0.24 + rim * 0.20",
+            "g = mix(0.15, 0.022, thick) * dif + shine * 0.9 + ground * 0.20 + rim * 0.18",
+            "b = mix(0.15, 0.026, thick) * dif + shine * 0.9 + ground * 0.19 + rim * 0.18",
+            "inside = sat(inB(x, y) * 0.8 + 0.5); far = inB(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.10, r, inside); g = mix(0.06, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "pixels", "x": 960, "y": 540, "skip": 8, "check": false,
+          "animate": {
+            "zoom": [[0, 8.9823], [1.5, 9.4613, "linear"], [2.0, 1, "in-out-expo"], [4.8, 0.975, "linear"]],
+            "x": [[0, 960], [1.5, 960, "hold"], [2.0, 330, "in-out-expo"]],
+            "y": [[0, 430], [1.5, 430, "hold"], [2.0, 540, "in-out-expo"]]
+          },
+          "formula": [
+            "wideA(a) = 33.4 * (1 + 0.02 * sin(3 * a + t * 2.2) + 0.0140 * sin(5 * a - t * 3.1))",
+            "inA(p, q) { u1 = p / zoom - 0; v1 = q / zoom - 0; return (wideA(atan(v1, u1)) - length(u1, v1)) * zoom }",
+            "upA(p, q) { s1 = 1 - sat(inA(p, q) / (33.4 * zoom)); return 0.9 * 33.4 * zoom * pow(1 - s1 * s1, 0.6) }",
+            "h = upA(x, y); e = 2",
+            "nx = (upA(x - e, y) - upA(x + e, y)) / (2 * e); ny = (upA(x, y - e) - upA(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(inA(x, y) * 0.8 + 0.5); far = inA(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "text", "text": "3.8 MB", "font": "flex", "weight": 860, "width": 100, "size": 210, "anchor": "center",
+          "x": 960, "y": 900, "color": "#0a0708",
+          "enter": {"type": "rise", "by": "char", "stagger": 0.02, "duration": 0.24},
+          "animate": {
+            "x": [[0, 960], [1.5, 960, "hold"], [2.0, 330, "in-out-expo"]],
+            "y": [[0, 900], [1.5, 900, "hold"], [2.0, 690, "in-out-expo"]],
+            "scale": [[0, 1], [1.5, 1, "hold"], [2.0, 0.62, "in-out-expo"]]
+          }
+        },
+        {
+          "type": "text", "text": "Arteria", "font": "flex", "weight": 860, "width": 100, "size": 92, "anchor": "center",
+          "x": 330, "y": 400, "color": "#e3142b", "start": 1.86, "enter": {"type": "fade", "duration": 0.16}
+        },
+        {
+          "type": "text", "text": "Remotion and its browser", "font": "flex", "weight": 640, "width": 100, "size": 58,
+          "anchor": "center", "x": 1330, "y": 738, "color": "#ffffff", "start": 1.9,
+          "enter": {"type": "fade", "duration": 0.16}
+        },
+        {
+          "type": "text", "text": "798 MB", "font": "flex", "weight": 860, "width": 100, "size": 152, "anchor": "center",
+          "x": 1330, "y": 620, "color": "#ffffff", "start": 1.86, "enter": {"type": "pop", "duration": 0.24}
+        },
+        {
+          "type": "text", "text": "plus ffmpeg", "font": "flex", "weight": 640, "width": 100, "size": 58,
+          "anchor": "center", "x": 330, "y": 800, "color": "#6d5a55", "start": 1.9,
+          "enter": {"type": "fade", "duration": 0.16}
+        },
+        {
+          "type": "text", "text": "Drawn to scale.", "font": "flex", "weight": 640, "width": 100, "size": 58,
+          "anchor": "left", "x": 96, "y": 984, "color": "#6d5a55", "start": 2.0,
+          "enter": {"type": "fade", "duration": 0.16}
+        }
+      ]
+    },
+    {
+      "id": "crown", "duration": 3.2, "background": "#050203",
+      "camera": {"perspective": 1700, "animate": {"z": [[0, 420], [0.4, 40, "out-expo"], [3.2, 90, "linear"]]}},
+      "post": {
+        "bloom": 0.4, "bloomRadius": 44, "bloomFrom": 0.45, "vignette": 0.1,
+        "animate": {"aberration": [[0, 24], [0.16, 0, "out-cubic"]], "bloom": [[0, 1.4], [0.2, 0.4, "out-cubic"]]}
+      },
+      "layers": [
+        {
+          "type": "points", "count": 1200000, "colors": ["#1c0002", "#8c0610", "#f0101c", "#ff7a50", "#fff4ea"],
+          "hide": 16, "gain": 1.7, "x": 960, "y": 748,
+          "animate": {
+            "up": [[0, 0.12], [0.5, 0.86, "out-expo"], [3.2, 1.0, "linear"]],
+            "wide": [[0, 150], [0.5, 300, "out-expo"], [3.2, 340, "linear"]],
+            "lean": [[0, 0.5], [3.2, 0.36, "in-out-sine"]], "rotateY": [[0, -30], [3.2, 12, "out-cubic"]]
+          },
+          "formula": [
+            "N = 19; tip(a) = pow(0.5 + 0.5 * cos(N * a + 0.9 * sin(a * 3 + 1)), 1.6); tall(a) = up * (150 + 40 * sin(a * 2 + 2) + 150 * tip(a))",
+            "ring(a, v) = wide * (1 + 0.26 * v * v + 0.55 * exp(-v * 11) + 0.05 * tip(a) * v)",
+            "PX(a, v) = ring(a, v) * cos(a); PZ(a, v) = ring(a, v) * sin(a); PY(a, v) = -tall(a) * v * (1 - 0.12 * v)",
+            "wave(R) = 26 * up * sin((R - wide * 1.5) / 34 - t * 5) * exp(-abs(R - wide * 1.7) / 300) * smooth(wide * 1.25, wide * 1.8, R)",
+            "part = r4 < 0.40 ? 0 : (r4 < 0.80 ? 1 : 2); a = r1 * tau; e = 0.004",
+            "v = pow(r2, 0.8); wx = PX(a, v); wy = PY(a, v); wz = PZ(a, v); ax = PX(a + e, v) - wx; ay = PY(a + e, v) - wy; az = PZ(a + e, v) - wz; bx = PX(a, v + e) - wx; by = PY(a, v + e) - wy; bz = PZ(a, v + e) - wz",
+            "nx = ay * bz - az * by; ny = az * bx - ax * bz; nz = ax * by - ay * bx; m = 1 / max(length(nx, ny, nz), 0.00001); nx *= m; ny *= m; nz *= m",
+            "R = 1400 * pow(r2, 0.72); qx = R * cos(a); qz = R * sin(a); qy = wave(R); sl = (wave(R + 2) - wave(R - 2)) / 4; pm = 1 / length(sl, 1)",
+            "k = floor(r1 * N * 2); j = k % N; b = (j - 0.05) / N * tau - 0.9 / N * sin(j / N * tau * 3 + 1); off = k >= N; S = (off ? 9 + 12 * hash(k, 3) : 17 + 9 * hash(k, 2)) * sat(up * 1.6); cy = r2 * 2 - 1; cr = sqrt(1 - cy * cy); o = r3 * tau; ox = cr * cos(o); oz = cr * sin(o)",
+            "fly = off ? 50 + 190 * up * hash(k, 4) : 4; out = off ? 1 + 0.16 * up * hash(k, 5) : 1; tx = PX(b, 1) * out + S * ox; tz = PZ(b, 1) * out + S * oz; ty = PY(b, 1) - fly + S * cy",
+            "x = part == 0 ? qx : (part == 1 ? wx : tx); y = part == 0 ? qy : (part == 1 ? wy : ty); z = part == 0 ? qz : (part == 1 ? wz : tz)",
+            "nx = part == 0 ? -sl * pm * cos(a) : (part == 1 ? nx : ox); ny = part == 0 ? -pm : (part == 1 ? ny : cy); nz = part == 0 ? -sl * pm * sin(a) : (part == 1 ? nz : oz)",
+            "c = cos(lean); s = sin(lean); Y = y * c + z * s; z = z * c - y * s; y = Y; Y = ny * c + nz * s; nz = nz * c - ny * s; ny = Y; f = nz < 0 ? -1 : 1; nx *= f; ny *= f; nz *= f",
+            "lit = sat(-0.42 * nx - 0.62 * ny + 0.66 * nz); wet = pow(sat(-0.22 * nx - 0.34 * ny + 0.915 * nz), 60); wet2 = pow(sat(0.55 * nx - 0.30 * ny + 0.78 * nz), 50); back = pow(1 - abs(nz), 3)",
+            "tone = 0.10 + 0.50 * lit + 0.55 * wet + 0.12 * back; light = (part == 0 ? 0.55 * smooth(1400, 450, R) : 1) * (0.035 + 0.30 * lit * lit + 0.28 * back + 0.9 * wet + 0.5 * wet2); size = part == 0 ? 3 : 2"
+          ]
+        },
+        {
+          "type": "text", "text": "Draws 880 frames a second.", "font": "flex", "weight": 820, "width": 100, "size": 128,
+          "anchor": "center", "x": 960, "y": 160, "color": "#ffffff", "fitWidth": 1720,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.26}
+        }
+      ]
+    },
+    {
+      "id": "name", "duration": 8.0, "background": "#f4ebdf", "camera": {"perspective": 1700},
+      "layers": [
+        {
+          "type": "pixels", "start": 0.38, "end": 1.6, "skip": 16,
+          "shape": {"type": "text", "text": "ART", "font": "flex", "weight": 900, "width": 110, "size": 308},
+          "shapeBlur": 4,
+          "animate": {
+            "front": [[0, -60], [0.38, -60, "hold"], [0.8200000000000001, 520, "out-quad"], [1.6, 560, "linear"]],
+            "knock": [
+              [0, 0], [0.42, 0, "hold"], [0.5, 1, "out-cubic"], [1.02, 0, "in-out-sine"], [1.6, 0, "hold"],
+              [1.68, 1, "out-cubic"], [2.2, 0, "in-out-sine"], [2.4, 0, "hold"], [2.48, 1, "out-cubic"],
+              [3.0, 0, "in-out-sine"], [3.2, 0, "hold"], [3.28, 1, "out-cubic"], [3.8, 0, "in-out-sine"],
+              [4.0, 0, "hold"], [4.08, 1, "out-cubic"], [4.6, 0, "in-out-sine"], [4.8, 0, "hold"],
+              [4.88, 1, "out-cubic"], [5.4, 0, "in-out-sine"], [5.6, 0, "hold"], [5.68, 1, "out-cubic"],
+              [6.2, 0, "in-out-sine"], [6.4, 0, "hold"], [6.48, 1, "out-cubic"], [7.0, 0, "in-out-sine"]
+            ],
+            "zoom": [[0, 1.9737], [1.6, 2.0132, "linear"], [2.2, 1, "in-out-cubic"]]
+          },
+          "formula": [
+            "wx = 7 * noise(x / 150, y / 150, t * 0.6); wy = 7 * noise(x / 150 + 9, y / 150, t * 0.6)",
+            "gone(p, q) = front - length(p * 0.9, q * 0.7) + 46 * noise(p / 74, q / 74, 3)",
+            "high(p, q) { p1 = (p + wx) / zoom; q1 = (q + 110 + wy) / zoom; top = swell(p1, q1) * pow(sat(gone(p1, q1) / 90), 0.6); return top * (1 + 0.10 * knock) + 2.6 * knock * sin(length(p1, q1) / 17 - t * 26) * sat(top / 26) }",
+            "edge(p, q) { p2 = (p + wx) / zoom; q2 = (q + 110 + wy) / zoom; return min(shape(p2, q2), gone(p2, q2)) * zoom }",
+            "h = high(x, y); e = 2",
+            "nx = (high(x - e, y) - high(x + e, y)) / (2 * e); ny = (high(x, y - e) - high(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(edge(x, y) * 0.8 + 0.5); far = edge(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "pixels", "start": 1.6, "end": 2.6, "skip": 16,
+          "shape": {"type": "text", "text": "ARTERIA", "font": "flex", "weight": 900, "width": 110, "size": 308},
+          "shapeBlur": 4,
+          "animate": {
+            "gate": [[0, 0], [1.6, 0, "hold"], [2.4000000000000004, 1500, "in-out-quad"]],
+            "knock": [
+              [0, 0], [0.42, 0, "hold"], [0.5, 1, "out-cubic"], [1.02, 0, "in-out-sine"], [1.6, 0, "hold"],
+              [1.68, 1, "out-cubic"], [2.2, 0, "in-out-sine"], [2.4, 0, "hold"], [2.48, 1, "out-cubic"],
+              [3.0, 0, "in-out-sine"], [3.2, 0, "hold"], [3.28, 1, "out-cubic"], [3.8, 0, "in-out-sine"],
+              [4.0, 0, "hold"], [4.08, 1, "out-cubic"], [4.6, 0, "in-out-sine"], [4.8, 0, "hold"],
+              [4.88, 1, "out-cubic"], [5.4, 0, "in-out-sine"], [5.6, 0, "hold"], [5.68, 1, "out-cubic"],
+              [6.2, 0, "in-out-sine"], [6.4, 0, "hold"], [6.48, 1, "out-cubic"], [7.0, 0, "in-out-sine"]
+            ],
+            "zoom": [[0, 1.9737], [1.6, 2.0132, "linear"], [2.2, 1, "in-out-cubic"]],
+            "ox": [[0, -438.5], [1.6, -438.5, "hold"], [2.2, 0, "in-out-cubic"]]
+          },
+          "formula": [
+            "wx = 7 * noise(x / 150, y / 150, t * 0.6); wy = 7 * noise(x / 150 + 9, y / 150, t * 0.6)",
+            "MX = -438; EDGE = -48",
+            "gone(p, q) = EDGE + gate - p + 60 * sat(gate / 100) * noise(p / 74, q / 74, 3)",
+            "high(p, q) { p1 = (p + wx) / zoom + ox; q1 = (q + 110 + wy) / zoom; top = swell(p1, q1) * pow(sat(gone(p1, q1) / 90), 0.6); return top * (1 + 0.10 * knock) + 2.6 * knock * sin(length(p1 - MX, q1) / 17 - t * 26) * sat(top / 26) }",
+            "edge(p, q) { p2 = (p + wx) / zoom + ox; q2 = (q + 110 + wy) / zoom; return min(shape(p2, q2), gone(p2, q2)) * zoom }",
+            "h = high(x, y); e = 2",
+            "nx = (high(x - e, y) - high(x + e, y)) / (2 * e); ny = (high(x, y - e) - high(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(edge(x, y) * 0.8 + 0.5); far = edge(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "pixels", "start": 2.6, "skip": 16,
+          "shape": {"type": "text", "text": "ARTERIA", "font": "flex", "weight": 900, "width": 110, "size": 308},
+          "shapeBlur": 4,
+          "animate": {
+            "knock": [
+              [0, 0], [0.42, 0, "hold"], [0.5, 1, "out-cubic"], [1.02, 0, "in-out-sine"], [1.6, 0, "hold"],
+              [1.68, 1, "out-cubic"], [2.2, 0, "in-out-sine"], [2.4, 0, "hold"], [2.48, 1, "out-cubic"],
+              [3.0, 0, "in-out-sine"], [3.2, 0, "hold"], [3.28, 1, "out-cubic"], [3.8, 0, "in-out-sine"],
+              [4.0, 0, "hold"], [4.08, 1, "out-cubic"], [4.6, 0, "in-out-sine"], [4.8, 0, "hold"],
+              [4.88, 1, "out-cubic"], [5.4, 0, "in-out-sine"], [5.6, 0, "hold"], [5.68, 1, "out-cubic"],
+              [6.2, 0, "in-out-sine"], [6.4, 0, "hold"], [6.48, 1, "out-cubic"], [7.0, 0, "in-out-sine"]
+            ]
+          },
+          "formula": [
+            "wx = 7 * noise(x / 150, y / 150, t * 0.6); wy = 7 * noise(x / 150 + 9, y / 150, t * 0.6)",
+            "MX = -438",
+            "high(p, q) { p1 = p + wx; q1 = q + 110 + wy; top = swell(p1, q1); return top * (1 + 0.10 * knock) + 2.6 * knock * sin(length(p1 - MX, q1) / 17 - t * 26) * sat(top / 26) }",
+            "edge(p, q) = shape(p + wx, q + 110 + wy)",
+            "h = high(x, y); e = 2",
+            "nx = (high(x - e, y) - high(x + e, y)) / (2 * e); ny = (high(x, y - e) - high(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(edge(x, y) * 0.8 + 0.5); far = edge(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "pixels", "end": 1.2, "skip": 16,
+          "animate": {
+            "R": [[0, 2400], [0.38, 96, "out-quad"], [0.46, 0, "linear"]],
+            "out": [[0, 0], [0.4, 0, "hold"], [1.2000000000000002, 1, "out-expo"]],
+            "bead": [[0, 0], [0.4, 0, "hold"], [0.42000000000000004, 1], [0.7, 1, "hold"], [1.25, 0, "in-quad"]]
+          },
+          "formula": [
+            "top_(p, q) { v = q + 110; h2 = R > 1 ? 0.92 * pow(max(R * R - p * p - v * v, 0), 0.5) : 0; for k in 15 { o = k / 15 * tau + 0.5 * hash(k); D = out * (330 + 420 * hash(k, 1)); S = bead * (9 + 26 * hash(k, 2) * hash(k, 2)); h2 = max(h2, 0.9 * pow(max(S * S - pow(p - D * cos(o), 2) - pow(v - D * 0.72 * sin(o), 2), 0), 0.5)) }; return h2 }",
+            "rim_(p, q) { v = q + 110; e2 = R - length(p, v); for k in 15 { o = k / 15 * tau + 0.5 * hash(k); D = out * (330 + 420 * hash(k, 1)); S = bead * (9 + 26 * hash(k, 2) * hash(k, 2)); e2 = max(e2, S - length(p - D * cos(o), v - D * 0.72 * sin(o))) }; return e2 }",
+            "h = top_(x, y); e = 2",
+            "nx = (top_(x - e, y) - top_(x + e, y)) / (2 * e); ny = (top_(x, y - e) - top_(x, y + e)) / (2 * e)",
+            "l = 1 / length(nx, ny, 1); nx *= l; ny *= l; nz = l",
+            "rx = 2 * nz * nx; ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(-ry, rz); aside = atan(rx, rz)",
+            "soft = smooth(0.46, 0.56, up) * smooth(1.80, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12))",
+            "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.50, abs(ry + 0.05))",
+            "ground = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; rim = 0.04 + 0.96 * pow(1 - nz, 4); shine = soft * 0.95 + strip * 0.60",
+            "thick = 1 - exp(-h / 46); dif = 0.45 + 0.55 * sat(-ny * 0.75 - nx * 0.35 + nz * 0.35)",
+            "r = mix(0.96, 0.62, thick) * dif + shine + ground * 0.55 + rim * 0.18",
+            "g = mix(0.10, 0.012, thick) * dif + shine * 0.94 + ground * 0.10 + rim * 0.10",
+            "b = mix(0.13, 0.03, thick) * dif + shine * 0.92 + ground * 0.12 + rim * 0.11",
+            "inside = sat(rim_(x, y) * 0.8 + 0.5); far = rim_(x - 10, y - 24); shade = 0.52 * max(exp(min(far, 0) / 24) - 0.04, 0)",
+            "r = mix(0.36, r, inside); g = mix(0.05, g, inside); b = mix(0.06, b, inside); a = max(inside, shade)"
+          ]
+        },
+        {
+          "type": "text", "text": "Motion graphics from a JSON file.", "font": "flex", "weight": 740, "width": 100,
+          "size": 92, "anchor": "center", "x": 960, "y": 780, "color": "#0a0708", "start": 3.2,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.4}
+        },
+        {
+          "type": "text", "text": "Free and open source.", "font": "flex", "weight": 600, "width": 100, "size": 64,
+          "anchor": "center", "x": 960, "y": 894, "color": "#6d5a55", "start": 4.8,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.04, "duration": 0.4}
+        }
+      ]
+    }
+  ],
+  "overlay": [
+    {
+      "type": "text", "text": "Eye", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left", "x": 96,
+      "y": 922, "color": "#ffffff", "start": 9.6, "end": 11.2
+    },
+    {
+      "type": "text", "text": "rad = open + (440 - open) * s", "font": "mono-bold", "size": 45, "anchor": "left",
+      "x": 98, "y": 1004, "color": "#ff8f83", "start": 9.6, "end": 11.2
+    },
+    {
+      "type": "text", "text": "Rose", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left", "x": 96,
+      "y": 922, "color": "#0a0708", "start": 11.2, "end": 12.8
+    },
+    {
+      "type": "text", "text": "x = 520 * s * cos(a) * g", "font": "mono-bold", "size": 45, "anchor": "left", "x": 98,
+      "y": 1004, "color": "#b30f21", "start": 11.2, "end": 12.8
+    },
+    {
+      "type": "text", "text": "Jellyfish", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left",
+      "x": 96, "y": 922, "color": "#ffffff", "start": 12.8, "end": 14.4
+    },
+    {
+      "type": "text", "text": "by = -250 * cos(lat)", "font": "mono-bold", "size": 45, "anchor": "left", "x": 98,
+      "y": 1004, "color": "#ff8f83", "start": 12.8, "end": 14.4
+    },
+    {
+      "type": "text", "text": "Tree", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left", "x": 96,
+      "y": 922, "color": "#0a0708", "start": 14.4, "end": 16.0
+    },
+    {
+      "type": "text", "text": "len *= 0.80; w *= 0.68", "font": "mono-bold", "size": 45, "anchor": "left", "x": 98,
+      "y": 1004, "color": "#b30f21", "start": 14.4, "end": 16.0
+    },
+    {
+      "type": "text", "text": "Butterfly", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left",
+      "x": 96, "y": 984, "color": "#ffffff", "start": 16.0, "end": 16.8
+    },
+    {
+      "type": "text", "text": "Sea", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left", "x": 96,
+      "y": 984, "color": "#ffffff", "start": 16.8, "end": 17.6
+    },
+    {
+      "type": "text", "text": "Galaxy", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left",
+      "x": 96, "y": 984, "color": "#ffffff", "start": 17.6, "end": 18.4
+    },
+    {
+      "type": "text", "text": "Chaos", "font": "flex", "weight": 760, "width": 100, "size": 84, "anchor": "left",
+      "x": 96, "y": 984, "color": "#ffffff", "start": 18.4, "end": 19.2
+    },
+    {
+      "type": "text", "text": "1,000,000 points.", "font": "flex", "weight": 780, "width": 100, "size": 96,
+      "anchor": "left", "x": 1000, "y": 480, "color": "#ffffff", "start": 23.2, "end": 26.4,
+      "enter": {"type": "rise", "by": "word", "stagger": 0.06, "duration": 0.35},
+      "exit": {"type": "fade", "duration": 0.2}
+    },
+    {
+      "type": "text", "text": "One formula.", "font": "flex", "weight": 780, "width": 100, "size": 96, "anchor": "left",
+      "x": 1000, "y": 600, "color": "#ffffff", "start": 24.0, "end": 26.4,
+      "enter": {"type": "rise", "by": "word", "stagger": 0.06, "duration": 0.35},
+      "exit": {"type": "fade", "duration": 0.2}
+    }
   ]
 }

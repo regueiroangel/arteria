@@ -14,17 +14,17 @@ Laptop with an Intel i7-13620H (16 threads), an RTX 4050 Laptop GPU, 15 GB of me
 | "Draws 880 frames a second" | The 300 frames of the scene below with `render --draw-only`, start to finish, fastest of ten: 0.34 s. The middle one took 0.52 s, or 580 a second. It is a simple scene and nothing is encoded; with the MP4 it is 180 a second |
 | "1,000,000 points" | `count` of the heart in `video/arteria.json` |
 
-The film itself is a much heavier scene than the one in the table: most of its shots have half a million points or more. On the same laptop with little else running (one run each):
+The film itself is a much heavier scene than the one in the table: most of its shots have half a million points or more. On the same laptop with little else running (one run each unless it says otherwise):
 
-| The film, 41.6 s, 2,496 frames | |
+| The film, 48 s, 2,880 frames | |
 |---|---|
-| `render`, with sound | 64.6 s |
-| `render --draw-only`, 16 threads | 46.7 s |
-| `render --draw-only --jobs 1` | 337 s |
-| Typical frame, one thread | 100 ms |
+| `render`, with sound | 72.5 s and 76.5 s, two runs |
+| `render --draw-only`, 16 threads | 50.7 s |
+| `render --draw-only --jobs 1` | 373 s |
+| Typical frame, one thread | 99 ms |
 | Slowest frame, one thread | 2.7 s, at 1.28 s: the liquid swallows the camera, with motion blur |
 
-The times of all frames are in `video/data/ms.json`. With other programs on half of the processor the same `render` took 145 s.
+The times of all frames are in `video/data/ms.json`; the row with one thread is their sum. The shots with figures (27.2 to 40 s) were timed again when they became longer, the other frames are from the run before. With other programs on half of the processor the `render` of an earlier cut, 41.6 s long, took 145 s.
 
 ## Against other tools
 

@@ -1,0 +1,300 @@
+{
+"beat": 0.4,
+"length": 48.0,
+"cues": [
+{
+"at": 0.0,
+"what": "start"
+},
+{
+"at": 0.1,
+"what": "tick",
+"k": 0
+},
+{
+"at": 0.28,
+"what": "tick",
+"k": 1
+},
+{
+"at": 0.46,
+"what": "tick",
+"k": 2
+},
+{
+"at": 0.76,
+"what": "land"
+},
+{
+"at": 0.88,
+"what": "lock"
+},
+{
+"at": 1.04,
+"what": "press"
+},
+{
+"at": 1.2,
+"what": "fall",
+"d": 0.4
+},
+{
+"at": 1.6,
+"what": "burst"
+},
+{
+"at": 1.7,
+"what": "chirp",
+"k": 0
+},
+{
+"at": 1.74,
+"what": "chirp",
+"k": 2
+},
+{
+"at": 1.78,
+"what": "chirp",
+"k": 4
+},
+{
+"at": 1.82,
+"what": "chirp",
+"k": 6
+},
+{
+"at": 1.86,
+"what": "chirp",
+"k": 8
+},
+{
+"at": 2.4,
+"what": "burst",
+"k": 1
+},
+{
+"at": 3.2,
+"what": "cells",
+"d": 0.44
+},
+{
+"at": 3.6,
+"what": "word"
+},
+{
+"at": 4.5,
+"what": "curl",
+"d": 1.9
+},
+{
+"at": 6.4,
+"what": "artery",
+"d": 3.2
+},
+{
+"at": 7.2,
+"what": "riser",
+"d": 2.4
+},
+{
+"at": 9.6,
+"what": "drop"
+},
+{
+"at": 10.4,
+"what": "kick2"
+},
+{
+"at": 11.2,
+"what": "shot",
+"k": 0
+},
+{
+"at": 12.8,
+"what": "shot",
+"k": 1
+},
+{
+"at": 13.6,
+"what": "kick2"
+},
+{
+"at": 14.4,
+"what": "shot",
+"k": 2
+},
+{
+"at": 16.0,
+"what": "shot",
+"k": 3
+},
+{
+"at": 16.8,
+"what": "shot",
+"k": 4
+},
+{
+"at": 17.6,
+"what": "shot",
+"k": 5
+},
+{
+"at": 18.4,
+"what": "shot",
+"k": 6
+},
+{
+"at": 19.2,
+"what": "flick",
+"k": 0
+},
+{
+"at": 19.4,
+"what": "flick",
+"k": 1
+},
+{
+"at": 19.6,
+"what": "flick",
+"k": 2
+},
+{
+"at": 19.8,
+"what": "flick",
+"k": 3
+},
+{
+"at": 20.0,
+"what": "flick",
+"k": 4
+},
+{
+"at": 20.2,
+"what": "flick",
+"k": 5
+},
+{
+"at": 20.4,
+"what": "flick",
+"k": 6
+},
+{
+"at": 20.6,
+"what": "flick",
+"k": 7
+},
+{
+"at": 20.8,
+"what": "silence",
+"d": 0.8
+},
+{
+"at": 21.6,
+"what": "heart",
+"k": 3
+},
+{
+"at": 22.4,
+"what": "heart",
+"k": 4
+},
+{
+"at": 23.2,
+"what": "heart",
+"k": 5
+},
+{
+"at": 24.0,
+"what": "heart",
+"k": 6
+},
+{
+"at": 24.8,
+"what": "heart",
+"k": 7
+},
+{
+"at": 25.6,
+"what": "heart",
+"k": 8
+},
+{
+"at": 26.4,
+"what": "suck",
+"d": 0.8
+},
+{
+"at": 27.2,
+"what": "race",
+"d": 1.67
+},
+{
+"at": 28.87,
+"what": "finish"
+},
+{
+"at": 32.0,
+"what": "shot",
+"k": 7
+},
+{
+"at": 33.5,
+"what": "back",
+"d": 0.5
+},
+{
+"at": 34.0,
+"what": "mass"
+},
+{
+"at": 36.8,
+"what": "crown"
+},
+{
+"at": 40.4,
+"what": "splash"
+},
+{
+"at": 41.6,
+"what": "flood"
+},
+{
+"at": 42.4,
+"what": "pulse",
+"k": 1
+},
+{
+"at": 43.2,
+"what": "line"
+},
+{
+"at": 43.2,
+"what": "pulse",
+"k": 2
+},
+{
+"at": 44.0,
+"what": "pulse",
+"k": 3
+},
+{
+"at": 44.8,
+"what": "line"
+},
+{
+"at": 44.8,
+"what": "pulse",
+"k": 4
+},
+{
+"at": 45.6,
+"what": "pulse",
+"k": 5
+},
+{
+"at": 46.4,
+"what": "pulse",
+"k": 6
+}
+]
+}
