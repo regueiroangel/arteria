@@ -2,7 +2,8 @@
 # Copies what a download holds into a folder: tools/package.sh PROGRAM FOLDER
 set -euo pipefail
 program=$(realpath "$1")
-out=$(realpath -m "$2")
+mkdir -p "$2"
+out=$(cd "$2" && pwd)   # macOS realpath has no -m
 cd "$(dirname "$0")/.."
 mkdir -p "$out/examples" "$out/licenses"
 cp "$program" "$out/"
