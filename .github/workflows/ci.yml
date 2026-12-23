@@ -79,7 +79,7 @@ jobs:
       - name: Build arteria.exe with Clang
         shell: pwsh
         run: |
-          .\ir-win\bootstrap.ps1
+          pwsh -File ir-win\bootstrap.ps1   # a child process: the script changes folder
           New-Item -ItemType Directory -Force bin | Out-Null
           Move-Item ir-win\blood0.exe bin\arteria.exe
       - name: Install ffmpeg
