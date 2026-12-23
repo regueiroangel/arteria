@@ -1,22 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 264" width="700" height="264" role="img" aria-label="Render time for a 5 second 1080p60 scene: Arteria GPU 1.1 s, Arteria CPU 2.0 s, Remotion 8.7 s, MoviePy 31.9 s">
-  <rect x="1" y="1" width="698" height="262" rx="14" fill="#faf7f2" stroke="#e5dcd1" stroke-width="1.5"/>
-  <text x="26" y="34" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#140a0c">5 s 1080p60 scene — start to finished MP4</text>
-  <text x="26" y="54" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12" fill="#6f6562">x264 medium crf 20 · fastest run on laptop (lower is better)</text>
-  <text x="26" y="92" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#140a0c">Arteria --gpu</text>
-  <rect x="166" y="79" width="446" height="16" rx="8" fill="#ece3d8"/>
-  <rect x="166" y="79" width="16" height="16" rx="8" fill="#b51225"/>
-  <text x="626" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#e3142b">1.1 s</text>
-  <text x="26" y="134" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="700" fill="#140a0c">Arteria (CPU)</text>
-  <rect x="166" y="121" width="446" height="16" rx="8" fill="#ece3d8"/>
-  <rect x="166" y="121" width="28" height="16" rx="8" fill="#e3142b"/>
-  <text x="626" y="134" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#e3142b">2.0 s</text>
-  <text x="26" y="176" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="500" fill="#3d3330">Remotion 4.0</text>
-  <rect x="166" y="163" width="446" height="16" rx="8" fill="#ece3d8"/>
-  <rect x="166" y="163" width="122" height="16" rx="8" fill="#a89d96"/>
-  <text x="626" y="176" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="500" fill="#3d3330">8.7 s</text>
-  <text x="26" y="218" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13.5" font-weight="500" fill="#3d3330">MoviePy 2.2</text>
-  <rect x="166" y="205" width="446" height="16" rx="8" fill="#ece3d8"/>
-  <rect x="166" y="205" width="446" height="16" rx="8" fill="#a89d96"/>
-  <text x="626" y="218" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="500" fill="#3d3330">31.9 s</text>
-  <text x="26" y="246" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#6f6562">Reproducible benchmark in bench/compare/ · Details in BENCHMARKS.md</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 294" width="740" height="294" role="img" aria-label="Render time for a 5 second 1080p60 scene: Arteria GPU 1.1 s, Arteria CPU 2.0 s, Remotion 8.7 s, MoviePy 31.9 s">
+  <rect x="1" y="1" width="738" height="292" rx="16" fill="#faf6f0" stroke="#ddd2c6" stroke-width="1.5"/>
+  <text x="28" y="38" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#140a0c">5 s 1080p60 scene — start to finished MP4</text>
+  <text x="28" y="61" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13.5" fill="#4f4440">x264 medium crf 20 · fastest run on laptop (lower is better)</text>
+  <text x="28" y="102" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="700" fill="#140a0c">Arteria --gpu</text>
+  <rect x="180" y="86" width="448" height="20" rx="10" fill="#eae0d5"/>
+  <rect x="180" y="86" width="22" height="20" rx="10" fill="#b00e20"/>
+  <text x="644" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#d91228">1.1 s</text>
+  <text x="28" y="148" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="700" fill="#140a0c">Arteria (CPU)</text>
+  <rect x="180" y="132" width="448" height="20" rx="10" fill="#eae0d5"/>
+  <rect x="180" y="132" width="28" height="20" rx="10" fill="#e3142b"/>
+  <text x="644" y="148" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#d91228">2.0 s</text>
+  <text x="28" y="194" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#2e2623">Remotion 4.0</text>
+  <rect x="180" y="178" width="448" height="20" rx="10" fill="#eae0d5"/>
+  <rect x="180" y="178" width="122" height="20" rx="10" fill="#9c9089"/>
+  <text x="644" y="194" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#2e2623">8.7 s</text>
+  <text x="28" y="240" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#2e2623">MoviePy 2.2</text>
+  <rect x="180" y="224" width="448" height="20" rx="10" fill="#eae0d5"/>
+  <rect x="180" y="224" width="448" height="20" rx="10" fill="#9c9089"/>
+  <text x="644" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#2e2623">31.9 s</text>
+  <text x="28" y="274" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" fill="#4f4440">Reproducible benchmark in bench/compare/ · Full measurements in BENCHMARKS.md</text>
 </svg>
