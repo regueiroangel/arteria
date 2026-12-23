@@ -39,6 +39,24 @@ cd arteria
 ./build.sh                                          # makes bin/arteria
 ```
 
+### Windows
+
+You need 64-bit Windows 10 or 11 on a CPU with AVX2, `ffmpeg` (`winget install ffmpeg`) and the [Microsoft Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Download `arteria.exe` from the `arteria-windows-x86_64` artifact of the latest [CI run](https://github.com/regueiroangel/arteria/actions/workflows/ci.yml), then:
+
+```powershell
+.\arteria.exe render examples\effects.json -o effects.mp4
+```
+
+To build it yourself: Blood has no Windows release yet, so write the LLVM IR on Linux (or WSL2) and compile it on Windows with [LLVM](https://releases.llvm.org) and Visual Studio Build Tools (C++ desktop workload):
+
+```sh
+. ./env.sh && cd engine && blood pkg fetch && blood build --release --target x86_64-pc-windows-msvc --emit ir -o ../ir-win
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ir-win\bootstrap.ps1   # makes ir-win\blood0.exe; rename it arteria.exe
+```
+
 ## Usage
 
 ```sh
@@ -89,7 +107,7 @@ Full numbers, VMAF quality measurements and methodology in [BENCHMARKS.md](BENCH
 - Clips are unpacked to disk while it works: up to 190 MB for each second of a full-screen clip at 60 fps.
 - About half the time of a render is x264, and no drawing engine can take that away. `--gpu` gives that half to an NVIDIA card: a third sooner, but the file is 1.7 times as big.
 - `check` looks at boxes and letters. It does not see poor contrast, dull scenes or text over a busy picture: look at the contact sheet.
-- Tried on Linux x86-64 only. Blood is at 0.0.19, so a later version may need changes here.
+- Tried on Linux x86-64 and, in CI, Windows x86-64. Blood is at 0.0.19, so a later version may need changes here.
 
 ## Documentation
 
