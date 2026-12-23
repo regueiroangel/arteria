@@ -1,0 +1,6 @@
+/// The arteria program: the command line in front of the `arteria` library.
+Package {
+    name: "arteria-cli"
+    entry: "arteria.cli.main"
+    deps: [Dep { name: "arteria", source: .Path { path: ".." } }]
+}
