@@ -1,15 +1,15 @@
-namespace arteria
+namespace arteria.cli
 
 // What each effect costs on a full HD frame: `blood bench` runs these. Every one draws on a canvas that is already warm.
 
-fn hd() -> Canvas { let c = Canvas.new(1920, 1080); c.flood(Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 }, Rgba { r: 13, g: 5, b: 7, a: 255 }); c }
-fn all_hd() -> Clip { Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 } }
-fn bench_box() -> Canvas { let c = Canvas.clear(1920, 1080); c.flood(Clip { x0: 460, y0: 340, x1: 1460, y1: 740 }, Rgba { r: 255, g: 27, b: 54, a: 255 }); c }
+fn hd() -> arteria.Canvas { let c = arteria.Canvas.new(1920, 1080); c.flood(arteria.Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 }, arteria.Rgba { r: 13, g: 5, b: 7, a: 255 }); c }
+fn all_hd() -> arteria.Clip { arteria.Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 } }
+fn bench_box() -> arteria.Canvas { let c = arteria.Canvas.clear(1920, 1080); c.flood(arteria.Clip { x0: 460, y0: 340, x1: 1460, y1: 740 }, arteria.Rgba { r: 255, g: 27, b: 54, a: 255 }); c }
 
 /// The whole of bloom: shrink, blur, add.
 pub fn bench_bloom_hd(mut b: std.perf.Bencher) -> u64 {
     let c = hd()
-    let s = Soft.new()
+    let s = arteria.Soft.new()
     let n: u64 = 0
     while b.step() { s.take(c, all_hd(), 8, 140.0); s.blur(40.0, [true, true, true, true]); c.lay_soft(s, all_hd(), 0.5, .Screen, .None); n = n.wrapping_add(c.px[0].to_u64()) }
     n
@@ -19,8 +19,8 @@ pub fn bench_bloom_hd(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_blur_layer(mut b: std.perf.Bencher) -> u64 {
     let c = hd()
     let o = bench_box()
-    let s = Soft.new()
-    let q = Clip { x0: 420, y0: 300, x1: 1500, y1: 780 }
+    let s = arteria.Soft.new()
+    let q = arteria.Clip { x0: 420, y0: 300, x1: 1500, y1: 780 }
     let n: u64 = 0
     while b.step() { s.take(o, q, 4, 0.0); s.blur(12.0, [false, false, false, false]); c.lay_soft(s, q, 1.0, .Normal, .None); n = n.wrapping_add(c.px[0].to_u64()) }
     n
@@ -36,7 +36,7 @@ pub fn bench_blend_screen_layer(mut b: std.perf.Bencher) -> u64 {
 
 pub fn bench_vignette_hd(mut b: std.perf.Bencher) -> u64 {
     let c = hd()
-    let m = vignette_map(1920, 1080, 0.4)
+    let m = arteria.vignette_map(1920, 1080, 0.4)
     let n: u64 = 0
     while b.step() { c.vignette(m.view_of()); n = n.wrapping_add(c.px[0].to_u64()) }
     n
@@ -62,7 +62,7 @@ pub fn bench_100_cells(mut b: std.perf.Bencher) -> u64 {
     let c = hd()
     let n: u64 = 0
     while b.step() {
-        for i in 0..100u64 { c.cell(all_hd(), 40.0 + (i % 20).to_f64() * 95.0, 60.0 + (i / 20).to_f64() * 200.0, 30.0, i.to_f64() * 9.0, i.to_f64() * 31.0, Rgba { r: 255, g: 27, b: 54, a: 255 }, 1.0, 0.0) }
+        for i in 0..100u64 { c.cell(all_hd(), 40.0 + (i % 20).to_f64() * 95.0, 60.0 + (i / 20).to_f64() * 200.0, 30.0, i.to_f64() * 9.0, i.to_f64() * 31.0, arteria.Rgba { r: 255, g: 27, b: 54, a: 255 }, 1.0, 0.0) }
         n = n.wrapping_add(c.px[0].to_u64())
     }
     n
@@ -71,7 +71,7 @@ pub fn bench_100_cells(mut b: std.perf.Bencher) -> u64 {
 /// One sample of motion blur over a 1000 by 400 layer.
 pub fn bench_motion_sample(mut b: std.perf.Bencher) -> u64 {
     let o = bench_box()
-    let p = Pile.new()
+    let p = arteria.Pile.new()
     let n: u64 = 0
     while b.step() { p.start(1920, 1080, o.touched()); p.add(o); n = n.wrapping_add(p.sum[0].to_u64()) }
     n
@@ -80,12 +80,12 @@ pub fn bench_motion_sample(mut b: std.perf.Bencher) -> u64 {
 /// A line of 2,400 points, as a band with round corners.
 pub fn bench_plot_2400(mut b: std.perf.Bencher) -> u64 {
     let v: Vec<f64> = []
-    for i in 0..2400u64 { v.push(chance(1, i, 0)) }
-    let l = plot(v, 1900.0, 300.0, 0.0, 1.0)
+    for i in 0..2400u64 { v.push(arteria.chance(1, i, 0)) }
+    let l = arteria.plot(v, 1900.0, 300.0, 0.0, 1.0)
     let c = hd()
-    let k = Brush.new(1920)
+    let k = arteria.Brush.new(1920)
     let n: u64 = 0
-    while b.step() { let o = Outline.new(); l.band(4.0, true, 1.0, 1.0, 1.0, mut o); c.solid(mut k, o, Affine.move_by(10.0, 400.0), all_hd(), Rgba { r: 255, g: 27, b: 54, a: 255 }, 1.0); n = n.wrapping_add(c.px[0].to_u64()) }
+    while b.step() { let o = arteria.Outline.new(); l.band(4.0, true, 1.0, 1.0, 1.0, mut o); c.solid(mut k, o, arteria.Affine.move_by(10.0, 400.0), all_hd(), arteria.Rgba { r: 255, g: 27, b: 54, a: 255 }, 1.0); n = n.wrapping_add(c.px[0].to_u64()) }
     n
 }
 

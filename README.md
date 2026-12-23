@@ -50,7 +50,7 @@ You need 64-bit Windows 10 or 11 on a CPU with AVX2, `ffmpeg` (`winget install f
 To build it yourself: Blood has no Windows release yet, so write the LLVM IR on Linux (or WSL2) and compile it on Windows with [LLVM](https://releases.llvm.org) and Visual Studio Build Tools (C++ desktop workload):
 
 ```sh
-. ./env.sh && cd engine && blood pkg fetch && blood build --release --target x86_64-pc-windows-msvc --emit ir -o ../ir-win
+. ./env.sh && cd engine && blood pkg fetch && blood build arteria.cli.main --release --target x86_64-pc-windows-msvc --emit ir -o ../ir-win
 ```
 
 ```powershell
@@ -73,6 +73,16 @@ Tests and per-effect frame benchmarks:
 . ./env.sh && cd engine && blood test
 . ./env.sh && cd engine && blood bench --samples 11
 ```
+
+## As a library
+
+The engine in `engine/` is a Blood package; the command line in `engine/cli/` uses it.
+
+```sh
+blood pkg add github:regueiroangel/arteria --path engine --name arteria
+```
+
+`blood pkg add` prints the access lines to paste into your `package.blood`.
 
 ## What it draws
 
