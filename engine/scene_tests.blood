@@ -1,0 +1,96 @@
+namespace arteria
+
+fn wrong(text: str) -> Vec<str> needs { std.sys.Fs } { try { let _ = read_scene(text, "", false)?; [] } catch { Wrong { list } => list } }
+
+/// Wraps one layer into a scene.
+fn with_layer(l: str) -> str { "{\"scenes\": [{\"duration\": 2, \"layers\": [$l]}]}" }
+
+test "a good scene reads whole" {
+    provide { std.sys.Host } {
+        let s = try { read_scene("{\"size\": [640, 360], \"fps\": 30, \"colors\": {\"ink\": \"#102030\"}, \"background\": \"ink\", \"scenes\": [{\"duration\": 1.5, \"layers\": [{\"type\": \"text\", \"text\": \"Hi\"}]}, {\"duration\": 2, \"transition\": \"fade\", \"layers\": []}]}", "", false)? } catch { _ => { assert false } }
+        assert s.w == 640 && s.h == 360 && s.fps == 30
+        assert s.frames == 105
+        assert s.back.c == Rgba { r: 16, g: 32, b: 48, a: 255 }
+        assert s.parts[1].at == 1.5
+        assert s.parts[1].turn == .Fade
+        assert s.parts[0].layers[0].x.at(0.0) == 320.0
+    }
+}
+
+test "errors name the field" {
+    provide { std.sys.Host } {
+        let e = wrong(with_layer("{\"type\": \"rect\", \"w\": 10, \"h\": 10, \"fill\": \"redd\"}"))
+        assert e.len() == 1
+        assert e[0] == "scenes[0].layers[0].fill: expected a colour like \"#ff3300\", got \"redd\"."
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"colour\": \"#fff\"}"))[0].starts_with("scenes[0].layers[0].colour: unknown field. Did you mean \"color\"?")
+        assert wrong(with_layer("{\"type\": \"txt\"}"))[0].contains("Did you mean \"text\"?")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"animate\": {\"x\": [[0, 1], [1, \"b\"]]}}"))[0].starts_with("scenes[0].layers[0].animate.x[1][1]: expected a number")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"animate\": {\"x\": [[1, 1], [0.5, 2]]}}"))[0].contains("must go forward in time")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"enter\": \"popp\"}"))[0].contains("Did you mean \"pop\"?")
+        assert wrong(with_layer("{\"type\": \"group\", \"layers\": [{\"type\": \"rect\"}]}"))[0].starts_with("scenes[0].layers[0].layers[0].w: missing")
+        assert wrong("{\"scenes\": [{\"layers\": []}]}")[0].starts_with("scenes[0].duration: missing")
+        assert wrong("{\"size\": [1921, 1080], \"scenes\": [{\"duration\": 1}]}")[0].starts_with("size: expected [width, height] as even numbers")
+    }
+}
+
+test "all errors come at once" {
+    provide { std.sys.Host } {
+        let e = wrong(with_layer("{\"type\": \"rect\", \"w\": \"x\", \"h\": -5, \"fill\": 3}"))
+        assert e.len() == 3
+    }
+}
+
+test "broken JSON says where" {
+    provide { std.sys.Host } {
+        let e = wrong("{\"scenes\": [\n  {\"duration\": 2,, }\n]}")
+        assert e.len() == 1
+        assert e[0].starts_with("not valid JSON")
+        assert e[0].contains("2:")
+    }
+}
+
+test "styles fill in what a layer leaves out" {
+    provide { std.sys.Host } {
+        let s = try { read_scene("{\"styles\": {\"t\": {\"size\": 50, \"x\": 7}}, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"style\": \"t\", \"x\": 9}]}]}", "", false)? } catch { _ => { assert false } }
+        let l = s.parts[0].layers[0]
+        assert l.x.at(0.0) == 9.0
+        if l.kind is .Words { w } { assert w.size == 50.0 } else { assert false }
+    }
+}
+
+test "numbers print with fixed decimals" {
+    assert fixed(5.19, 1) == "5.2"
+    assert fixed(-0.04, 1) == "0.0"
+    assert fixed(12.0, 2) == "12.00"
+    assert short(3.0) == "3"
+}
+
+test "a file shows the lines asked for, without their shared indent" {
+    provide { std.sys.Host } {
+        let path = "${std.sys.temp_dir()}/arteria-test-${std.sys.Clock.now()}.txt"
+        defer { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+        std.sys.Fs.write(path, std.bytes.of_str("zero\n    one\n      two\n    three\nfour"))?
+        let part = { "[2, 4]" }
+        for q in [part, "[\"one\", 3]"] {
+            let s = try { read_scene(with_layer("{\"type\": \"text\", \"file\": \"$path\", \"lines\": $q}"), "", true)? } catch { _ => { assert false } }
+            if s.parts[0].layers[0].kind is .Words { w } { assert w.spans[0].text == "one\n  two\nthree" } else { assert false }
+        }
+    }
+}
+
+test "counters can group their thousands" {
+    provide { std.sys.Host } {
+        let s = try { read_scene(with_layer("{\"type\": \"text\", \"text\": \"{value}\", \"value\": 1, \"decimals\": 1, \"thousands\": \",\"}"), "", false)? } catch { _ => { assert false } }
+        if s.parts[0].layers[0].kind is .Words { w } {
+            assert w.figure(1234567.0) == "1,234,567.0"
+            assert w.figure(999.0) == "999.0"
+            assert w.figure(-123456.5) == "-123,456.5"
+        } else { assert false }
+    }
+}
+
+test "focus must lie inside the picture" {
+    provide { std.sys.Host } {
+        assert wrong(with_layer("{\"type\": \"image\", \"src\": \"a.png\", \"focus\": [0.5, 2]}"))[0].starts_with("scenes[0].layers[0].focus: expected [x, y] from 0 to 1")
+    }
+}

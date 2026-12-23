@@ -1,0 +1,54 @@
+namespace arteria
+
+fn near_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+test "a path reads its letters, large and small" {
+    let l = try { read_path("M0 0 h10 v10 l-10,0z")? } catch { _ => { assert false } }
+    assert l.ends.len() == 1 && l.shut[0]
+    assert near_to(l.length(), 40.0)
+    let p = l.at(15.0)
+    assert near_to(p.0, 10.0) && near_to(p.1, 5.0) && near_to(p.2, 90.0)
+    let two = try { read_path("M0,0L10,0 M20,0L30-5e0")? } catch { _ => { assert false } }
+    assert two.ends.len() == 2
+}
+
+test "curves and arcs end where they should" {
+    let l = try { read_path("M0 0 C0 50 100 50 100 0 S200-50 200 0 Q250 50 300 0 T400 0 A50 50 0 0 1 500 0")? } catch { _ => { assert false } }
+    let n = l.x.len()
+    assert near_to(l.x[n - 1], 500.0) && near_to(l.y[n - 1], 0.0)
+    let c = try { read_path("M50 0A50 50 0 1 1 -50 0A50 50 0 1 1 50 0Z")? } catch { _ => { assert false } }
+    assert std.f64.abs(c.length() - 314.16) < 0.5
+}
+
+test "a broken path says where" {
+    let why = try { let _ = read_path("M0 0 L10")?; "" } catch { BadPath { at, why } => "$at $why" }
+    assert why == "8 expected a number"
+    let other = try { let _ = read_path("M0 0 K3")?; "" } catch { BadPath { why, .. } => why }
+    assert other.contains("unknown letter \"K\"")
+}
+
+test "a line is cut by length" {
+    let l = try { read_path("M0 0H100")? } catch { _ => { assert false } }
+    let out = Line.new()
+    l.cut(25.0, 60.0, mut out)
+    assert near_to(out.length(), 35.0) && near_to(out.x[0], 25.0)
+    assert l.dashes(10.0, 10.0, 0.0).ends.len() == 5
+}
+
+test "a band covers its line and overlaps do not cut holes" {
+    let l = try { read_path("M10 10H90V90H10Z")? } catch { _ => { assert false } }
+    let o = Outline.new()
+    l.band(10.0, true, 1.0, 1.0, 1.0, mut o)
+    let cv = Canvas.clear(100, 100)
+    let b = Brush.new(100)
+    cv.solid(mut b, o, Affine.id(), Clip { x0: 0, y0: 0, x1: 100, y1: 100 }, Rgba { r: 255, g: 255, b: 255, a: 255 }, 1.0)
+    for q in [(50u64, 10u64), (90, 50), (90, 10), (10, 90), (10, 10), (88, 12)] { assert cv.px[(q.1 * 100 + q.0) * 4] == 255 }
+    assert cv.px[(50 * 100 + 50) * 4] == 0
+}
+
+test "a morph starts and ends at its shapes" {
+    let a = try { read_path("M0 0H100V100H0Z")? } catch { _ => { assert false } }
+    let b = try { read_path("M100 100H300V300H100Z")? } catch { _ => { assert false } }
+    let m = morph(a, b, 0.5).bounds()
+    assert near_to(m.0, 50.0) && near_to(m.2, 200.0)
+}

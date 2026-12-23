@@ -1,0 +1,1027 @@
+namespace arteria
+
+@derive(Copy, Eq)
+pub struct Rgba { r: u8, g: u8, b: u8, a: u8 }
+
+@derive(Copy)
+pub struct Stop { at: f64, c: Rgba }
+
+@derive(Copy, Eq)
+pub enum Fill { Solid, Linear, Radial }
+
+/// A colour or a gradient. `lut` holds the gradient in 1024 steps, eight bits after the point, opacity last.
+pub struct Paint { fill: Fill, c: Rgba, angle: f64, cx: f64, cy: f64, r: f64, stops: Vec<Stop>, lut: Vec<u16> }
+
+@derive(Copy)
+pub struct Shadow { c: Rgba, blur: f64, x: f64, y: f64, grow: f64 }
+
+@derive(Copy, Eq)
+pub enum FxKind { None, Fade, Move, Pop, Zoom, Rise, Type, Wipe }
+
+@derive(Copy, Eq)
+pub enum By { All, Line, Word, Char }
+
+/// How a layer comes in or goes out. `dx, dy` is the direction it moves in.
+@derive(Copy)
+pub struct Fx { kind: FxKind, dx: f64, dy: f64, secs: f64, ease: Ease, far: f64, gap: f64, by: By }
+
+pub struct Span { text: str, c: Rgba, font: u64 }
+
+pub struct Words { spans: Vec<Span>, size: f64, align: f64, lead: f64, wide: f64, tabular: bool, decimals: u64, live: bool, comma: str, cursor: bool, most: f64, along: Vec<Line>, paint: Vec<Paint>, flex: bool, laid: Laid }
+
+@derive(Copy, Eq)
+pub enum Fit { Cover, Contain, Stretch }
+
+pub enum Kind {
+    Words { w: Words }
+    Box { fill: Paint, line: Rgba, thick: f64 }
+    Picture { id: u64, fit: Fit, crisp: bool }
+    Clip { id: u64, fit: Fit }
+    Group { inside: Vec<Layer>, px: f64, py: f64, cut: bool, sort: bool }
+    Path { shape: Trace }
+    Particles { cells: Cells }
+}
+
+/// A drawn line or a filled shape. `free` ones keep the frame's own positions; others sit in a box like a picture. Lengths along an `across` one, a plot, are its x: it grows as fast as its data. `tip` is the size of the dot at its end.
+pub struct Trace { line: Line, other: Vec<Line>, fill: Paint, ink: Paint, round: bool, tail: f64, head: f64, on: f64, off: f64, free: bool, across: bool, tip: f64, x: f64, y: f64, w: f64, h: f64 }
+
+/// What each letter, word or line of a text does by itself.
+pub struct Letters {
+    by: By, gap: f64, order: u64, x: Track, y: Track, z: Track, scale: Track, rotate: Track, rx: Track, ry: Track, opacity: Track, weight: Track, width: Track,
+}
+
+/// Where the eye is. `focus` is the depth that is sharp and `lens` how fast the rest blurs; `fog0, fog1` is where far things start to fade and where they are gone.
+pub struct Camera { x: Track, y: Track, z: Track, rx: Track, ry: Track, rz: Track, far: f64, focus: Track, lens: f64, fog0: f64, fog1: f64 }
+
+/// What happens to the finished picture.
+pub struct Post { bloom: Track, reach: f64, floor: f64, vignette: f64, split: Track, grain: f64 }
+
+pub struct Series { name: str, v: Vec<f64> }
+
+pub struct Layer {
+    path: str, name: str, kind: Kind, start: f64, end: f64,
+    x: Track, y: Track, w: Track, h: Track, scale: Track, rotate: Track, opacity: Track, radius: Track, value: Track,
+    ax: f64, ay: f64, fx: f64, fy: f64, enter: Fx, exit: Fx, shadow: Option<Shadow>,
+    z: Track, rx: Track, ry: Track, blur: Track, glow: Track, glow_r: f64, glow_c: Option<Rgba>, blend: Blend, mask: Vec<Layer>, outside: bool,
+    weight: Track, width: Track, space: Track, from: Track, to: Track, shift: Track, morph: Track, progress: Track, thick: Track, depth: Track, side: Option<Rgba>, hue: Vec<Hue>,
+    letters: Vec<Letters>, follow: Vec<Line>, orient: bool, smear: f64, judged: bool,
+}
+
+@derive(Copy, Eq)
+pub enum Turn { Cut, Fade, Slide, Push, Zoom, Wipe, Iris, Slant, Blinds }
+
+pub struct Part { name: str, at: f64, secs: f64, back: Option<Paint>, layers: Vec<Layer>, turn: Turn, dx: f64, dy: f64, turn_secs: f64, ease: Ease, cam: Vec<Camera>, post: Vec<Post>, smear: f64, sort: bool }
+
+pub struct FontUse { name: str, file: str, path: str, chars: Vec<u32> }
+pub struct PicUse { file: str, path: str }
+
+/// A piece of a video file. `at` is when it starts in the whole video, `skip` where it starts in the file.
+/// `show_w, show_h` is the largest it is ever drawn, 0 when nothing says.
+pub struct ClipUse { file: str, path: str, at: f64, secs: f64, skip: f64, speed: f64, w: u64, h: u64, show_w: f64, show_h: f64 }
+pub struct Sound { file: str, path: str, at: f64, skip: f64, secs: f64, volume: f64, fade_in: f64, fade_out: f64, mono: bool }
+
+pub struct Scene {
+    w: u64, h: u64, fps: u64, secs: f64, frames: u64, back: Paint, parts: Vec<Part>, over: Vec<Layer>,
+    fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, sounds: Vec<Sound>, data: Vec<Series>,
+}
+
+/// What the reader carries along: the folder of the scene file, the names defined at the top, and what went wrong so far.
+struct Reader { dir: str, colors: Vec<Named>, styles: std.json.Value, bad: Vec<str>, fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, w: f64, h: f64, at: f64, secs: f64, files: bool, zoom: f64, data: Vec<Series>, smear: f64 }
+struct Named { name: str, c: Rgba }
+
+fn Reader.no(mut r: Reader, path: str, what: str) { r.bad.push("$path: $what") }
+
+/// What a wrong value looks like in a message.
+fn shown(v: std.json.Value) -> str {
+    let s = v.encode()
+    if s.len() > 40 { "${s[0..37]}..." } else { s }
+}
+
+fn quoted(names: [str]) -> str {
+    let s = ""
+    for i in 0..names.len { if i > 0 { s.push(", ") }; s.push("\"${names[i]}\"") }
+    s
+}
+
+/// " Did you mean "x"?" when one of `names` is close, or nothing.
+fn guess(got: str, names: [str]) -> str {
+    let best: u64 = 4
+    let who = ""
+    for n in names {
+        if std.text.damerau_levenshtein(got, n, 3) is .Some(d) { if d < best && d * 2 <= std.num.max(got.len(), n.len()) { best = d; who = n.clone() } }
+    }
+    if who.len() == 0 { "" } else { " Did you mean \"$who\"?" }
+}
+
+fn Reader.keys(mut r: Reader, v: std.json.Value, path: str, names: [str]) {
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys[i].clone()
+            if named(names, k) || k.starts_with("//") { continue }
+            r.no("$path.$k", "unknown field.${guess(k, names)} Fields here: ${quoted(names)}")
+        }
+    }
+}
+
+fn Reader.num(mut r: Reader, v: std.json.Value, key: str, path: str, other: f64, lo: f64, hi: f64) -> f64 {
+    let .Some(x) = v.get_view(key) else { return other }
+    match x.as_f64() {
+        .Some(n) => if n >= lo && n <= hi { return n } else if hi > 1.0e8 { r.no("$path.$key", "expected a number of at least ${short(lo)}, got ${shown(x)}") } else { r.no("$path.$key", "expected a number from ${short(lo)} to ${short(hi)}, got ${shown(x)}") }
+        .None => r.no("$path.$key", "expected a number, got ${shown(x)}")
+    }
+    other
+}
+
+/// A number for a message: no decimals when it has none.
+pub fn short(x: f64) -> str { if std.f64.floor(x) == x && std.f64.abs(x) < 1.0e15 { "${x.to_i64()}" } else { fixed(x, 3) } }
+
+/// `x` with exactly `n` decimals.
+pub fn fixed(x: f64, n: u64) -> str {
+    let k: u64 = 1
+    for _ in 0..n { k *= 10 }
+    let v = std.f64.floor(std.f64.abs(x) * k.to_f64() + 0.5).to_u64()
+    let s = if x < 0.0 && v > 0 { "-" } else { "" }
+    s.push("${v / k}")
+    if n > 0 { let t = "${v % k}"; s.push("."); for _ in t.len()..n { s.push("0") }; s.push(t) }
+    s
+}
+
+fn Reader.text(mut r: Reader, v: std.json.Value, key: str, path: str, other: str) -> str {
+    let .Some(x) = v.get_view(key) else { return other.clone() }
+    match x.as_str() { .Some(s) => s, .None => { r.no("$path.$key", "expected text in quotes, got ${shown(x)}"); other.clone() } }
+}
+
+fn Reader.flag(mut r: Reader, v: std.json.Value, key: str, path: str, other: bool) -> bool {
+    let .Some(x) = v.get_view(key) else { return other }
+    match x.as_bool() { .Some(b) => b, .None => { r.no("$path.$key", "expected true or false, got ${shown(x)}"); other } }
+}
+
+/// The place of the chosen word in `names`.
+fn Reader.pick(mut r: Reader, v: std.json.Value, key: str, path: str, names: [str], other: u64) -> u64 {
+    let .Some(x) = v.get_view(key) else { return other }
+    if x.as_str() is .Some(s) {
+        for i in 0..names.len { if names[i] == s { return i } }
+        r.no("$path.$key", "expected one of ${quoted(names)}, got \"$s\".${guess(s, names)}")
+    } else { r.no("$path.$key", "expected one of ${quoted(names)}, got ${shown(x)}") }
+    other
+}
+
+fn named(names: [str], s: str) -> bool { for n in names { if n == s { return true } }; false }
+
+/// The text as Unicode numbers.
+pub fn code_points(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let a = s.byte(i).to_u32()
+        let more: u64 = if a < 0x80 { 0 } else if a < 0xE0 { 1 } else if a < 0xF0 { 2 } else { 3 }
+        let u = if more == 0 { a } else if more == 1 { a & 31 } else if more == 2 { a & 15 } else { a & 7 }
+        for k in 1..=more { if i + k < n { u = u * 64 + (s.byte(i + k).to_u32() & 63) } }
+        out.push(u)
+        i += more + 1
+    }
+    out
+}
+
+/// The number at place `i` of a list, if there is one.
+fn nth(v: std.json.Value, i: u64) -> Option<f64> { match v.at_view(i) { .Some(q) => q.as_f64(), .None => Option.None } }
+
+/// Video sides are even, or the encoder refuses them.
+fn side_ok(x: f64) -> bool { x >= 16.0 && x <= 8192.0 && std.f64.floor(x / 2.0) * 2.0 == x }
+
+fn hex(c: u8) -> Option<u8> { if c >= 48 && c <= 57 { .Some(c - 48) } else if c >= 97 && c <= 102 { .Some(c - 87) } else if c >= 65 && c <= 70 { .Some(c - 55) } else { .None } }
+
+/// "#rgb", "#rrggbb" or "#rrggbbaa".
+pub fn color(s: str) -> Option<Rgba> {
+    let n = s.len()
+    if (n != 4 && n != 7 && n != 9) || s.byte(0) != 35 { return .None }
+    let d: Vec<u8> = []
+    for i in 1..n { let .Some(x) = hex(s.byte(i)) else { return .None }; d.push(x) }
+    if n == 4 { return .Some(Rgba { r: d[0] * 17, g: d[1] * 17, b: d[2] * 17, a: 255 }) }
+    .Some(Rgba { r: d[0] * 16 + d[1], g: d[2] * 16 + d[3], b: d[4] * 16 + d[5], a: if n == 9 { d[6] * 16 + d[7] } else { 255 } })
+}
+
+fn Reader.shade(mut r: Reader, x: std.json.Value, path: str, other: Rgba) -> Rgba {
+    if x.as_str() is .Some(s) {
+        if color(s) is .Some(c) { return c }
+        let names: Vec<str> = []
+        for n in r.colors { if n.name == s { return n.c }; names.push(n.name.clone()) }
+        let known = if names.len() == 0 { "" } else { " or a name from \"colors\" (${quoted(names.view_of())})" }
+        r.no(path, "expected a colour like \"#ff3300\"$known, got \"$s\".${guess(s, names.view_of())}")
+    } else { r.no(path, "expected a colour like \"#ff3300\", got ${shown(x)}") }
+    other
+}
+
+fn Reader.tint(mut r: Reader, v: std.json.Value, key: str, path: str, other: Rgba) -> Rgba {
+    match v.get_view(key) { .Some(x) => r.shade(x, "$path.$key", other), .None => other }
+}
+
+pub fn Paint.solid(c: Rgba) -> Paint { Paint { fill: .Solid, c, angle: 0.0, cx: 0.5, cy: 0.5, r: 1.0, stops: [], lut: [] } }
+
+fn Paint.bake(mut p: Paint) {
+    let n = p.stops.len()
+    for i in 0..1024u64 {
+        let t = i.to_f64() / 1023.0
+        let k: u64 = 0
+        while k + 2 < n && t > p.stops[k + 1].at { k += 1 }
+        let a = p.stops[k]
+        let b = p.stops[k + 1]
+        let q = std.f64.max(0.0, std.f64.min(1.0, (t - a.at) / std.f64.max(0.000001, b.at - a.at)))
+        for pair in [(a.c.r, b.c.r), (a.c.g, b.c.g), (a.c.b, b.c.b), (a.c.a, b.c.a)] { p.lut.push(((pair.0.to_f64() * (1.0 - q) + pair.1.to_f64() * q) * 256.0).to_u16()) }
+    }
+}
+
+fn Reader.paint(mut r: Reader, v: std.json.Value, key: str, path: str, other: Rgba) -> Paint {
+    let .Some(x) = v.get_view(key) else { return Paint.solid(other) }
+    let here = "$path.$key"
+    if !x.is_object() { return Paint.solid(r.shade(x, here, other)) }
+    r.keys(x, here, ["type", "angle", "stops", "x", "y", "r"])
+    let kind = r.pick(x, "type", here, ["linear", "radial"], 0)
+    let p = Paint.solid(other)
+    p.angle = r.num(x, "angle", here, 90.0, -3600.0, 3600.0)
+    p.cx = r.num(x, "x", here, 0.5, -10.0, 10.0)
+    p.cy = r.num(x, "y", here, 0.5, -10.0, 10.0)
+    p.r = r.num(x, "r", here, 0.5, 0.001, 100.0)
+    let list = x.get_view("stops")
+    let n = match list { .Some(l) => if l.is_array() { l.len() } else { 0 }, .None => 0 }
+    if n < 2 { r.no("$here.stops", "expected at least two colours, like [\"#112233\", \"#445566\"] or [[0, \"#112233\"], [1, \"#445566\"]]"); return p }
+    if list is .Some(l) {
+        for i in 0..n {
+            if l.at_view(i) is .Some(s) {
+                let at = i.to_f64() / (n - 1).to_f64()
+                if s.is_array() && s.len() == 2 {
+                    if s.at_view(0) is .Some(a) { match a.as_f64() { .Some(q) => { at = q }, .None => r.no("$here.stops[$i][0]", "expected a number from 0 to 1, got ${shown(a)}") } }
+                    if s.at_view(1) is .Some(c) { p.stops.push(Stop { at, c: r.shade(c, "$here.stops[$i][1]", other) }) }
+                } else { p.stops.push(Stop { at, c: r.shade(s, "$here.stops[$i]", other) }) }
+            }
+        }
+    }
+    if p.stops.len() < 2 { return p }
+    for i in 1..p.stops.len() { if p.stops[i].at < p.stops[i - 1].at { r.no("$here.stops[$i]", "stops must go from 0 to 1 in order") } }
+    p.fill = if kind == 0 { .Linear } else { .Radial }
+    p.bake()
+    p
+}
+
+/// A curve by name, or four numbers as in CSS cubic-bezier.
+fn Reader.curve(mut r: Reader, x: std.json.Value, path: str, other: Ease) -> Ease {
+    if x.as_str() is .Some(s) {
+        if ease_named(s) is .Some(e) { return e }
+        r.no(path, "unknown curve \"$s\".${guess(s, EASES)} Curves: ${quoted(EASES)}, or four numbers like [0.2, 0, 0, 1]")
+        return other
+    }
+    if x.is_array() && x.len() == 4 {
+        let q: Vec<f64> = []
+        for i in 0..4u64 { if x.at_view(i) is .Some(n) { if n.as_f64() is .Some(f) { q.push(f) } } }
+        if q.len() == 4 && q[0] >= 0.0 && q[0] <= 1.0 && q[2] >= 0.0 && q[2] <= 1.0 { return Ease { curve: .Bezier { x1: q[0], y1: q[1], x2: q[2], y2: q[3] }, side: .In } }
+    }
+    r.no(path, "expected a curve name like \"out-cubic\" or four numbers like [0.2, 0, 0, 1] with the 1st and 3rd from 0 to 1, got ${shown(x)}")
+    other
+}
+
+fn ease_or(name: str) -> Ease { match ease_named(name) { .Some(e) => e, .None => Ease { curve: .Linear, side: .In } } }
+
+/// `key` as a fixed number, or as keyframes when "animate" has it.
+fn Reader.track(mut r: Reader, v: std.json.Value, key: str, path: str, other: f64, lo: f64) -> Track {
+    let flat = r.num(v, key, path, other, lo, 1.0e9)
+    let out: Vec<Key> = []
+    let here = "$path.animate.$key"
+    let more = Track.still(flat)
+    if v.get_view("animate") is .Some(a) {
+        if a.get_view(key) is .Some(l0) {
+            let l = l0
+            if l0.is_object() {
+                r.keys(l0, here, ["keys", "loop", "wiggle"])
+                let k = r.pick(l0, "loop", here, ["none", "repeat", "pingpong"], 0)
+                more.lap = if k == 1 { .Again } else if k == 2 { .Back } else { .Once }
+                if l0.get_view("wiggle") is .Some(w) {
+                    let much = nth(w, 0)
+                    let per = nth(w, 1)
+                    match much { .Some(q) => { more.shake = q; more.per = per ?? 1.0; more.seed = nth(w, 2) ?? (key.len().to_f64() * 3.1 + key.byte(0).to_f64()) }, .None => r.no("$here.wiggle", "expected [how far, times a second], like [12, 0.8], got ${shown(w)}") }
+                }
+                if l0.get_view("keys") is .Some(q) { l = q } else { more.keys = [Key { t: 0.0, v: flat, ease: ease_or("linear") }]; return more }
+            }
+            if !l.is_array() || l.len() == 0 { r.no(here, "expected keyframes like [[0, 100], [0.5, 300, \"out-cubic\"]], got ${shown(l)}"); return Track.still(flat) }
+            for i in 0..l.len() {
+                let .Some(k) = l.at_view(i) else { continue }
+                if !k.is_array() || k.len() < 2 || k.len() > 3 { r.no("$here[$i]", "expected [seconds, value] or [seconds, value, \"curve\"], got ${shown(k)}"); continue }
+                let t = nth(k, 0)
+                let n = nth(k, 1)
+                let e = match k.at_view(2) { .Some(q) => r.curve(q, "$here[$i][2]", ease_or("linear")), .None => ease_or("in-out-cubic") }
+                let .Some(ts) = t else { r.no("$here[$i][0]", "expected a time in seconds, got ${shown(k)}"); continue }
+                let .Some(nv) = n else { r.no("$here[$i][1]", "expected a number, got ${shown(k)}"); continue }
+                if nv < lo { r.no("$here[$i][1]", "expected a number of at least ${short(lo)}, got ${short(nv)}"); continue }
+                if out.len() > 0 { if ts < out[out.len() - 1].t { r.no("$here[$i][0]", "keyframes must go forward in time: ${short(ts)} comes after ${short(out[out.len() - 1].t)}"); continue } }
+                out.push(Key { t: ts, v: nv, ease: e })
+            }
+        }
+    }
+    if out.len() == 0 { out.push(Key { t: 0.0, v: flat, ease: ease_or("linear") }) }
+    more.keys = move out
+    more
+}
+
+/// Colour keyframes under "animate".
+fn Reader.hues(mut r: Reader, v: std.json.Value, path: str) -> Vec<Hue> {
+    let out: Vec<Hue> = []
+    let here = "$path.animate.color"
+    if v.get_view("animate") is .Some(a) {
+        if a.get_view("color") is .Some(l) {
+            if !l.is_array() || l.len() == 0 { r.no(here, "expected keyframes like [[0, \"#ff0000\"], [0.5, \"#ffffff\"]], got ${shown(l)}"); return out }
+            for i in 0..l.len() {
+                let .Some(k) = l.at_view(i) else { continue }
+                let t = nth(k, 0)
+                let .Some(ts) = t else { r.no("$here[$i]", "expected [seconds, \"colour\"] or [seconds, \"colour\", \"curve\"], got ${shown(k)}"); continue }
+                let .Some(c) = k.at_view(1) else { r.no("$here[$i]", "expected [seconds, \"colour\"], got ${shown(k)}"); continue }
+                let e = match k.at_view(2) { .Some(q) => r.curve(q, "$here[$i][2]", ease_or("linear")), .None => ease_or("linear") }
+                out.push(Hue { t: ts, c: r.shade(c, "$here[$i][1]", Rgba { r: 255, g: 255, b: 255, a: 255 }), ease: e })
+            }
+        }
+    }
+    out
+}
+
+/// A list of two numbers, lowest and highest.
+fn Reader.pair(mut r: Reader, v: std.json.Value, key: str, path: str, a: f64, b: f64) -> (f64, f64) {
+    let .Some(x) = v.get_view(key) else { return (a, b) }
+    if x.as_f64() is .Some(n) { return (n, n) }
+    if nth(x, 0) is .Some(p) { if nth(x, 1) is .Some(q) { return (p, q) } }
+    r.no("$path.$key", "expected a number or two like [${short(a)}, ${short(b)}], got ${shown(x)}")
+    (a, b)
+}
+
+/// An SVG path in quotes.
+fn Reader.line(mut r: Reader, v: std.json.Value, key: str, path: str) -> Vec<Line> {
+    let .Some(x) = v.get_view(key) else { return [] }
+    let .Some(s) = x.as_str() else { r.no("$path.$key", "expected an SVG path like \"M0 0 L100 50\", got ${shown(x)}"); return [] }
+    try { [read_path(s)?] } catch { BadPath { at, why } => { r.no("$path.$key", "$why at character ${at + 1} of \"${if s.len() > 40 { "${s[0..37]}..." } else { s.clone() }}\""); [] } }
+}
+
+/// The numbers called `name` under "data".
+fn Reader.series(mut r: Reader, name: str, path: str) -> Vec<f64> {
+    let names: Vec<str> = []
+    for q in r.data { if q.name == name { return q.v.clone() }; names.push(q.name.clone()) }
+    r.no(path, "no data called \"$name\".${guess(name, names.view_of())} Names under \"data\": ${quoted(names.view_of())}")
+    []
+}
+
+const FX: [str; 12] = ["none", "fade", "up", "down", "left", "right", "pop", "zoom", "rise", "type", "wipe", "wipe-up"]
+
+fn no_fx() -> Fx { Fx { kind: .None, dx: 0.0, dy: 0.0, secs: 0.0, ease: ease_or("linear"), far: 0.0, gap: 0.0, by: .All } }
+
+fn Reader.fx(mut r: Reader, v: std.json.Value, key: str, path: str, words: bool, chars: u64) -> Fx {
+    let .Some(x) = v.get_view(key) else { return no_fx() }
+    let here = "$path.$key"
+    let f = no_fx()
+    let k: u64 = 0
+    let entering = key == "enter"
+    if x.is_str() { k = r.pick(v, key, path, FX, 0) } else if x.is_object() {
+        r.keys(x, here, ["type", "duration", "ease", "distance", "stagger", "by"])
+        k = r.pick(x, "type", here, FX, 1)
+    } else { r.no(here, "expected a name like \"fade\" or an object like {\"type\": \"up\", \"duration\": 0.5}, got ${shown(x)}"); return f }
+    f.secs = 0.5
+    f.ease = if entering { ease_or("out-cubic") } else { ease_or("in-cubic") }
+    f.far = 60.0
+    if k == 0 { return no_fx() }
+    if k == 1 { f.kind = .Fade }
+    if k >= 2 && k <= 5 { f.kind = .Move; f.dx = if k == 4 { -1.0 } else if k == 5 { 1.0 } else { 0.0 }; f.dy = if k == 2 { -1.0 } else if k == 3 { 1.0 } else { 0.0 } }
+    if k == 6 { f.kind = .Pop; if entering { f.ease = ease_or("out-back") } }
+    if k == 7 { f.kind = .Zoom }
+    if k == 8 { f.kind = .Rise; f.ease = if entering { ease_or("out-quart") } else { ease_or("in-cubic") }; f.by = .Line }
+    if k == 9 { f.kind = .Type; f.secs = std.f64.max(0.2, chars.to_f64() * 0.03) }
+    if k == 10 { f.kind = .Wipe; f.dx = 1.0; f.ease = ease_or("in-out-cubic") }
+    if k == 11 { f.kind = .Wipe; f.dy = -1.0; f.ease = ease_or("in-out-cubic") }
+    if x.is_object() {
+        f.secs = r.num(x, "duration", here, f.secs, 0.0, 600.0)
+        f.far = r.num(x, "distance", here, f.far, 0.0, 10000.0)
+        if x.get_view("ease") is .Some(e) { f.ease = r.curve(e, "$here.ease", f.ease) }
+        let has = x.get_view("stagger") is .Some(_)
+        let b = r.pick(x, "by", here, ["all", "line", "word", "char"], if f.by == .Line { 1 } else if has { 2 } else { 0 })
+        f.by = if b == 1 { .Line } else if b == 2 { .Word } else if b == 3 { .Char } else { .All }
+        f.gap = r.num(x, "stagger", here, if b == 3 { 0.02 } else if b == 2 { 0.06 } else { 0.1 }, 0.0, 60.0)
+        if !words && (has || x.get_view("by") is .Some(_)) { r.no(here, "\"stagger\" and \"by\" only work on text layers") }
+    } else { f.gap = 0.1 }
+    if !words && (f.kind == .Rise || f.kind == .Type) { r.no(here, "\"rise\" and \"type\" only work on text layers") }
+    f
+}
+
+fn joined(dir: str, file: str) -> str { if file.starts_with("/") || dir.len() == 0 { file.clone() } else { "$dir/$file" } }
+
+/// Checks the file is there. Says where it looked.
+fn Reader.file(mut r: Reader, v: std.json.Value, key: str, path: str) -> str needs { std.sys.Fs } {
+    if v.get_view(key) is .None { r.no("$path.$key", "missing: name the file here"); return "" }
+    let s = r.text(v, key, path, "")
+    if s.len() == 0 { return s }
+    let full = joined(r.dir, s)
+    let there = try { std.sys.Fs.exists(full)? } catch { _ => false }
+    if r.files && !there { r.no("$path.$key", "file not found: $full (paths are relative to the scene file)") }
+    full
+}
+
+fn Reader.font(mut r: Reader, v: std.json.Value, path: str, other: u64) -> u64 {
+    let .Some(x) = v.get_view("font") else { return other }
+    let names: Vec<str> = []
+    if x.as_str() is .Some(s) {
+        for i in 0..r.fonts.len() { if r.fonts[i].name == s { return i }; names.push(r.fonts[i].name.clone()) }
+        r.no("$path.font", "unknown font \"$s\".${guess(s, names.view_of())} Fonts: ${quoted(names.view_of())}. Add your own .ttf under \"fonts\"")
+    } else { r.no("$path.font", "expected a font name, got ${shown(x)}") }
+    other
+}
+
+fn Reader.wants(mut r: Reader, font: u64, s: str) {
+    let have = std.mem.take(mut r.fonts[font].chars)
+    for u in code_points(s) { if u != 10 && !have.contains(u) { have.push(u) } }
+    r.fonts[font].chars = move have
+}
+
+const LAYER_KEYS: [str; 31] = ["type", "id", "style", "x", "y", "z", "anchor", "scale", "rotate", "rotateX", "rotateY", "opacity", "start", "end", "enter", "exit", "animate", "w", "h", "radius", "shadow", "blur", "glow", "blend", "mask", "follow", "progress", "repeat", "motionBlur", "check", "note"]
+const MOVES: [str; 14] = ["x", "y", "z", "w", "h", "scale", "rotate", "rotateX", "rotateY", "opacity", "radius", "blur", "glow", "progress"]
+const KINDS: [str; 7] = ["text", "rect", "image", "video", "group", "path", "particles"]
+const ANCHORS: [str; 9] = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"]
+
+/// `v` with whatever its style adds.
+fn Reader.styled(mut r: Reader, v: std.json.Value, path: str) -> std.json.Value {
+    let .Some(x) = v.get_view("style") else { return v.clone() }
+    let .Some(name) = x.as_str() else { r.no("$path.style", "expected the name of a style, got ${shown(x)}"); return v.clone() }
+    let keys: Vec<str> = []
+    let vals: Vec<std.json.Value> = []
+    if v is .Object { keys: k, values: q } { for i in 0..k.len() { keys.push(k[i].clone()); vals.push(q[i].clone()) } }
+    let known: Vec<str> = []
+    let found = false
+    if r.styles is .Object { keys: k, values: q } {
+        for i in 0..k.len() {
+            known.push(k[i].clone())
+            if k[i] != name { continue }
+            found = true
+            if q[i] is .Object { keys: sk, values: sv } { for j in 0..sk.len() { if !keys.contains(sk[j]) { keys.push(sk[j].clone()); vals.push(sv[j].clone()) } } }
+        }
+    }
+    if !found { r.no("$path.style", "unknown style \"$name\".${guess(name, known.view_of())} Styles: ${quoted(known.view_of())}") }
+    let o = std.json.object()
+    for i in 0..keys.len() { o.push(keys[i], vals[i]) }
+    o.finish()
+}
+
+fn Reader.layers(mut r: Reader, v: std.json.Value, key: str, path: str) -> Vec<Layer> needs { std.sys.Fs } {
+    let out: Vec<Layer> = []
+    let .Some(l) = v.get_view(key) else { return out }
+    if !l.is_array() { r.no("$path$key", "expected a list of layers, got ${shown(l)}"); return out }
+    for i in 0..l.len() {
+        let .Some(x) = l.at_view(i) else { continue }
+        let .Some(y) = r.layer(x, "$path$key[$i]") else { continue }
+        r.copies(x, "$path$key[$i]", y, mut out)
+    }
+    out
+}
+
+/// "repeat": the same layer several times, each a step further.
+fn Reader.copies(mut r: Reader, raw: std.json.Value, path: str, y: Layer, mut out: Vec<Layer>) {
+    let v = r.styled(raw, path)
+    let .Some(q) = v.get_view("repeat") else { out.push(y.clone()); return }
+    let here = "$path.repeat"
+    if !q.is_object() { r.no(here, "expected an object like {\"count\": 12, \"x\": 80, \"delay\": 0.05}, got ${shown(q)}"); return }
+    let steps = ["x", "y", "z", "w", "h", "scale", "rotate", "rotateX", "rotateY", "opacity", "radius", "progress", "weight", "width"]
+    let names: Vec<str> = ["count", "delay", "scatter", "seed"]
+    for s in steps { names.push(s.clone()) }
+    r.keys(q, here, names.view_of())
+    let n = r.num(q, "count", here, 2.0, 1.0, 5000.0).to_u64()
+    let late = r.num(q, "delay", here, 0.0, -600.0, 600.0)
+    let seed = r.num(q, "seed", here, 1.0, 0.0, 1.0e9).to_u64()
+    let by: Vec<f64> = []
+    let far: Vec<f64> = []
+    let loose = q.get_view("scatter")
+    if loose is .Some(o) { r.keys(o, "$here.scatter", steps) }
+    for s in steps { by.push(r.num(q, s, here, 0.0, -1.0e9, 1.0e9)); far.push(match loose { .Some(o) => r.num(o, s, "$here.scatter", 0.0, -1.0e9, 1.0e9), .None => 0.0 }) }
+    for i in 0..n {
+        let c = y.clone()
+        let k = i.to_f64()
+        let d: Vec<f64> = []
+        for j in 0..by.len() { d.push(by[j] * k + (if far[j] != 0.0 { (chance(seed, i, j) * 2.0 - 1.0) * far[j] } else { 0.0 })) }
+        let o = late * k
+        c.x = c.x.shifted(o, d[0]); c.y = c.y.shifted(o, d[1]); c.z = c.z.shifted(o, d[2]); c.w = c.w.shifted(o, d[3]); c.h = c.h.shifted(o, d[4])
+        c.scale = c.scale.shifted(o, d[5]); c.rotate = c.rotate.shifted(o, d[6]); c.rx = c.rx.shifted(o, d[7]); c.ry = c.ry.shifted(o, d[8])
+        c.opacity = c.opacity.shifted(o, d[9]); c.radius = c.radius.shifted(o, d[10]); c.progress = c.progress.shifted(o, d[11]); c.weight = c.weight.shifted(o, d[12]); c.width = c.width.shifted(o, d[13])
+        c.blur = c.blur.shifted(o, 0.0); c.glow = c.glow.shifted(o, 0.0); c.from = c.from.shifted(o, 0.0); c.to = c.to.shifted(o, 0.0); c.shift = c.shift.shifted(o, 0.0); c.morph = c.morph.shifted(o, 0.0); c.depth = c.depth.shifted(o, 0.0); c.value = c.value.shifted(o, 0.0)
+        for j in 0..c.hue.len() { c.hue[j].t += o }
+        c.start += o
+        if c.end < 1.0e11 { c.end += o }
+        for j in 0..c.letters.len() { c.letters[j].delay(o) }
+        let w = std.mem.replace(mut c.kind, Kind.Picture { id: 0, fit: .Cover, crisp: false })
+        c.kind = match move w { .Words { w } => { let q = w.clone(); for j in 0..q.spans.len() { if q.spans[j].text.contains("{n}") { q.spans[j].text = q.spans[j].text.replace("{n}", "${i + 1}") } }; Kind.Words { w: move q } }, k => k.clone() }
+        c.path = "$path (copy ${i + 1})"
+        out.push(move c)
+    }
+}
+
+fn Letters.delay(mut l: Letters, o: f64) {
+    l.x = l.x.shifted(o, 0.0); l.y = l.y.shifted(o, 0.0); l.z = l.z.shifted(o, 0.0); l.scale = l.scale.shifted(o, 0.0); l.rotate = l.rotate.shifted(o, 0.0)
+    l.rx = l.rx.shifted(o, 0.0); l.ry = l.ry.shifted(o, 0.0); l.opacity = l.opacity.shifted(o, 0.0); l.weight = l.weight.shifted(o, 0.0); l.width = l.width.shifted(o, 0.0)
+}
+
+/// How long piece `i` of `n` waits.
+pub fn Letters.wait(l: Letters, i: u64, n: u64) -> f64 {
+    let k = i.to_f64()
+    let last = std.num.max(n, 1).to_f64() - 1.0
+    l.gap * (match l.order { 1 => last - k, 2 => std.f64.abs(k - last / 2.0), 3 => last / 2.0 - std.f64.abs(k - last / 2.0), 4 => std.f64.floor(chance(7, i, n) * (last + 1.0)), _ => k })
+}
+
+fn Reader.letters(mut r: Reader, v: std.json.Value, path: str) -> Vec<Letters> {
+    let .Some(x) = v.get_view("letters") else { return [] }
+    let here = "$path.letters"
+    if !x.is_object() { r.no(here, "expected an object like {\"by\": \"char\", \"stagger\": 0.04, \"animate\": {\"y\": [[0, 80], [0.5, 0]]}}, got ${shown(x)}"); return [] }
+    r.keys(x, here, ["by", "stagger", "from", "animate"])
+    if x.get_view("animate") is .Some(a) { r.keys(a, "$here.animate", ["x", "y", "z", "scale", "rotate", "rotateX", "rotateY", "opacity", "weight", "width"]) }
+    let b = r.pick(x, "by", here, ["char", "word", "line"], 0)
+    [Letters {
+        by: if b == 0 { .Char } else if b == 1 { .Word } else { .Line }, gap: r.num(x, "stagger", here, 0.04, 0.0, 60.0), order: r.pick(x, "from", here, ["start", "end", "center", "edges", "random"], 0),
+        x: r.track(x, "x", here, 0.0, -1.0e9), y: r.track(x, "y", here, 0.0, -1.0e9), z: r.track(x, "z", here, 0.0, -1.0e9), scale: r.track(x, "scale", here, 1.0, 0.0), rotate: r.track(x, "rotate", here, 0.0, -1.0e9),
+        rx: r.track(x, "rotateX", here, 0.0, -1.0e9), ry: r.track(x, "rotateY", here, 0.0, -1.0e9), opacity: r.track(x, "opacity", here, 1.0, 0.0), weight: r.track(x, "weight", here, 0.0, -1.0e9), width: r.track(x, "width", here, 0.0, -1.0e9),
+    }]
+}
+
+fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> needs { std.sys.Fs } {
+    if !raw.is_object() { r.no(path, "expected a layer like {\"type\": \"text\", \"text\": \"Hello\"}, got ${shown(raw)}"); return .None }
+    let v = r.styled(raw, path)
+    if v.get_view("type") is .None { r.no("$path.type", "missing: say which kind of layer this is, one of ${quoted(KINDS)}"); return .None }
+    let k = r.pick(v, "type", path, KINDS, 99)
+    if k == 99 { return .None }
+    let names = { let t: Vec<str> = []; for n in LAYER_KEYS { t.push(n.clone()) }; t }
+    if k == 0 { for n in ["text", "file", "lines", "font", "size", "color", "align", "lineHeight", "letterSpacing", "maxWidth", "fitWidth", "highlight", "decimals", "thousands", "value", "tabular", "cursor", "weight", "width", "letters", "along", "fill", "extrude"] { names.push(n.clone()) } }
+    if k == 1 { for n in ["fill", "stroke", "strokeWidth", "extrude"] { names.push(n.clone()) } }
+    if k == 2 { for n in ["src", "fit", "focus", "crisp"] { names.push(n.clone()) } }
+    if k == 3 { for n in ["src", "fit", "focus", "from", "speed"] { names.push(n.clone()) } }
+    if k == 4 { for n in ["layers", "pivot", "clip", "sort"] { names.push(n.clone()) } }
+    if k == 5 { for n in ["d", "to", "plot", "fill", "stroke", "strokeWidth", "cap", "taper", "dash", "dashOffset", "trimStart", "trimEnd", "morph", "pivot", "extrude", "tip"] { names.push(n.clone()) } }
+    if k == 6 { for n in ["count", "seed", "shape", "size", "colors", "path", "burst", "form", "speed", "life", "angle", "arc", "gravity", "drag", "spread", "depth", "swirl", "rate"] { names.push(n.clone()) } }
+    r.keys(v, path, names.view_of())
+    if v.get_view("animate") is .Some(a) {
+        if a.is_object() { let can: Vec<str> = []; for n in MOVES { can.push(n.clone()) }; if k == 0 { for n in ["value", "weight", "width", "letterSpacing", "color", "extrude"] { can.push(n.clone()) } }; if k == 1 { for n in ["color", "strokeWidth", "extrude"] { can.push(n.clone()) } }; if k == 5 { for n in ["color", "strokeWidth", "trimStart", "trimEnd", "dashOffset", "morph", "extrude"] { can.push(n.clone()) } }; r.keys(a, "$path.animate", can.view_of()) } else { r.no("$path.animate", "expected an object like {\"x\": [[0, 100], [1, 500]]}, got ${shown(a)}") }
+    }
+    let start = r.num(v, "start", path, 0.0, 0.0, 1.0e9)
+    let has_end = v.get_view("end") is .Some(_)
+    let end = r.num(v, "end", path, r.secs, 0.0, 1.0e9)
+    if has_end && end <= start { r.no("$path.end", "the layer ends (${short(end)}) before it starts (${short(start)})") }
+    if start >= r.secs { r.no("$path.start", "the layer starts at ${short(start)} but its scene lasts ${short(r.secs)} seconds") }
+    let kind = match k { 0 => r.words(v, path), 1 => r.panel(v, path), 2 => r.picture(v, path), 3 => r.clip(v, path, start, end), 4 => r.group(v, path), 5 => r.shape(v, path), _ => r.particles(v, path) }
+    let letters: u64 = 0
+    if kind is .Words { w } { for s in w.spans { letters += s.text.len() } }
+    let words = k == 0
+    let enter = r.fx(v, "enter", path, words, letters)
+    let exit = r.fx(v, "exit", path, words, letters)
+    if exit.kind == .None && !has_end { end = 1.0e12 }
+    // Paths and streams of particles say where they are themselves: x and y only move them.
+    let free = match kind { .Path { shape } => shape.free, .Particles { cells } => cells.flow is .Stream { .. }, .Words { w } => w.along.len() > 0, _ => false }
+    let group = k == 4 || free
+    let a = r.pick(v, "anchor", path, ANCHORS, if group { 0 } else { 4 })
+    if k == 4 && v.get_view("anchor") is .Some(_) { r.no("$path.anchor", "groups have no anchor: \"x\" and \"y\" move everything inside, \"pivot\" is the point it scales and turns around") }
+    let shadow: Option<Shadow> = .None
+    if v.get_view("shadow") is .Some(s) {
+        let here = "$path.shadow"
+        if k != 1 && k != 2 && k != 3 { r.no(here, "only rect, image and video layers have shadows") }
+        if s.is_object() {
+            r.keys(s, here, ["color", "blur", "x", "y", "grow"])
+            shadow = .Some(Shadow { c: r.tint(s, "color", here, Rgba { r: 0, g: 0, b: 0, a: 128 }), blur: r.num(s, "blur", here, 40.0, 0.0, 2000.0), x: r.num(s, "x", here, 0.0, -5000.0, 5000.0), y: r.num(s, "y", here, 16.0, -5000.0, 5000.0), grow: r.num(s, "grow", here, 0.0, -1000.0, 1000.0) })
+        } else { r.no(here, "expected an object like {\"blur\": 40, \"y\": 16, \"color\": \"#00000080\"}, got ${shown(s)}") }
+    }
+    if k == 1 { for side in ["w", "h"] { if v.get_view(side) is .None && !animated(v, side) { r.no("$path.$side", "missing: a rect needs \"w\" and \"h\"") } } }
+    let path2 = path.clone()
+    let focus = r.focus(v, path)
+    // "glow": how strong, or an object with more.
+    let glow = Track.still(0.0)
+    let glow_r = 30.0
+    let glow_c: Option<Rgba> = .None
+    if v.get_view("glow") is .Some(g) {
+        if g.is_object() {
+            let here = "$path.glow"
+            r.keys(g, here, ["strength", "radius", "color"])
+            glow_r = r.num(g, "radius", here, 30.0, 0.5, 1000.0)
+            if g.get_view("color") is .Some(c) { glow_c = .Some(r.shade(c, "$here.color", Rgba { r: 255, g: 255, b: 255, a: 255 })) }
+            glow = Track.still(r.num(g, "strength", here, 1.0, 0.0, 20.0))
+        } else { glow = Track.still(r.num(v, "glow", path, 0.0, 0.0, 20.0)) }
+    }
+    if animated(v, "glow") { let o = std.json.object(); if v.get_view("animate") is .Some(a) { o.push("animate", a.to_owned()) }; glow = r.track(o.finish(), "glow", path, 0.0, 0.0) }
+    // "extrude": how deep, or an object with the colour of its sides.
+    let depth = Track.still(0.0)
+    let side: Option<Rgba> = .None
+    if v.get_view("extrude") is .Some(g) {
+        if g.is_object() {
+            let here = "$path.extrude"
+            r.keys(g, here, ["depth", "color"])
+            if g.get_view("color") is .Some(c) { side = .Some(r.shade(c, "$here.color", Rgba { r: 0, g: 0, b: 0, a: 255 })) }
+            depth = Track.still(r.num(g, "depth", here, 40.0, 0.0, 5000.0))
+        } else { depth = Track.still(r.num(v, "extrude", path, 0.0, 0.0, 5000.0)) }
+    }
+    if animated(v, "extrude") { let o = std.json.object(); if v.get_view("animate") is .Some(a) { o.push("animate", a.to_owned()) }; depth = r.track(o.finish(), "extrude", path, 0.0, 0.0) }
+    let mask: Vec<Layer> = []
+    let outside = false
+    if v.get_view("mask") is .Some(m) {
+        if m.is_object() {
+            outside = r.flag(m, "invert", "$path.mask", false)
+            let o = std.json.object()
+            if m is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "invert" { o.push(keys[i], values[i].clone()) } } }
+            if r.layer(o.finish(), "$path.mask") is .Some(q) { mask.push(q) }
+        } else { r.no("$path.mask", "expected a layer: what it covers is what stays visible") }
+    }
+    let follow: Vec<Line> = []
+    let orient = false
+    if v.get_view("follow") is .Some(f) {
+        if f.is_object() { r.keys(f, "$path.follow", ["path", "orient"]); if f.get_view("path") is .None { r.no("$path.follow.path", "missing: the SVG path to go along") }; follow = r.line(f, "path", "$path.follow"); orient = r.flag(f, "orient", "$path.follow", false) } else { follow = r.line(v, "follow", path) }
+        if v.get_view("progress") is .None && !animated(v, "progress") { r.no("$path.progress", "missing: \"follow\" needs \"progress\" from 0 to 1, usually in \"animate\"") }
+    }
+    let going = follow.len() > 0
+    let ends = if free && k == 6 { 1.0 } else { 0.0 }
+    let letters = if k == 0 { r.letters(v, path) } else { [] }
+    .Some(Layer {
+        path: path2, name: r.text(v, "id", path, ""), kind: move kind, start, end,
+        x: r.track(v, "x", path, if group || going { 0.0 } else { r.w / 2.0 }, -1.0e9), y: r.track(v, "y", path, if group || going { 0.0 } else { r.h / 2.0 }, -1.0e9),
+        w: r.track(v, "w", path, 0.0, 0.0), h: r.track(v, "h", path, 0.0, 0.0), scale: r.track(v, "scale", path, 1.0, 0.0), rotate: r.track(v, "rotate", path, 0.0, -1.0e9),
+        opacity: r.track(v, "opacity", path, 1.0, 0.0), radius: r.track(v, "radius", path, 0.0, 0.0), value: r.track(v, "value", path, 0.0, -1.0e9),
+        ax: (a % 3).to_f64() / 2.0, ay: (a / 3).to_f64() / 2.0, fx: focus.0, fy: focus.1, enter, exit, shadow,
+        z: r.track(v, "z", path, 0.0, -1.0e9), rx: r.track(v, "rotateX", path, 0.0, -1.0e9), ry: r.track(v, "rotateY", path, 0.0, -1.0e9), blur: r.track(v, "blur", path, 0.0, 0.0), glow: move glow, glow_r, glow_c,
+        blend: match r.pick(v, "blend", path, BLENDS, 0) { 1 => .Add, 2 => .Screen, 3 => .Multiply, 4 => .Difference, _ => .Normal }, mask: move mask, outside,
+        weight: r.track(v, "weight", path, 700.0, 1.0), width: r.track(v, "width", path, 100.0, 1.0), space: r.track(v, "letterSpacing", path, 0.0, -10.0),
+        from: r.track(v, "trimStart", path, 0.0, -1.0e9), to: r.track(v, "trimEnd", path, 1.0, -1.0e9), shift: r.track(v, "dashOffset", path, 0.0, -1.0e9), morph: r.track(v, "morph", path, 0.0, 0.0),
+        progress: r.track(v, "progress", path, ends, -1.0e9), thick: r.track(v, "strokeWidth", path, if v.get_view("stroke") is .Some(_) { if k == 5 { 8.0 } else { 2.0 } } else { 0.0 }, 0.0), depth: move depth, side, hue: r.hues(v, path),
+        letters: move letters, follow: move follow, orient, smear: r.num(v, "motionBlur", path, -1.0, 0.0, 4.0), judged: r.flag(v, "check", path, true),
+    })
+}
+
+/// Which part of a cropped picture stays in view, as parts of its size: 0 is left or top, 1 right or bottom.
+fn Reader.focus(mut r: Reader, v: std.json.Value, path: str) -> (f64, f64) {
+    let .Some(p) = v.get_view("focus") else { return (0.5, 0.5) }
+    if nth(p, 0) is .Some(a) { if nth(p, 1) is .Some(b) { if a >= 0.0 && a <= 1.0 && b >= 0.0 && b <= 1.0 { return (a, b) } } }
+    r.no("$path.focus", "expected [x, y] from 0 to 1, like [0.5, 0] to keep the top, got ${shown(p)}")
+    (0.5, 0.5)
+}
+
+/// A counter's number as it is written, with `comma` between the thousands.
+pub fn Words.figure(w: Words, v: f64) -> str {
+    let s = fixed(v, w.decimals)
+    if w.comma.len() == 0 { return s }
+    let whole = if w.decimals > 0 { s.len() - w.decimals - 1 } else { s.len() }
+    let out = ""
+    for i in 0..s.len() {
+        if i > 0 && i < whole && (whole - i) % 3 == 0 && s.byte(i - 1) != 45 { out.push(w.comma) }
+        out.push(s[i..i + 1].clone())
+    }
+    out
+}
+
+fn animated(v: std.json.Value, key: str) -> bool { match v.get_view("animate") { .Some(a) => a.get_view(key) is .Some(_), .None => false } }
+
+fn Reader.words(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std.sys.Fs } {
+    let font = r.font(v, path, 2)
+    let ink = r.tint(v, "color", path, Rgba { r: 255, g: 255, b: 255, a: 255 })
+    let spans: Vec<Span> = []
+    let light = r.pick(v, "highlight", path, ["none", "json"], 0) == 1
+    if v.get_view("file") is .Some(_) {
+        if v.get_view("text") is .Some(_) { r.no("$path.file", "give \"text\" or \"file\", not both") }
+        let full = r.file(v, "file", path)
+        let all = try { std.sys.Fs.read_text(full)? } catch { _ => "" }
+        spans.push(Span { text: r.lines(v, path, all), c: ink, font })
+    } else {
+        match v.get_view("text") {
+            .None => r.no("$path.text", "missing: write the text here, or a \"file\" to show")
+            .Some(x) => if x.as_str() is .Some(s) { spans.push(Span { text: s, c: ink, font }) } else if x.is_array() {
+                for i in 0..x.len() {
+                    let .Some(e) = x.at_view(i) else { continue }
+                    let here = "$path.text[$i]"
+                    if e.as_str() is .Some(s) { spans.push(Span { text: s, c: ink, font }) } else if e.is_object() {
+                        r.keys(e, here, ["text", "color", "font"])
+                        spans.push(Span { text: r.text(e, "text", here, ""), c: r.tint(e, "color", here, ink), font: r.font(e, here, font) })
+                    } else { r.no(here, "expected text or an object like {\"text\": \"red\", \"color\": \"#ff0000\"}, got ${shown(e)}") }
+                }
+            } else { r.no("$path.text", "expected text in quotes or a list of pieces, got ${shown(x)}") }
+        }
+    }
+    if light { let done: Vec<Span> = []; for s in spans { paint_json(s, mut done) }; spans = move done }
+    let live = false
+    let told = false
+    for s in spans {
+        r.wants(s.font, s.text)
+        if s.text.contains("{value}") { live = true }
+        if s.text.contains("{frame}") || s.text.contains("{time}") { told = true }
+        if s.text.contains("{data.") { told = true; let i: u64 = 0; let q = s.text.clone(); for piece in q.split("{data.") { if i > 0 { let name = { let e: u64 = 0; while e < piece.len() && piece.byte(e) != 125 { e += 1 }; piece[0..e].clone() }; let _ = r.series(name, "$path.text") }; i += 1 } }
+    }
+    let has = v.get_view("value") is .Some(_) || animated(v, "value")
+    if has && !live { r.no("$path.value", "\"value\" needs \"{value}\" somewhere in the text") }
+    if live && !has { r.no("$path.text", "\"{value}\" needs a \"value\" number or keyframes in \"animate\"") }
+    let al = r.pick(v, "align", path, ["left", "center", "right"], 9)
+    let anchor = r.pick(v, "anchor", path, ANCHORS, 4)
+    if al == 9 { al = anchor % 3 }
+    .Words { w: Words {
+        spans: move spans, size: r.num(v, "size", path, 80.0, 1.0, 5000.0), align: al.to_f64() / 2.0, lead: r.num(v, "lineHeight", path, 1.2, 0.1, 10.0),
+        wide: r.num(v, "maxWidth", path, 0.0, 1.0, 1.0e9), tabular: r.flag(v, "tabular", path, live || told),
+        decimals: r.num(v, "decimals", path, 0.0, 0.0, 9.0).to_u64(), live: live || told, comma: r.text(v, "thousands", path, ""), cursor: r.flag(v, "cursor", path, false), most: r.num(v, "fitWidth", path, 0.0, 1.0, 1.0e9), along: r.line(v, "along", path), paint: if v.get_view("fill") is .Some(_) { [r.paint(v, "fill", path, ink)] } else { [] }, flex: r.fonts[font].name == "flex", laid: Laid.none(),
+    } }
+}
+
+/// Part of a file: [first, last] counted from 1, or ["words to find", how many]. The indent all of it shares goes away.
+fn Reader.lines(mut r: Reader, v: std.json.Value, path: str, all: str) -> str {
+    let rows: Vec<str> = []
+    for s in all.split("\n") { rows.push(s.replace("\t", "    ")) }
+    let from: u64 = 0
+    let to = rows.len()
+    if v.get_view("lines") is .Some(l) {
+        let b = nth(l, 1)
+        let find = ""
+        if l.at_view(0) is .Some(q) { if q.as_str() is .Some(s) { find = s } }
+        if find.len() > 0 {
+            // A scene that shows its own file must not find the line that asks.
+            let at = rows.find_index { s => s.contains(find) && !s.contains("\"lines\"") }
+            match at { .Some(i) => { from = i }, .None => r.no("$path.lines[0]", "no line of the file contains \"$find\"") }
+            to = from + std.f64.max(1.0, b ?? 1.0e6).to_u64()
+        } else {
+            match nth(l, 0) { .Some(a) => if a >= 1.0 { from = a.to_u64() - 1 } else { r.no("$path.lines", "lines are counted from 1") }, .None => r.no("$path.lines", "expected [first, last] or [\"words to find\", how many], got ${shown(l)}") }
+            if b is .Some(q) { to = std.f64.max(0.0, q).to_u64() }
+        }
+        if r.files && (from >= rows.len() || to <= from) { r.no("$path.lines", "nothing there: the file has ${rows.len()} lines") }
+    }
+    to = std.num.min(to, rows.len())
+    let indent: u64 = 1000
+    for i in from..std.num.max(from, to) { let k: u64 = 0; while k < rows[i].len() && rows[i].byte(k) == 32 { k += 1 }; if k < rows[i].len() { indent = std.num.min(indent, k) } }
+    let out = ""
+    for i in from..std.num.max(from, to) { if i > from { out.push("\n") }; out.push(rows[i][std.num.min(indent, rows[i].len())..rows[i].len()]) }
+    out
+}
+
+const J_KEY: Rgba = Rgba { r: 125, g: 211, b: 252, a: 255 }
+const J_TEXT: Rgba = Rgba { r: 190, g: 242, b: 140, a: 255 }
+const J_NUM: Rgba = Rgba { r: 255, g: 184, b: 108, a: 255 }
+const J_DIM: Rgba = Rgba { r: 126, g: 138, b: 160, a: 255 }
+
+/// Cuts JSON into coloured pieces: names, text, numbers and punctuation.
+pub fn paint_json(s: Span, mut out: Vec<Span>) {
+    let t = s.text.clone()
+    let n = t.len()
+    let i: u64 = 0
+    while i < n {
+        let c = t.byte(i)
+        let j = i + 1
+        let ink = J_DIM
+        if c == 34 {
+            while j < n && t.byte(j) != 34 { if t.byte(j) == 92 { j += 1 }; j += 1 }
+            j = std.num.min(n, j + 1)
+            let k = j
+            while k < n && t.byte(k) == 32 { k += 1 }
+            ink = if k < n && t.byte(k) == 58 { J_KEY } else { J_TEXT }
+        } else if (c >= 48 && c <= 57) || c == 45 || (c >= 97 && c <= 122) {
+            while j < n && (t.byte(j) == 46 || (t.byte(j) >= 48 && t.byte(j) <= 57) || (t.byte(j) >= 97 && t.byte(j) <= 122)) { j += 1 }
+            ink = J_NUM
+        } else { while j < n && t.byte(j) != 34 && t.byte(j) != 45 && !(t.byte(j) >= 48 && t.byte(j) <= 57) && !(t.byte(j) >= 97 && t.byte(j) <= 122) { j += 1 } }
+        out.push(Span { text: t[i..j].clone(), c: ink, font: s.font })
+        i = j
+    }
+}
+
+fn Reader.panel(mut r: Reader, v: std.json.Value, path: str) -> Kind {
+    let clear = Rgba { r: 0, g: 0, b: 0, a: 0 }
+    let line = r.tint(v, "stroke", path, clear)
+    let thick = r.num(v, "strokeWidth", path, if v.get_view("stroke") is .Some(_) { 2.0 } else { 0.0 }, 0.0, 5000.0)
+    let fill = r.paint(v, "fill", path, if thick > 0.0 { clear } else { Rgba { r: 255, g: 255, b: 255, a: 255 } })
+    .Box { fill: move fill, line, thick }
+}
+
+fn Reader.fit(mut r: Reader, v: std.json.Value, path: str) -> Fit { let k = r.pick(v, "fit", path, ["cover", "contain", "stretch"], 0); if k == 0 { .Cover } else if k == 1 { .Contain } else { .Stretch } }
+
+fn Reader.picture(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std.sys.Fs } {
+    let file = r.file(v, "src", path)
+    let id = r.pics.len()
+    for i in 0..r.pics.len() { if r.pics[i].file == file { id = i } }
+    if id == r.pics.len() { r.pics.push(PicUse { file, path: "$path.src" }) }
+    let fit = r.fit(v, path)
+    .Picture { id, fit, crisp: r.flag(v, "crisp", path, false) }
+}
+
+fn Reader.clip(mut r: Reader, v: std.json.Value, path: str, start: f64, end: f64) -> Kind needs { std.sys.Fs } {
+    let file = r.file(v, "src", path)
+    let fit = r.fit(v, path)
+    let secs = std.f64.min(end, r.secs) - start
+    r.clips.push(ClipUse { file, path: "$path.src", at: r.at + start, secs, skip: r.num(v, "from", path, 0.0, 0.0, 1.0e9), speed: r.num(v, "speed", path, 1.0, 0.01, 100.0), w: 0, h: 0, show_w: r.track(v, "w", path, 0.0, 0.0).most() * r.track(v, "scale", path, 1.0, 0.0).most() * r.zoom, show_h: r.track(v, "h", path, 0.0, 0.0).most() * r.track(v, "scale", path, 1.0, 0.0).most() * r.zoom })
+    .Clip { id: r.clips.len() - 1, fit }
+}
+
+fn Reader.group(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std.sys.Fs } {
+    let px = r.w / 2.0
+    let py = r.h / 2.0
+    if v.get_view("pivot") is .Some(p) {
+        let a = nth(p, 0)
+        let b = nth(p, 1)
+        if a is .Some(q) { if b is .Some(z) { px = q; py = z } else { r.no("$path.pivot", "expected [x, y], got ${shown(p)}") } } else { r.no("$path.pivot", "expected [x, y], got ${shown(p)}") }
+    }
+    if v.get_view("layers") is .None { r.no("$path.layers", "missing: a group needs a list of layers") }
+    let zoom = r.zoom
+    r.zoom = zoom * r.track(v, "scale", path, 1.0, 0.0).most()
+    let inside = r.layers(v, "layers", "$path.")
+    r.zoom = zoom
+    let cut = r.flag(v, "clip", path, false)
+    if cut && ((v.get_view("w") is .None && !animated(v, "w")) || (v.get_view("h") is .None && !animated(v, "h"))) { r.no("$path.clip", "a group that clips needs \"w\" and \"h\": it shows only what falls in that box, measured from the group's own 0, 0") }
+    .Group { inside: move inside, px, py, cut, sort: r.flag(v, "sort", path, false) }
+}
+
+fn Reader.shape(mut r: Reader, v: std.json.Value, path: str) -> Kind {
+    let line = Line.new()
+    if v.get_view("plot") is .Some(p) {
+        let here = "$path.plot"
+        r.keys(p, here, ["data", "w", "h", "min", "max", "from", "count"])
+        let name = r.text(p, "data", here, "")
+        let all = r.series(name, "$here.data")
+        let lo = 0.0
+        let hi = 0.0
+        for q in all { hi = std.f64.max(hi, q) }
+        let a = std.num.min(all.len(), r.num(p, "from", here, 0.0, 0.0, 1.0e9).to_u64())
+        let n = std.num.min(all.len() - a, r.num(p, "count", here, 1.0e9, 1.0, 1.0e9).to_u64())
+        let part: Vec<f64> = []
+        for i in a..a + n { part.push(all[i]) }
+        line = plot(part, r.num(p, "w", here, 1000.0, 1.0, 1.0e6), r.num(p, "h", here, 200.0, 1.0, 1.0e6), r.num(p, "min", here, lo, -1.0e12, 1.0e12), r.num(p, "max", here, hi, -1.0e12, 1.0e12))
+    } else if v.get_view("d") is .None { r.no("$path.d", "missing: a path needs \"d\", an SVG path like \"M0 0 L100 50\"") } else { let q = r.line(v, "d", path); if q.len() > 0 { line = q[0].clone() } }
+    let other = r.line(v, "to", path)
+    let clear = Rgba { r: 0, g: 0, b: 0, a: 0 }
+    let white = Rgba { r: 255, g: 255, b: 255, a: 255 }
+    let has = v.get_view("stroke") is .Some(_)
+    let b = line.bounds()
+    if line.x.len() == 0 { b = (0.0, 0.0, 1.0, 1.0) }
+    let free = v.get_view("anchor") is .None && v.get_view("w") is .None && v.get_view("h") is .None && !animated(v, "w") && !animated(v, "h") && v.get_view("plot") is .None
+    let dash = r.pair(v, "dash", path, 0.0, 0.0)
+    let taper = r.pair(v, "taper", path, 1.0, 1.0)
+    let shape = Trace {
+        line: move line, other: move other, fill: r.paint(v, "fill", path, if has { clear } else { white }), ink: r.paint(v, "stroke", path, white), round: r.pick(v, "cap", path, ["round", "flat"], 0) == 0,
+        tail: taper.0, head: taper.1, on: dash.0, off: dash.1, free, across: v.get_view("plot") is .Some(_), tip: r.num(v, "tip", path, 0.0, 0.0, 10000.0), x: b.0, y: b.1, w: std.f64.max(0.001, b.2 - b.0), h: std.f64.max(0.001, b.3 - b.1),
+    }
+    if v.get_view("pivot") is .Some(p) { if nth(p, 0) is .Some(q) { if nth(p, 1) is .Some(z) { shape.x = q; shape.y = z; shape.w = 0.0; shape.h = 0.0 } } }
+    .Path { shape: move shape }
+}
+
+fn Reader.particles(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std.sys.Fs } {
+    let ways: u64 = 0
+    let rate = r.num(v, "rate", path, 0.0, 0.0, 1.0e6)
+    let flow = Flow.Burst { rate }
+    if v.get_view("burst") is .Some(_) { ways += 1 }
+    if v.get_view("path") is .Some(_) { ways += 1; let q = r.line(v, "path", path); if q.len() > 0 { flow = .Stream { line: q[0].clone() } } }
+    let words: Vec<Words> = []
+    let weight = 800.0
+    let width = 100.0
+    if v.get_view("form") is .Some(f) {
+        ways += 1
+        flow = .Form { spots: [] }
+        if f.is_object() { weight = r.num(f, "weight", "$path.form", 800.0, 1.0, 1000.0); width = r.num(f, "width", "$path.form", 100.0, 1.0, 200.0); if r.words(f, "$path.form") is .Words { w } { words.push(w.clone()) } } else { r.no("$path.form", "expected a text like {\"text\": \"GO\", \"font\": \"flex\", \"size\": 300}, got ${shown(f)}") }
+    }
+    if ways != 1 { r.no(path, "particles need one of \"burst\": true (out of a point), \"path\": \"M...\" (along a line) or \"form\": {\"text\": ...} (into a text)") }
+    let inks: Vec<Rgba> = []
+    if v.get_view("colors") is .Some(l) { if l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(c) { inks.push(r.shade(c, "$path.colors[$i]", Rgba { r: 255, g: 255, b: 255, a: 255 })) } } } else { r.no("$path.colors", "expected a list of colours, got ${shown(l)}") } }
+    if inks.len() == 0 { inks.push(Rgba { r: 255, g: 255, b: 255, a: 255 }) }
+    let size = r.pair(v, "size", path, 6.0, 14.0)
+    let stream = flow is .Stream { .. }
+    let speed = r.pair(v, "speed", path, if stream { 0.1 } else { 200.0 }, if stream { 0.2 } else { 600.0 })
+    let life = r.pair(v, "life", path, 0.8, 1.6)
+    let spread = r.pair(v, "spread", path, if stream { 40.0 } else { 0.0 }, 0.0)
+    let shape = r.pick(v, "shape", path, ["dot", "cell", "glow", "square"], 0)
+    .Particles { cells: Cells {
+        n: r.num(v, "count", path, 200.0, 1.0, 200000.0).to_u64(), seed: r.num(v, "seed", path, 1.0, 0.0, 1.0e12).to_u64(), flow: move flow, grain: if shape == 0 { .Dot } else if shape == 1 { .Cell } else if shape == 2 { .Glow } else { .Square },
+        small: size.0, large: size.1, inks: move inks, slow: speed.0, fast: speed.1, life0: std.f64.max(0.01, life.0), life1: std.f64.max(0.01, life.1), angle: r.num(v, "angle", path, -90.0, -3600.0, 3600.0), arc: r.num(v, "arc", path, 360.0, 0.0, 360.0),
+        gravity: r.num(v, "gravity", path, 0.0, -1.0e5, 1.0e5), drag: r.num(v, "drag", path, 0.0, 0.0, 100.0), wide: spread.0, high: spread.1, depth: r.num(v, "depth", path, 0.0, 0.0, 1.0e5), swirl: r.num(v, "swirl", path, 0.0, -10.0, 10.0), words: move words, weight, width,
+    } }
+}
+
+fn Reader.camera(mut r: Reader, v: std.json.Value, path: str) -> Vec<Camera> {
+    let .Some(c) = v.get_view("camera") else { return [] }
+    let here = "$path.camera"
+    if !c.is_object() { r.no(here, "expected an object like {\"z\": 400, \"rotateY\": 20}, got ${shown(c)}"); return [] }
+    r.keys(c, here, ["x", "y", "z", "rotate", "rotateX", "rotateY", "perspective", "focus", "aperture", "fog", "animate"])
+    if c.get_view("animate") is .Some(a) { r.keys(a, "$here.animate", ["x", "y", "z", "rotate", "rotateX", "rotateY", "focus"]) }
+    let fog = r.pair(c, "fog", here, 0.0, 0.0)
+    [Camera {
+        x: r.track(c, "x", here, 0.0, -1.0e9), y: r.track(c, "y", here, 0.0, -1.0e9), z: r.track(c, "z", here, 0.0, -1.0e9), rx: r.track(c, "rotateX", here, 0.0, -1.0e9), ry: r.track(c, "rotateY", here, 0.0, -1.0e9), rz: r.track(c, "rotate", here, 0.0, -1.0e9),
+        far: r.num(c, "perspective", here, r.w * 1.05, 50.0, 1.0e6), focus: r.track(c, "focus", here, 0.0, -1.0e9), lens: r.num(c, "aperture", here, 0.0, 0.0, 10.0), fog0: fog.0, fog1: fog.1,
+    }]
+}
+
+fn Reader.post(mut r: Reader, v: std.json.Value, path: str) -> Vec<Post> {
+    let .Some(c) = v.get_view("post") else { return [] }
+    let here = if path == "scene" { "post" } else { "$path.post" }
+    if !c.is_object() { r.no(here, "expected an object like {\"bloom\": 0.6, \"vignette\": 0.3}, got ${shown(c)}"); return [] }
+    r.keys(c, here, ["bloom", "bloomRadius", "bloomFrom", "vignette", "aberration", "grain", "animate"])
+    if c.get_view("animate") is .Some(a) { r.keys(a, "$here.animate", ["bloom", "aberration"]) }
+    [Post { bloom: r.track(c, "bloom", here, 0.0, 0.0), reach: r.num(c, "bloomRadius", here, 40.0, 2.0, 400.0), floor: r.num(c, "bloomFrom", here, 0.55, 0.0, 0.99), vignette: r.num(c, "vignette", here, 0.0, 0.0, 1.0), split: r.track(c, "aberration", here, 0.0, 0.0), grain: r.num(c, "grain", here, 0.0, 0.0, 40.0) }]
+}
+
+const TURNS: [str; 19] = ["cut", "fade", "slide-left", "slide-right", "slide-up", "slide-down", "push-left", "push-right", "push-up", "push-down", "zoom", "wipe-left", "wipe-right", "wipe-up", "iris", "slant-left", "slant-right", "blinds-left", "blinds-right"]
+
+fn Reader.part(mut r: Reader, v: std.json.Value, path: str, at: f64) -> Part needs { std.sys.Fs } {
+    r.keys(v, path, ["id", "duration", "background", "transition", "layers", "camera", "post", "motionBlur", "sort", "note"])
+    if v.get_view("duration") is .None { r.no("$path.duration", "missing: say how many seconds the scene lasts") }
+    let secs = r.num(v, "duration", path, 1.0, 0.01, 36000.0)
+    r.at = at
+    r.secs = secs
+    let back: Option<Paint> = .None
+    if v.get_view("background") is .Some(_) { back = .Some(r.paint(v, "background", path, Rgba { r: 0, g: 0, b: 0, a: 255 })) }
+    let k: u64 = 0
+    let ts: f64 = 0.5
+    let e = ease_or("in-out-cubic")
+    if v.get_view("transition") is .Some(t) {
+        let here = "$path.transition"
+        if t.is_object() {
+            r.keys(t, here, ["type", "duration", "ease"])
+            k = r.pick(t, "type", here, TURNS, 1)
+            ts = r.num(t, "duration", here, 0.5, 0.0, 60.0)
+            if t.get_view("ease") is .Some(x) { e = r.curve(x, "$here.ease", e) }
+        } else { k = r.pick(v, "transition", path, TURNS, 0) }
+        if k > 0 && at == 0.0 { r.no(here, "the first scene has nothing to come from; use \"enter\" on its layers instead") }
+        if k > 0 && ts > secs { r.no("$here.duration", "the transition (${short(ts)} s) is longer than its scene (${short(secs)} s)") }
+    }
+    let turn = if k == 0 { Turn.Cut } else if k == 1 { Turn.Fade } else if k < 6 { Turn.Slide } else if k < 10 { Turn.Push } else if k == 10 { Turn.Zoom } else if k < 14 { Turn.Wipe } else if k == 14 { Turn.Iris } else if k < 17 { Turn.Slant } else { Turn.Blinds }
+    let way = if k < 6 { k - std.num.min(k, 2) } else if k < 10 { k - 6 } else if k > 16 { k - 17 } else if k > 14 { k - 15 } else if k > 10 { k - 11 } else { 0 }
+    let layers = r.layers(v, "layers", "$path.")
+    Part { name: r.text(v, "id", path, ""), at, secs, back: move back, layers: move layers, turn, dx: if way == 0 { -1.0 } else if way == 1 { 1.0 } else { 0.0 }, dy: if way == 2 { -1.0 } else if way == 3 { 1.0 } else { 0.0 }, turn_secs: if k == 0 { 0.0 } else { ts }, ease: e, cam: r.camera(v, path), post: r.post(v, path), smear: r.num(v, "motionBlur", path, r.smear, 0.0, 4.0), sort: r.flag(v, "sort", path, false) }
+}
+
+pub struct Wrong { list: Vec<str> }
+
+/// Reads a scene. On trouble it reports everything it found, not just the first thing.
+pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs } fails { Wrong } {
+    let v = try { std.json.Value.parse(text)? } catch { std.json.Bad { at, field, expected, found } => { let b = std.json.Bad { at, field, expected, found }; let raw = std.bytes.of_str(text); fail Wrong { list: ["not valid JSON: ${b.format_in(raw.view_of()).replace("Token.End", "the end of the file")}"] } } }
+    if !v.is_object() { fail Wrong { list: ["expected an object like {\"size\": [1920, 1080], \"scenes\": [...]}"] } }
+    let r = Reader { dir: dir.clone(), colors: [], styles: .Null, bad: [], fonts: [], pics: [], clips: [], w: 1920.0, h: 1080.0, at: 0.0, secs: 1.0e9, files, zoom: 1.0, data: [], smear: 0.0 }
+    r.keys(v, "scene", ["size", "fps", "background", "colors", "fonts", "styles", "audio", "scenes", "overlay", "data", "post", "motionBlur", "note"])
+    if v.get_view("size") is .Some(s) {
+        let a = nth(s, 0)
+        let b = nth(s, 1)
+        let ok = false
+        if a is .Some(p) { if b is .Some(q) { if side_ok(p) && side_ok(q) { r.w = p; r.h = q; ok = true } } }
+        if !ok { r.no("size", "expected [width, height] as even numbers from 16 to 8192, like [1920, 1080], got ${shown(s)}") }
+    }
+    let fps = r.num(v, "fps", "scene", 60.0, 1.0, 240.0)
+    if std.f64.floor(fps) != fps { r.no("fps", "expected a whole number"); fps = 60.0 }
+    if v.get_view("colors") is .Some(c) {
+        if c is .Object { keys, values } {
+            for i in 0..keys.len() { let q: Option<Rgba> = match values[i].as_str() { .Some(s) => color(s), .None => .None }; match q { .Some(q) => r.colors.push(Named { name: keys[i].clone(), c: q }), .None => r.no("colors.${keys[i]}", "expected a colour like \"#ff3300\", got ${shown(values[i])}") } }
+        } else { r.no("colors", "expected an object like {\"ink\": \"#101418\"}, got ${shown(c)}") }
+    }
+    for n in FONT_NAMES { r.fonts.push(FontUse { name: n.clone(), file: "", path: "", chars: [] }) }
+    if v.get_view("fonts") is .Some(f) {
+        if f is .Object { keys, .. } {
+            for i in 0..keys.len() { let k = keys[i].clone(); let file = r.file(f, k, "fonts"); let at = r.fonts.find_index { q => q.name == k }; let u = FontUse { name: k.clone(), file, path: "fonts.$k", chars: [] }; match at { .Some(i) => { r.fonts[i] = move u }, .None => r.fonts.push(move u) } }
+        } else { r.no("fonts", "expected an object like {\"title\": \"fonts/Title.ttf\"}, got ${shown(f)}") }
+    }
+    if v.get_view("styles") is .Some(s) { if s.is_object() { r.styles = s.to_owned() } else { r.no("styles", "expected an object like {\"title\": {\"size\": 120}}, got ${shown(s)}") } }
+    r.smear = r.num(v, "motionBlur", "scene", 0.0, 0.0, 4.0)
+    if v.get_view("data") is .Some(d) {
+        if d is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let here = "data.${keys[i]}"
+                let nums: Vec<f64> = []
+                let list = values[i].clone()
+                if values[i].as_str() is .Some(_) {
+                    let full = r.file(d, keys[i], "data")
+                    let raw = try { std.sys.Fs.read_text(full)? } catch { _ => "[]" }
+                    list = try { std.json.Value.parse(raw)? } catch { _ => { r.no(here, "$full is not JSON"); std.json.Value.Null } }
+                }
+                if !list.is_array() { r.no(here, "expected a list of numbers, or the name of a JSON file with one") }
+                for k in 0..list.len() { match nth(list, k) { .Some(q) => nums.push(q), .None => { r.no("$here[$k]", "expected a number"); break } } }
+                r.data.push(Series { name: keys[i].clone(), v: move nums })
+            }
+        } else { r.no("data", "expected an object like {\"ms\": \"timings.json\"}, got ${shown(d)}") }
+    }
+    let post = r.post(v, "scene")
+    let back = r.paint(v, "background", "scene", Rgba { r: 0, g: 0, b: 0, a: 255 })
+    let parts: Vec<Part> = []
+    let at: f64 = 0.0
+    let before: u64 = 0
+    match v.get_view("scenes") {
+        .None => r.no("scenes", "missing: a video needs a list of scenes")
+        .Some(l) => if !l.is_array() || l.len() == 0 { r.no("scenes", "expected a list with at least one scene, got ${shown(l)}") } else {
+            for i in 0..l.len() {
+                let .Some(x) = l.at_view(i) else { continue }
+                if !x.is_object() { r.no("scenes[$i]", "expected a scene like {\"duration\": 3, \"layers\": [...]}, got ${shown(x)}"); continue }
+                let had = r.clips.len()
+                let p = r.part(x, "scenes[$i]", at)
+                // The scene before keeps playing under this one's transition.
+                if parts.len() > 0 { for k in before..had { if r.clips[k].at + r.clips[k].secs >= at - 0.001 { r.clips[k].secs += p.turn_secs } } }
+                before = had
+                if p.post.len() == 0 && post.len() > 0 { p.post = post.clone() }
+                at += p.secs
+                parts.push(move p)
+            }
+        }
+    }
+    r.at = 0.0
+    r.secs = at
+    let over = r.layers(v, "overlay", "")
+    let sounds: Vec<Sound> = []
+    if v.get_view("audio") is .Some(l) {
+        if !l.is_array() { r.no("audio", "expected a list like [{\"src\": \"music.wav\", \"volume\": 0.8}], got ${shown(l)}") } else {
+            for i in 0..l.len() {
+                let .Some(x) = l.at_view(i) else { continue }
+                let here = "audio[$i]"
+                r.keys(x, here, ["src", "at", "from", "duration", "volume", "fadeIn", "fadeOut", "note"])
+                let file = r.file(x, "src", here)
+                sounds.push(Sound { file, path: "$here.src", at: r.num(x, "at", here, 0.0, 0.0, 1.0e9), skip: r.num(x, "from", here, 0.0, 0.0, 1.0e9), secs: r.num(x, "duration", here, 0.0, 0.0, 1.0e9), volume: r.num(x, "volume", here, 1.0, 0.0, 10.0), fade_in: r.num(x, "fadeIn", here, 0.0, 0.0, 600.0), fade_out: r.num(x, "fadeOut", here, 0.0, 0.0, 600.0), mono: false })
+            }
+        }
+    }
+    if r.bad.len() > 0 { fail Wrong { list: std.mem.take(mut r.bad) } }
+    let Reader { fonts, pics, clips, data, w, h, .. } = move r
+    let frames = std.num.max(1u64, std.f64.floor(at * fps + 0.5).to_u64())
+    Scene { w: w.to_u64(), h: h.to_u64(), fps: fps.to_u64(), secs: at, frames, back: move back, parts: move parts, over: move over, fonts: move fonts, pics: move pics, clips: move clips, sounds: move sounds, data: move data }
+}

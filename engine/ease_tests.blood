@@ -1,0 +1,43 @@
+namespace arteria
+
+test "every named curve starts at 0 and ends at 1" {
+    for name in EASES {
+        let .Some(e) = ease_named(name) else { assert false; return }
+        assert e.at(0.0) == 0.0
+        assert e.at(1.0) == 1.0
+        assert std.f64.abs(e.at(0.999999) - 1.0) < 0.01 || name == "hold"
+    }
+    assert ease_named("out-cubik") is .None
+}
+
+test "curves bend the right way" {
+    let f = { ease_named("out-cubic") ?? Ease { curve: .Linear, side: .In } }
+    assert f.at(0.5) == 0.875
+    let g = { ease_named("in-cubic") ?? Ease { curve: .Linear, side: .In } }
+    assert g.at(0.5) == 0.125
+    let b = Ease { curve: .Bezier { x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0 }, side: .In }
+    assert std.f64.abs(b.at(0.3) - 0.3) < 0.0001
+}
+
+test "a track holds its ends and eases between keys" {
+    let lin = Ease { curve: .Linear, side: .In }
+    let k = Track { keys: [Key { t: 1.0, v: 10.0, ease: lin }, Key { t: 2.0, v: 20.0, ease: lin }, Key { t: 3.0, v: 0.0, ease: Ease { curve: .Hold, side: .In } }], lap: .Once, shake: 0.0, per: 0.0, seed: 0.0 }
+    assert k.at(0.0) == 10.0
+    assert k.at(1.5) == 15.0
+    assert k.at(2.9) == 20.0
+    assert k.at(3.0) == 0.0
+    assert k.at(9.0) == 0.0
+}
+
+test "a track can go round, back and forth, and tremble" {
+    let lin = Ease { curve: .Linear, side: .In }
+    let k = Track { keys: [Key { t: 0.0, v: 0.0, ease: lin }, Key { t: 1.0, v: 10.0, ease: lin }], lap: .Again, shake: 0.0, per: 0.0, seed: 0.0 }
+    assert std.f64.abs(k.at(2.25) - 2.5) < 0.0001
+    k.lap = .Back
+    assert std.f64.abs(k.at(1.25) - 7.5) < 0.0001
+    k.lap = .Once
+    k.shake = 2.0
+    k.per = 3.0
+    for i in 0..50u64 { let v = k.at(5.0 + i.to_f64() * 0.1) - 10.0; assert v >= -2.0 && v <= 2.0 }
+    assert k.at(5.0) != k.at(5.2)
+}

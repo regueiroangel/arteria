@@ -1,0 +1,191 @@
+namespace arteria
+
+pub struct Broken { why: str }
+
+fn asked(program: str, args: Vec<str>) -> std.sys.Command { let c = std.sys.command(program); c.args = args.clone(); c }
+
+/// Runs a program and gives back what it printed.
+fn output(program: str, args: Vec<str>, where_: str) -> str needs { std.sys.Process } fails { Broken } {
+    let o = try { std.sys.Process.run(asked(program, args))? } catch { _ => {
+        // Tell a program that is not there from one that was cut short.
+        let there = try { let _ = std.sys.Process.run(asked(program, ["-version"]))?; true } catch { _ => false }
+        fail Broken { why: if there { "$where_: $program was cut short. Is the disk full? The frames of clips go to a temporary folder next to the output file" } else { "cannot run $program: is ffmpeg installed and on PATH?" } }
+    } }
+    if o.status != std.sys.Exit.Code(0) { fail Broken { why: "$where_: $program failed: ${o.stderr.trim()}" } }
+    o.stdout
+}
+
+struct Got { i: u64, film: Film, why: str }
+
+fn fetch(s: Scene, from: u64, to: u64, tmp: str, detail: f64, next: std.sync.Atomic<u64>, done: std.sync.Channel<Got>) needs { std.sys.Fs, std.sys.Process } {
+    loop () {
+        let i = next.fetch_add(1, std.sync.Ordering.AcqRel)
+        if i >= s.clips.len() { return }
+        let g = try { Got { i, film: clip(s, s.clips[i], "$tmp/clip$i.yuv", from, to, detail)?, why: "" } } catch { Broken { why } => Got { i, film: Film { file: "", w: 0, h: 0, n: 0, first: 0, long: 0.0 }, why } }
+        let _ = done.send(move g)
+        continue()
+    }
+}
+
+/// Decodes the clips, several at a time.
+fn clips(s: Scene, from: u64, to: u64, tmp: str, detail: f64) -> Vec<Film> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Broken } {
+    let n = s.clips.len()
+    let out: Vec<Film> = []
+    if n == 0 { return out }
+    if to > from { try { std.sys.Fs.make_dir_all(tmp)? } catch { _ => fail Broken { why: "cannot make the temporary folder $tmp" } } }
+    let next = std.sync.Atomic.new<u64>(0)
+    let done = std.sync.Channel.new<Got>(0)
+    let all: Vec<Got> = scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..std.num.min(n, 8) { crew.push_linear(fork { fetch(s, from, to, tmp, detail, next, done) }) }
+        let all: Vec<Got> = []
+        for _ in 0..n { try { all.push(done.recv()?) } catch { _ => {} } }
+        std.Vec.drain_with(move crew) { move t => std.tasks.Task.join_ok(move t) }
+        all
+    }
+    std.sync.Channel.release(move done)
+    for i in 0..n {
+        let .Some(k) = all.find_index { g => g.i == i } else { continue }
+        if all[k].why.len() > 0 { try { std.sys.Fs.remove_tree(tmp)? } catch { _ => {} }; fail Broken { why: all[k].why.clone() } }
+        out.push(all[k].film.clone())
+    }
+    out
+}
+
+/// Decodes the frames of one clip that fall in `from..to` into `file`.
+fn clip(s: Scene, c: ClipUse, file: str, from: u64, to: u64, detail: f64) -> Film needs { std.sys.Fs, std.sys.Process } fails { Broken } {
+    let fps = s.fps.to_f64()
+    let start = std.f64.floor(c.at * fps + 0.5).to_u64()
+    let a = std.num.max(start, from)
+    let b = std.num.min(start + std.f64.ceil(c.secs * fps).to_u64(), to)
+    // Not on screen in these frames: do not even look at the file. With no frames at all, only its size is wanted.
+    if to > from && b <= a { return Film { file: file.clone(), w: 0, h: 0, n: 0, first: 0, long: 0.0 } }
+    let shape = output("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation:format=duration", "-of", "csv=p=0", c.file.clone()], c.path)?
+    let nums: Vec<u64> = []
+    for x in shape.replace("\n", ",").split(",") { try { nums.push(std.num.parse_u64(x.trim())?) } catch { _ => {} } }
+    let long: f64 = 0.0
+    for x in shape.split("\n") { if x.contains(".") && !x.contains(",") { long = try { number(x.trim(), "duration")? } catch { _ => 0.0 } } }
+    if nums.len() < 2 { fail Broken { why: "${c.path}: ${c.file} has no video in it" } }
+    let w = nums[0]
+    let h = nums[1]
+    // A phone films lying down and says how far to turn it.
+    let parts = shape.replace("\n", ",").split(",")
+    for i in 2..parts.len() { let x = parts[i].trim(); if x == "90" || x == "-90" || x == "270" || x == "-270" { w = nums[1]; h = nums[0] } }
+    // More pixels than the frame has would never be seen, nor would more than the clip is ever drawn with.
+    let k = std.f64.min(1.0, std.f64.max(s.w.to_f64() / w.to_f64(), s.h.to_f64() / h.to_f64()))
+    if c.show_w > 0.0 || c.show_h > 0.0 { k = std.f64.min(k, std.f64.max(c.show_w / w.to_f64(), c.show_h / h.to_f64()) * detail) }
+    w = std.num.max(2u64, (w.to_f64() * k / 2.0 + 0.5).to_u64() * 2)
+    h = std.num.max(2u64, (h.to_f64() * k / 2.0 + 0.5).to_u64() * 2)
+    let film = Film { file: file.clone(), w, h, n: 0, first: a.to_i64(), long }
+    if b <= a { return film }
+    let size = w * h * 3 / 2
+    let shape_to = "scale=$w:$h:flags=bicubic:out_color_matrix=bt709:out_range=tv,format=yuv420p"
+    let skip = c.skip + (a - start).to_f64() / fps * c.speed
+    let _ = output("ffmpeg", ["-v", "error", "-y", "-ss", fixed(skip, 6), "-i", c.file.clone(), "-an", "-sn", "-vf", "setpts=(PTS-STARTPTS)/${fixed(c.speed, 6)},fps=${s.fps},$shape_to", "-frames:v", "${b - a}", "-f", "rawvideo", file.clone()], c.path)?
+    film.n = (try { std.sys.Fs.stat(file)?.len } catch { _ => 0 }) / size
+    if film.n == 0 && a > start {
+        // Past the end of the file: the last frame stays, as it does in a whole render.
+        let _ = output("ffmpeg", ["-v", "error", "-y", "-sseof", "-0.5", "-i", c.file.clone(), "-an", "-sn", "-vf", shape_to, "-f", "rawvideo", file.clone()], c.path)?
+        film.n = (try { std.sys.Fs.stat(file)?.len } catch { _ => 0 }) / size
+        film.first = a.to_i64() + 1 - film.n.to_i64()
+    }
+    if film.n == 0 { fail Broken { why: "${c.path}: nothing to show from second ${fixed(skip, 2)}; is the clip shorter than that?" } }
+    film
+}
+
+/// Which pictures the scenes of these frames show. All of them when there are no frames.
+fn used_pics(s: Scene, from: u64, to: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled<bool>(s.pics.len(), to <= from)
+    let fps = s.fps.to_f64()
+    let a = from.to_f64() / fps
+    let b = to.to_f64() / fps
+    for i in 0..s.parts.len() {
+        let p = s.parts[i]
+        // A scene goes on under the transition of the next.
+        let end = p.at + p.secs + (if i + 1 < s.parts.len() { s.parts[i + 1].turn_secs } else { 0.0 })
+        if p.at - 0.001 <= b && end + 0.001 >= a { mark(p.layers, mut out) }
+    }
+    mark(s.over, mut out)
+    out
+}
+
+fn mark(ls: Vec<Layer>, mut out: Vec<bool>) {
+    for l in ls { mark(l.mask, mut out); match l.kind { .Picture { id, .. } => { out[id] = true }, .Group { inside, .. } => mark(inside, mut out), _ => {} } }
+}
+
+/// Looks at the sound files. A single frame has no use for them, so only `render` and `check` ask.
+pub fn hear(mut s: Scene) needs { std.sys.Process } fails { Broken } {
+    for x in mut s.sounds {
+        let n = output("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "csv=p=0", x.file.clone()], x.path)?.trim()
+        if n.len() == 0 { fail Broken { why: "${x.path}: ${x.file} has no sound in it" } }
+        x.mono = n == "1"
+    }
+}
+
+/// Loads fonts, pictures and the frames of clips that fall in `from..to`. `tmp` is where clip frames go.
+/// `detail` below 1 reads clips smaller than they are drawn, for thumbnails.
+pub fn load(move scene: Scene, from: u64, to: u64, tmp: str, detail: f64) -> Show needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Broken } {
+    let fonts: Vec<Font> = []
+    for u in scene.fonts {
+        let used = u.chars.len() > 0
+        let chars = u.chars.clone()
+        if !used { chars.push(63) }
+        // An unused font still takes a place, so the numbers of the others stay right; the smallest one will do.
+        let data = if !used { try { font_bytes("mono")? } catch { _ => { let e: Vec<u8> = []; e } } } else if u.name == "flex" && u.file.len() == 0 { [] } else if u.file.len() == 0 { try { font_bytes(u.name)? } catch { _ => fail Broken { why: "the built-in font ${u.name} is damaged" } } } else { try { std.sys.Fs.read(u.file)? } catch { _ => fail Broken { why: "${u.path}: cannot read ${u.file}" } } }
+        if used && u.name == "flex" && u.file.len() == 0 { fonts.push(try { flex_font(chars)? } catch { _ => fail Broken { why: "the built-in font flex is damaged" } }); continue }
+        fonts.push(try { Font.read(move data, chars)? } catch { BadFont { why } => fail Broken { why: "${u.path}: $why" } })
+    }
+    for p in mut scene.parts { set_words(mut p.layers, fonts) }
+    set_words(mut scene.over, fonts)
+    let pics: Vec<Mips> = []
+    let used = used_pics(scene, from, to)
+    for i in 0..scene.pics.len() {
+        let u = scene.pics[i]
+        if !used[i] { pics.push(Mips.of(Pic { w: 1, h: 1, px: [0u8, 0, 0, 0], solid: false }, false)); continue }
+        let data = try { std.sys.Fs.read(u.file)? } catch { _ => fail Broken { why: "${u.path}: cannot read ${u.file}" } }
+        let im = try { image.decode(data.view_of(), image.Caps.default())? } catch { _ => fail Broken { why: "${u.path}: ${u.file} is not a picture this can read; use PNG, JPEG, WebP, GIF or BMP" } }
+        let image.Image { w, h, pixels } = move im
+        pics.push(Mips.of(Pic.from_rgba(w.to_u64(), h.to_u64(), move pixels), true))
+    }
+    let films = clips(scene, from, to, tmp, detail)?
+    let reels: Vec<Film> = []
+    for i in 0..films.len() { scene.clips[i].w = films[i].w; scene.clips[i].h = films[i].h; reels.push(films[i].clone()) }
+    Show { scene: move scene, fonts: move fonts, pics: move pics, reels: move reels }
+}
+
+/// Where the particles that make a text end up: points all over its letters, measured from its middle.
+fn spots(p: Cells, fonts: Vec<Font>) -> Vec<f64> {
+    let w = p.words[0]
+    let none: Vec<Series> = []
+    let l = lay(w, fonts, w.told(0.0, 0, 1.0, none), Wear { weight: p.weight, width: p.width, space: 0.0, t: 0.0 }, [])
+    let edge = l.size * 0.4
+    let cv = Canvas.clear((l.w + 2.0 * edge).to_u64() + 2, (l.h + 2.0 * edge).to_u64() + 2)
+    let all = Clip { x0: 0, y0: 0, x1: cv.w.to_i64(), y1: cv.h.to_i64() }
+    let brush = Brush.new(cv.w)
+    let o = Outline.new()
+    for q in l.puts {
+        let f = fonts[q.font]
+        if f.masters.len() > 0 { f.shape(q.slot, q.b, true, mut o) } else { o = f.glyphs[q.slot].fine.clone() }
+        cv.solid(mut brush, o, Affine.move_by(edge + q.x, edge + q.y).on(Affine.scale(l.size, l.size)), all, Rgba { r: 255, g: 255, b: 255, a: 255 }, 1.0)
+    }
+    scatter(cv, p.n, edge + l.w / 2.0, edge + l.h / 2.0, p.seed)
+}
+
+/// Lays out every text that does not change.
+fn set_words(mut ls: Vec<Layer>, fonts: Vec<Font>) {
+    for l in mut ls {
+        let k = std.mem.replace(mut l.kind, Kind.Picture { id: 0, fit: .Cover, crisp: false })
+        if l.mask.len() > 0 { set_words(mut l.mask, fonts) }
+        l.kind = match move k {
+            .Words { w } => { let q = w.clone(); if l.settled(q) { let none: Vec<Series> = []; q.laid = l.set(q, fonts, 0.0, 0, 1.0, none) }; Kind.Words { w: move q } }
+            .Group { inside, px, py, cut, sort } => { let q = inside.clone(); set_words(mut q, fonts); Kind.Group { inside: move q, px, py, cut, sort } }
+            .Particles { cells } => { let q = cells.clone(); if q.words.len() > 0 { q.flow = .Form { spots: spots(q, fonts) } }; Kind.Particles { cells: move q } }
+            q => q.clone()
+        }
+    }
+}
+
+/// Removes the clip frames.
+pub fn Show.clean(sh: Show, tmp: str) needs { std.sys.Fs } {
+    if sh.reels.len() > 0 { try { std.sys.Fs.remove_tree(tmp)? } catch { _ => {} } }
+}

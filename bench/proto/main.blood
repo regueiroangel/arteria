@@ -1,0 +1,229 @@
+namespace proto
+
+pub const W: u64 = 1080
+pub const H: u64 = 1920
+pub const OUT_H: u64 = 608
+pub const WIDE_Y: u64 = 636
+const BASE: f64 = 1.6875
+
+@derive(Copy)
+pub struct Seg { src: u64, f0: u64, n: u64, scale: f64, cx: f64, cy: f64, hit: u64, hit2: u64, word: u64, word_at: u64, fade_in: u64, bloom: f64 }
+
+const NONE: u64 = 1_000_000
+
+/// The first five seconds of segments_epic.json. `cx, cy` come from the pointer log, as "focus" does.
+pub fn segs() -> [Seg; 4] {
+    [
+        Seg { src: 1, f0: 60, n: 120, scale: BASE, cx: 320.0, cy: 180.0, hit: 30, hit2: NONE, word: 0, word_at: 30, fade_in: 10, bloom: 0.4 },
+        Seg { src: 2, f0: 0, n: 120, scale: BASE, cx: 320.0, cy: 180.0, hit: 0, hit2: 60, word: 1, word_at: 0, fade_in: 0, bloom: 0.5 },
+        Seg { src: 4, f0: 55, n: 30, scale: 3.0, cx: 507.0, cy: 286.0, hit: 0, hit2: NONE, word: NONE, word_at: 0, fade_in: 0, bloom: 0.5 },
+        Seg { src: 1, f0: 235, n: 30, scale: 3.0, cx: 507.0, cy: 286.0, hit: 0, hit2: NONE, word: NONE, word_at: 0, fade_in: 0, bloom: 0.5 },
+    ]
+}
+
+pub struct Shared5 { design: bool, dir: str, words: Vec<image.Image>, vig: Vec<u8> }
+
+const INK: [u8; 4] = [24, 20, 37, 255]
+const FLASH: [u8; 4] = [255, 248, 226, 255]
+
+/// Python's round(): halves go to the even neighbour.
+fn py_round(x: f64) -> f64 {
+    let f = std.f64.floor(x)
+    let d = x - f
+    if d > 0.5 { f + 1.0 } else if d < 0.5 { f } else if std.f64.floor(f / 2.0) * 2.0 == f { f } else { f + 1.0 }
+}
+
+fn vignette() -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(W * OUT_H)
+    for y in 0..OUT_H { for x in 0..W {
+        let a = (x.to_f32() - 540.0) / 540.0
+        let b = (y.to_f32() - 304.0) / 304.0
+        let r = std.f32.sqrt(a * a + b * b)
+        let k = (r - 0.75) / 0.9
+        let c: f32 = if k < 0.0 { 0.0 } else if k > 1.0 { 1.0 } else { k }
+        out.push((std.f32.pow(c, 1.8) * 110.0).to_u8())
+    } }
+    out
+}
+
+fn ease_out_back(t: f64) -> f64 { let q = t - 1.0; 1.0 + 2.70158 * q * q * q + 1.70158 * q * q }
+
+fn clampf(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+pub struct Broken { why: str }
+
+fn pic(path: str) -> image.Image needs { std.sys.Fs } fails { Broken } {
+    try { image.decode(std.sys.Fs.read(path)?, image.Caps.default())? } catch { _ => fail Broken { why: "cannot read $path" } }
+}
+
+fn pad5(n: u64) -> str { let s = "$n"; let z = ""; for _ in s.len()..5 { z.push("0") }; z.push(s); z }
+
+fn draw(sh: Shared5, n: u64, mut out: [u8]) needs { std.sys.Fs } fails { Broken, image.Error } {
+    let all = segs()
+    let k: u64 = 0
+    let i = n
+    while i >= all[k].n { i -= all[k].n; k += 1 }
+    let s = all[k]
+    let fr = pic("${sh.dir}/frames_g${s.src}/${pad5(s.f0 + i + 1)}.png")?
+    // Hits: a zoom pulse, a shake and a short flash.
+    let pz = 0.0
+    let sx = 0.0
+    let sy = 0.0
+    let fl = 0.0
+    for h in [s.hit, s.hit2] {
+        if i < h { continue }
+        let d = (i - h).to_f64()
+        pz += 0.11 * std.f64.exp(0.0 - d / 5.0)
+        if d < 12.0 { let a = 5.0 * (1.0 - d / 12.0); sx += py_round(std.f64.sin(d * 2.9) * a); sy += py_round(std.f64.cos(d * 3.7) * a) }
+        if d < 3.0 { let v = 0.28 * (1.0 - d / 3.0); if v > fl { fl = v } }
+    }
+    let sc = s.scale * (1.0 + pz)
+    let main = if sc <= BASE * 1.001 { image.resample(fr, 1080, 608, .Box)? } else {
+        let cw = 1080.0 / sc
+        let ch = 608.0 / sc
+        let x0 = clampf(s.cx - cw / 2.0 + sx / 2.0, 0.0, 640.0 - cw)
+        let y0 = clampf(s.cy - ch / 2.0 + sy / 2.0, 0.0, 360.0 - ch)
+        if std.f64.abs(sc - py_round(sc)) < 0.01 { x0 = py_round(x0); y0 = py_round(y0) }
+        let bx = py_round(x0 * 2.0).to_u64()
+        let by = py_round(y0 * 2.0).to_u64()
+        let ex = py_round((x0 + cw) * 2.0).to_u64()
+        let ey = py_round((y0 + ch) * 2.0).to_u64()
+        if sc >= 2.9 { nearest(fr, bx, by, ex - bx, ey - by, W, OUT_H) } else { image.resample(crop(fr, bx, by, ex - bx, ey - by), 1080, 608, .Bicubic)? }
+    }
+    // Background: the frame shrunk to 27 x 48, blown up, blurred and sunk into ink.
+    let tiny = image.resample(fr, 27, 48, .Bilinear)?
+    let canvas = if sh.design {
+        // The design change: nothing sharp is left after this blur, so do it at an eighth of the size and blow up the result.
+        let eighth = image.resample(tiny, 135, 240, .Bicubic)?
+        blur(mut eighth, 2.5)
+        blend_solid(mut eighth.pixels.view_of_mut(), INK, 0.93)
+        image.resample(eighth, 1080, 1920, .Bicubic)?
+    } else {
+        let full = image.resample(tiny, 1080, 1920, .Bicubic)?
+        blur(mut full, 20.0)
+        blend_solid(mut full.pixels.view_of_mut(), INK, 0.93)
+        full
+    }
+    {
+        let d = canvas.pixels.items.slice_mut(WIDE_Y * W * 4, (WIDE_Y + OUT_H) * W * 4)
+        paste_vignetted(mut d, main.pixels.view_of(), sh.vig.view_of())
+    }
+    // Bloom.
+    let small = image.resample(canvas, 135, 240, .Bilinear)?
+    for x in mut small.pixels { let v = x.to_u32(); x = (if v > 150 { (v - 150) * 2 } else { 0 }).to_u8() }
+    { let d = small.pixels.view_of_mut(); let q: u64 = 3; while q < d.len() { d[q] = 255; q += 4 } }
+    blur(mut small, 5.0)
+    let glow = image.resample(small, 1080, 1920, .Bicubic)?
+    let px = canvas.pixels.view_of_mut()
+    add_glow(mut px, glow.pixels.view_of(), s.bloom)
+    let lv = if i < s.fade_in { i.to_f64() / s.fade_in.to_f64() } else { 1.0 }
+    if lv < 1.0 { darken(mut px, lv.to_f32()) }
+    if fl > 0.0 { veil(mut px, FLASH, (255.0 * fl).to_u32()) }
+    if s.word != NONE && i >= s.word_at && lv > 0.05 { word(mut px, sh.words[s.word], i - s.word_at) }
+    pack(px, mut out)
+}
+
+@overflow(wrap)
+fn paste_vignetted(mut d: [u8], s: [u8], vig: [u8]) requires d.len == s.len && vig.len * 4 == d.len {
+    for i in 0..vig.len {
+        let a = vig[i].to_u32()
+        d[i * 4] = over(24, s[i * 4].to_u32(), a)
+        d[i * 4 + 1] = over(20, s[i * 4 + 1].to_u32(), a)
+        d[i * 4 + 2] = over(37, s[i * 4 + 2].to_u32(), a)
+    }
+}
+
+fn word(mut px: [u8], im: image.Image, ci: u64) {
+    let k = 1.0
+    let a = 1.0
+    if ci < 7 {
+        k = if ci > 0 { 1.0 + 0.55 * (1.0 - ease_out_back(ci.to_f64() / 7.0)) } else { 1.6 }
+        a = clampf((ci.to_f64() + 1.0) / 3.0, 0.0, 1.0)
+    }
+    let most = 1060.0 / im.w.to_f64()
+    if k > most { k = most }
+    let w = (im.w.to_f64() * k).to_u64()
+    let h = (im.h.to_f64() * k).to_u64()
+    let fade: [u8; 256] = [0u8; 256]
+    for i in 0..256u64 { fade[i] = (i.to_f64() * a).to_u8() }
+    let sp = if k == 1.0 { image.Image { w: im.w, h: im.h, pixels: im.pixels.clone() } } else { nearest(im, 0, 0, im.w.to_u64(), im.h.to_u64(), w, h) }
+    let x = W / 2 - w / 2
+    let y = 330 - h / 2
+    for j in 0..h { let at = ((y + j) * W + x) * 4; over_row(mut px[at..at + w * 4], sp.pixels.view_of()[j * w * 4..(j + 1) * w * 4], fade) }
+}
+
+fn pack(px: [u8], mut out: [u8]) requires px.len / 4 * 3 == out.len {
+    for i in 0..px.len / 4 { out[i * 3] = px[i * 4]; out[i * 3 + 1] = px[i * 4 + 1]; out[i * 3 + 2] = px[i * 4 + 2] }
+}
+
+const FRAME: u64 = 6_220_800
+
+fn load(dir: str, art: str) -> Shared5 needs { std.sys.Env, std.sys.Fs } fails { Broken } {
+    Shared5 { design: std.sys.Env.var("DESIGN") is .Some(_), dir: dir.clone(), words: [pic("$art/tecla.png")?, pic("$art/teclado.png")?], vig: vignette() }
+}
+
+pub struct Done { n: u64, px: Vec<u8> }
+
+/// A worker takes an empty buffer first and a frame number second, so the frame everyone waits for always has one.
+fn worker(sh: Shared5, total: u64, next: std.sync.Atomic<u64>, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) needs { std.sys.Fs } {
+    loop () {
+        let b = try { free.recv()? } catch { _ => return }
+        let n = next.fetch_add(1, std.sync.Ordering.AcqRel)
+        if n >= total { return }
+        try { draw(sh, n, mut b.view_of_mut())? } catch { _ => { assert false } }
+        if done.send(Done { n, px: move b }) is .Err(_) { return }
+        continue()
+    }
+}
+
+fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Broken, image.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    if a.len() >= 5 && a[0] == "still" {
+        let sh = load(a[2], a[3])?
+        let out: Vec<u8> = Vec.filled<u8>(FRAME, 0)
+        draw(sh, std.num.parse_u64(a[1])?, mut out.view_of_mut())?
+        let px: Vec<u8> = Vec.with_capacity<u8>(W * H * 4)
+        for i in 0..W * H { px.push(out[i * 3]); px.push(out[i * 3 + 1]); px.push(out[i * 3 + 2]); px.push(255) }
+        std.sys.Fs.write(a[4], image.png_encode(image.Image { w: 1080, h: 1920, pixels: move px })?)?
+        return
+    }
+    let sh = load(a[0], a[1])?
+    let n: u64 = 300
+    let jobs = std.tasks.Tasks.width()
+    let free = std.sync.Channel.new<Vec<u8>>(0)
+    let done = std.sync.Channel.new<Done>(0)
+    for _ in 0..jobs * 2 { let _ = free.send(Vec.filled<u8>(FRAME, 0)) }
+    let next = std.sync.Atomic.new<u64>(0)
+    let ok = scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..jobs { crew.push_linear(fork { worker(sh, n, next, free, done) }) }
+        let fine = try { deliver(n, free, done)?; true } catch { _ => false }
+        next.store(n, std.sync.Ordering.Release)
+        std.sync.Channel.close(free)
+        std.Vec.drain_with(move crew) { move t => std.tasks.Task.join_ok(move t) }
+        fine
+    }
+    std.sync.Channel.release(move free)
+    std.sync.Channel.release(move done)
+    if !ok { fail Broken { why: "could not write the frames" } }
+}
+
+/// Writes the frames in order as they come in, and hands the empty buffers back.
+fn deliver(n: u64, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) needs { std.sys.Stdio } fails { std.sync.ChannelClosed, std.sys.IoError, std.NotFound } {
+    let held: Vec<Done> = []
+    for want in 0..n {
+        let at = held.find_index { d => d.n == want }
+        while at is .None { held.push(done.recv()?); at = held.find_index { d => d.n == want } }
+        let d = held.swap_remove(at ?? 0)?
+        std.sys.Stdio.write_out(d.px.view_of())?
+        let Done { px, .. } = move d
+        let _ = free.send(move px)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { provide { std.tasks.PoolTasks } { run()? }; 0 } catch {
+        Broken { why } => { std.sys.Stdio.eprintln(why); 1 }
+        _ => { std.sys.Stdio.eprintln("failed"); 1 }
+    }
+}

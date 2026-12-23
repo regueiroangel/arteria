@@ -1,0 +1,137 @@
+namespace arteria
+
+/// One letter in its place, measured from the top left of the text's box. `ch`, `word` and `line` count from 0. `b` is its weight and width, for the variable font.
+@derive(Copy)
+pub struct Put { slot: u64, font: u64, x: f64, y: f64, adv: f64, c: Rgba, ch: u64, word: u64, line: u64, b: Blendin }
+
+/// A text laid out. Its box goes from the top of the first line's capitals to the last line's baseline.
+pub struct Laid { puts: Vec<Put>, w: f64, h: f64, letters: u64, words: u64, lines: u64, cap: f64, size: f64 }
+
+pub fn Laid.none() -> Laid { Laid { puts: [], w: 0.0, h: 0.0, letters: 0, words: 0, lines: 0, cap: 0.0, size: 0.0 } }
+
+/// How a text is set at one moment: weight and width for the variable font, space between letters in ems.
+@derive(Copy)
+pub struct Wear { weight: f64, width: f64, space: f64, t: f64 }
+
+pub fn Wear.plain() -> Wear { Wear { weight: 700.0, width: 100.0, space: 0.0, t: 0.0 } }
+pub fn Layer.wear(l: Layer, t: f64) -> Wear { Wear { weight: l.weight.at(t), width: l.width.at(t), space: l.space.at(t), t } }
+
+/// What the pieces of a text say at one moment, with the words in braces filled in. `frame` counts from the start of the video.
+pub fn Words.told(w: Words, v: f64, frame: u64, fps: f64, data: Vec<Series>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in w.spans {
+        if !w.live || !s.text.contains("{") { out.push(s.text.clone()); continue }
+        let q = s.text.replace("{value}", w.figure(v)).replace("{frame}", "$frame").replace("{time}", fixed(frame.to_f64() / fps, 2))
+        for d in data { if d.v.len() > 0 { q = q.replace("{data.${d.name}}", w.figure(d.v[std.num.min(frame, d.v.len() - 1)])) } }
+        out.push(move q)
+    }
+    out
+}
+
+/// Lays a text out as it is at `t`, or gives the one made at the start when nothing about it changes.
+pub fn Layer.set(l: Layer, w: Words, fonts: Vec<Font>, t: f64, frame: u64, fps: f64, data: Vec<Series>) -> Laid {
+    lay(w, fonts, w.told(l.value.at(t), frame, fps, data), l.wear(t), l.letters)
+}
+
+/// Whether the letters stay where they are for the whole layer.
+pub fn Layer.settled(l: Layer, w: Words) -> bool {
+    !w.live && !l.space.moves() && !(w.flex && (l.weight.moves() || l.width.moves() || (l.letters.len() > 0 && (l.letters[0].weight.moves() || l.letters[0].width.moves()))))
+}
+
+/// Lays a text out, smaller than asked when "fitWidth" says so.
+pub fn lay(w: Words, fonts: Vec<Font>, said: Vec<str>, a: Wear, each: Vec<Letters>) -> Laid {
+    let l = lay_at(w, fonts, said, a, each, w.size)
+    if w.most <= 0.0 || l.w <= w.most { return l }
+    lay_at(w, fonts, said, a, each, w.size * w.most / l.w)
+}
+
+fn lay_at(w: Words, fonts: Vec<Font>, said: Vec<str>, a: Wear, each: Vec<Letters>, size: f64) -> Laid {
+    let out = Laid.none()
+    if w.spans.len() == 0 { return out }
+    let cap = fonts[w.spans[0].font].cap * size
+    out.cap = cap
+    out.size = size
+    let widths: Vec<f64> = []
+    let x: f64 = 0.0
+    let line: u64 = 0
+    let word: u64 = 0
+    let gap = true
+    // The first letter of the current word, to carry it to the next line when it does not fit.
+    let head: u64 = 0
+    let last: u64 = 0
+    let last_font: u64 = 1_000_000
+    let all = blendin(a.weight, a.width)
+    // Letters that change weight or width one by one need to know how many there are before they are set.
+    let some = w.flex && each.len() > 0 && !(each[0].weight.is(0.0) && each[0].width.is(0.0))
+    let count = if some { pieces(said, each[0].by) } else { 0 }
+    for i in 0..w.spans.len() {
+        let s = w.spans[i]
+        let f = fonts[s.font]
+        let flex = f.masters.len() > 0
+        for u in code_points(said[i]) {
+            if u == 13 { continue }
+            if u == 10 { widths.push(line_end(out.puts, line)); x = 0.0; line += 1; if !gap { word += 1 }; gap = true; head = out.puts.len(); last_font = 1_000_000; continue }
+            let slot = f.slot(u)
+            let g = f.glyphs[slot]
+            let digit = w.tabular && u >= 48 && u < 58
+            let b = all
+            if some {
+                let e = each[0]
+                let k = a.t - e.wait(match e.by { .Word => word, .Line => line, _ => out.puts.len() }, count)
+                b = blendin(a.weight + e.weight.at(k), a.width + e.width.at(k))
+            }
+            let own = if flex { f.adv(slot, b) } else { g.adv }
+            let adv = if !digit { own } else if flex { f.adv(f.slot(48), b) } else { f.digit }
+            if last_font == s.font && !digit { x += (if flex { f.kerned(last, g.gid, b) } else { f.pair(last, g.gid) }) * size }
+            last = g.gid
+            last_font = s.font
+            if u == 32 { x += (adv + a.space) * size; if !gap { word += 1 }; gap = true; head = out.puts.len(); continue }
+            gap = false
+            let nudge = if digit { (adv - own) / 2.0 } else { 0.0 }
+            out.puts.push(Put { slot, font: s.font, x: x + nudge * size, y: cap + line.to_f64() * w.lead * size, adv: own * size, c: s.c, ch: out.puts.len(), word, line, b })
+            x += (adv + a.space) * size
+            if w.wide > 0.0 && x - a.space * size > w.wide && head > 0 {
+                if out.puts[head].line == line && out.puts[head - 1].line == line {
+                    let back = out.puts[head].x
+                    widths.push(out.puts[head - 1].x + out.puts[head - 1].adv)
+                    line += 1
+                    for i in head..out.puts.len() { out.puts[i].x -= back; out.puts[i].y += w.lead * size; out.puts[i].line = line }
+                    x -= back
+                }
+            }
+        }
+    }
+    widths.push(line_end(out.puts, line))
+    for v in widths { out.w = std.f64.max(out.w, v) }
+    for p in mut out.puts { p.x += (out.w - widths[p.line]) * w.align }
+    out.lines = line + 1
+    out.letters = out.puts.len()
+    out.words = if gap { word } else { word + 1 }
+    out.h = cap + line.to_f64() * w.lead * size
+    out
+}
+
+/// How many letters, words or lines there are before anything is set.
+fn pieces(said: Vec<str>, by: By) -> u64 {
+    let letters: u64 = 0
+    let words: u64 = 0
+    let lines: u64 = 1
+    let gap = true
+    for s in said { for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == 10 { lines += 1 }
+        if c == 32 || c == 10 { gap = true; continue }
+        if c & 0xC0 != 0x80 { letters += 1; if gap { words += 1 }; gap = false }
+    } }
+    match by { .All => 1, .Line => lines, .Word => words, .Char => letters }
+}
+
+fn line_end(puts: Vec<Put>, line: u64) -> f64 {
+    let n = puts.len()
+    if n == 0 { return 0.0 }
+    if puts[n - 1].line == line { puts[n - 1].x + puts[n - 1].adv } else { 0.0 }
+}
+
+/// Which piece of the text a letter belongs to, when an effect goes piece by piece.
+pub fn Put.unit(p: Put, by: By) -> u64 { match by { .All => 0, .Line => p.line, .Word => p.word, .Char => p.ch } }
+pub fn Laid.units(l: Laid, by: By) -> u64 { match by { .All => 1, .Line => l.lines, .Word => l.words, .Char => l.letters } }

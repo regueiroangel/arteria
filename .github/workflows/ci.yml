@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: anomalyco/blood/.github/actions/setup-blood@2d107f137191b2c89b36998034017627a48fbf34 # v0.0.19
+      - name: Install Clang, LLD and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-19 lld-19 ffmpeg
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo BLOOD_CC=/usr/lib/llvm-19/bin/clang >> "$GITHUB_ENV"
+      - name: Build
+        run: ./build.sh
+      - name: Engine tests
+        run: cd engine && blood test
+      - name: Smoke check examples
+        run: |
+          bin/arteria --help
+          bin/arteria check examples/tour.json
+          bin/arteria check examples/effects.json
+          bin/arteria frame examples/tour.json --at 0.5 -o /tmp/tour-frame.png
+          test -s /tmp/tour-frame.png
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: arteria-linux-x86_64
+          path: bin/arteria

@@ -1,0 +1,14 @@
+.tmp/
+.blood/
+.tools/
+bin/
+bench/shots/
+video/versions/
+video/archive-pulse/
+video/archive-bloodyframes/
+video/sound/score.wav
+TWEET.md
+__pycache__/
+*.pyc
+*.o
+.DS_Store

@@ -1,0 +1,216 @@
+namespace arteria
+
+struct Thumb { i: u64, im: image.Image }
+
+fn shrink(im: image.Image, w: u64) -> image.Image { let h = std.num.max(1u32, (im.h.to_u64() * w / im.w.to_u64()).to_u32()); { try { image.resample(im, w.to_u32(), h, .Box)? } catch { _ => im.clone() } } }
+
+fn thumbs(sh: Show, at: Vec<u64>, wide: u64, next: std.sync.Atomic<u64>, done: std.sync.Channel<Thumb>) needs { std.sys.Fs } {
+    loop () {
+        let i = next.fetch_add(1, std.sync.Ordering.AcqRel)
+        if i >= at.len() { return }
+        let im = try { still(sh, at[i])? } catch { _ => image.Image { w: 1, h: 1, pixels: [0u8, 0, 0, 255] } }
+        let _ = done.send(Thumb { i, im: shrink(im, wide) })
+        continue()
+    }
+}
+
+/// Several moments in one picture, each with its time and frame number under it.
+pub fn sheet(sh: Show, at: Vec<u64>, cols: u64, wide: u64, jobs: u64) -> image.Image needs { std.sys.Fs, std.tasks.Tasks } fails { Broken } {
+    let gap: u64 = 12
+    let label: u64 = 30
+    let high = sh.scene.h * wide / sh.scene.w
+    let rows = (at.len() + cols - 1) / cols
+    let cv = Canvas.new(cols * (wide + gap) + gap, rows * (high + label + gap) + gap)
+    let all = Clip { x0: 0, y0: 0, x1: cv.w.to_i64(), y1: cv.h.to_i64() }
+    cv.flood(all, Rgba { r: 38, g: 40, b: 46, a: 255 })
+    let next = std.sync.Atomic.new<u64>(0)
+    let done = std.sync.Channel.new<Thumb>(0)
+    let got: Vec<Thumb> = scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..std.num.min(jobs, at.len()) { crew.push_linear(fork { thumbs(sh, at, wide, next, done) }) }
+        let out: Vec<Thumb> = []
+        for _ in 0..at.len() { try { out.push(done.recv()?) } catch { _ => {} } }
+        std.Vec.drain_with(move crew) { move t => std.tasks.Task.join_ok(move t) }
+        out
+    }
+    std.sync.Channel.release(move done)
+    let list: Vec<u32> = []
+    for u in code_points("time sfram=") { list.push(u) }
+    let mono = try { Font.read(font_bytes("mono-bold")?, list)? } catch { _ => fail Broken { why: "the built-in font is damaged" } }
+    let fonts: Vec<Font> = []
+    fonts.push(move mono)
+    let brush = Brush.new(cv.w)
+    for t in got {
+        let x = gap + (t.i % cols) * (wide + gap)
+        let y = gap + (t.i / cols) * (high + label + gap)
+        for row in 0..std.num.min(high, t.im.h.to_u64()) {
+            let n = t.im.w.to_u64() * 4
+            let a = ((y + row) * cv.w + x) * 4
+            let d = cv.px.items.slice_mut(a, a + n)
+            let s = t.im.pixels.view_of()[row * n..(row + 1) * n]
+            for i in 0..n { d[i] = s[i] }
+        }
+        let text = "${fixed(at[t.i].to_f64() / sh.scene.fps.to_f64(), 2)}s  frame ${at[t.i]}"
+        let w = Words { spans: [Span { text: text.clone(), c: Rgba { r: 235, g: 238, b: 245, a: 255 }, font: 0 }], size: 20.0, align: 0.0, lead: 1.0, wide: 0.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }
+        for p in lay(w, fonts, [text], Wear.plain(), []).puts { cv.solid(mut brush, fonts[0].glyphs[p.slot].coarse, Affine.move_by(x.to_f64() + p.x, (y + high + 8).to_f64() + p.y).on(Affine.scale(20.0, 20.0)), all, p.c, 1.0) }
+    }
+    let Canvas { w, h, px, .. } = move cv
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px }
+}
+
+/// One text or shape as it stands at a moment: its box on the canvas.
+struct Seen { path: str, name: str, what: str, x: f64, y: f64, w: f64, h: f64, cap: f64, letters: u64, hides: bool, typed: bool, calm: bool, marks: Vec<Mark> }
+
+/// The middle of a letter on the canvas, and whether it hangs below the line like a "g".
+@derive(Copy)
+struct Mark { x: f64, y: f64, low: bool }
+
+fn see(ls: Vec<Layer>, sh: Show, t: f64, frame: u64, lens: Lens, base: Space, all: bool, mut out: Vec<Seen>) {
+    for l in ls {
+        if (!l.judged && !all) || t < l.start || t >= l.end || l.opacity.at(t) < 0.5 { continue }
+        let what = ""
+        // Whether nothing can be seen through it.
+        let hides = false
+        let laid = Laid.none()
+        match l.kind {
+            .Words { w } => { laid = if !l.settled(w) { l.set(w, sh.fonts, t, frame, sh.scene.fps.to_f64(), sh.scene.data) } else { w.laid.clone() }; for s in w.spans { what.push(s.text) }; if what.len() > 32 { what = "${cut_at(what, 30)}..." }; what = "\"${what.replace("\n", " ")}\"" }
+            .Box { fill, .. } => { what = "rect"; hides = fill.fill == .Solid && fill.c.a == 255 }
+            .Picture { id, .. } => { what = "image"; hides = sh.pics[id].levels[0].solid }
+            .Clip { .. } => { what = "video"; hides = true }
+            .Group { .. } => { what = "group" }
+            .Path { .. } => { what = "path" }
+            .Particles { .. } => { continue }
+        }
+        let (w, h) = l.box(t, sh, laid)
+        let s = l.place(t, base, w, h, 0.0, 0.0)
+        if l.kind is .Group { inside, cut, .. } {
+            let first = out.len()
+            see(inside, sh, t, frame, lens, s, all, mut out)
+            // What a clip cuts off covers nothing.
+            if cut {
+                let c = cover(lens.see(s), 0.0, 0.0, w, h)
+                for i in first..out.len() {
+                    if out[i].letters > 0 { continue }
+                    let x1 = std.f64.min(out[i].x + out[i].w, c.x1.to_f64())
+                    let y1 = std.f64.min(out[i].y + out[i].h, c.y1.to_f64())
+                    out[i].x = std.f64.max(out[i].x, c.x0.to_f64())
+                    out[i].y = std.f64.max(out[i].y, c.y0.to_f64())
+                    out[i].w = std.f64.max(0.0, x1 - out[i].x)
+                    out[i].h = std.f64.max(0.0, y1 - out[i].y)
+                }
+            }
+            continue
+        }
+        let m = lens.see(s)
+        // A text along a path has no box of its own.
+        if l.kind is .Words { w: q } { if q.along.len() > 0 { continue } }
+        let x0: f64 = 0.0
+        let y0: f64 = 0.0
+        if l.kind is .Path { shape } { if shape.free { x0 = shape.x; y0 = shape.y } }
+        let c = cover(m, x0, y0, x0 + w, y0 + h)
+        if !straight(m) || l.blend != .Normal || l.mask.len() > 0 || l.blur.at(t) > 0.5 { hides = false }
+        let marks: Vec<Mark> = []
+        for p in laid.puts { let cx = p.x + p.adv / 2.0; let cy = p.y - laid.cap / 2.0; marks.push(Mark { x: m.x(cx, cy), y: m.y(cx, cy), low: hangs(sh.fonts[p.font].glyphs[p.slot].ch) }) }
+        out.push(Seen { path: l.path.clone(), name: l.name.clone(), what, x: c.x0.to_f64(), y: c.y0.to_f64(), w: (c.x1 - c.x0).to_f64(), h: (c.y1 - c.y0).to_f64(), cap: laid.cap * m.size_at(w / 2.0, h / 2.0), letters: laid.letters, hides: hides && l.opacity.at(t) > 0.95 && l.enter.kind != .Wipe, typed: l.enter.kind == .Type, marks: move marks,
+            calm: (l.enter.kind == .None || t > l.start + l.enter.secs + (laid.units(l.enter.by).to_f64() - 1.0) * l.enter.gap) && (l.exit.kind == .None || t < l.end - l.exit.secs - (laid.units(l.exit.by).to_f64() - 1.0) * l.exit.gap) })
+    }
+}
+
+fn hangs(c: u32) -> bool { c == 103 || c == 106 || c == 112 || c == 113 || c == 121 }
+
+/// Cuts text to `n` bytes without splitting a letter.
+fn cut_at(s: str, n: u64) -> str { let e = std.num.min(n, s.len()); while e > 0 && e < s.len() && s.byte(e) & 0xC0 == 0x80 { e -= 1 }; s[0..e].clone() }
+
+/// When each text can be seen, to compare with how long it takes to read.
+struct Read { path: str, what: str, letters: u64, times: u64 }
+
+/// Looks for things that go wrong quietly: text outside the frame, at its edge or under another layer, too small for a phone, gone before it can be read, letters the font lacks.
+pub fn advice(sh: Show) -> Vec<str> {
+    let out: Vec<str> = []
+    let said: Vec<str> = []
+    let reads: Vec<Read> = []
+    for f in 0..sh.scene.fonts.len() {
+        let miss = ""
+        for c in sh.scene.fonts[f].chars { if c > 32 && !sh.fonts[f].has(c) { if miss.len() > 0 { miss.push(", ") }; miss.push("U+${hex4(c)}") } }
+        if miss.len() > 0 { out.push("font \"${sh.scene.fonts[f].name}\" has no $miss: \"?\" is drawn instead") }
+    }
+    for i in 0..std.num.min(sh.reels.len(), sh.scene.clips.len()) {
+        let c = sh.scene.clips[i]
+        let long = sh.reels[i].long
+        if long > 0.0 && c.skip + c.secs * c.speed > long + 0.15 { out.push("${c.path}: the clip has ${short(long)} s, so its last frame stands still from ${fixed(c.at + std.f64.max(0.0, (long - c.skip) / c.speed), 1)}s on") }
+    }
+    let w = sh.scene.w.to_f64()
+    let h = sh.scene.h.to_f64()
+    let least = std.f64.min(w, h) * 0.02
+    let step = 0.1
+    for k in 0..sh.scene.parts.len() {
+        let p = sh.scene.parts[k]
+        let n = std.num.max(1u64, (p.secs / step).to_u64())
+        let before: Vec<Seen> = []
+        for i in 0..n {
+            let t = (i.to_f64() + 0.5) * p.secs / n.to_f64()
+            let seen: Vec<Seen> = []
+            see(p.layers, sh, t, ((p.at + t) * sh.scene.fps.to_f64()).to_u64(), sh.scene.lens(k), sh.scene.world(k, t), false, mut seen)
+            for s in seen {
+                if s.letters == 0 { continue }
+                let at = reads.find_index { r => r.path == s.path }
+                // Text that types itself is there to be watched, not read.
+                if !s.typed { match at { .Some(q) => { reads[q].times += 1 }, .None => reads.push(Read { path: s.path.clone(), what: s.what.clone(), letters: s.letters, times: 1 }) } }
+                let who = "${s.path} ${s.what}"
+                // Only what stands still is judged: things may well come from outside.
+                let was = before.find_index { b => b.path == s.path }
+                let moving = !s.calm || t < p.turn_secs || (match was { .Some(k) => std.f64.abs(before[k].x - s.x) + std.f64.abs(before[k].y - s.y) + std.f64.abs(before[k].w - s.w) > 3.0, .None => true })
+                if !moving && (s.x < 0.0 || s.y < 0.0 || s.x + s.w > w || s.y + s.h > h) && !said.contains("out $who") {
+                    said.push("out $who")
+                    out.push("$who goes outside the frame at ${fixed(p.at + t, 1)}s: x ${short(s.x)} to ${short(s.x + s.w)}, y ${short(s.y)} to ${short(s.y + s.h)} in ${short(w)} x ${short(h)}")
+                }
+                let edge = std.f64.min(std.f64.min(s.x, s.y), std.f64.min(w - s.x - s.w, h - s.y - s.h))
+                if !moving && edge >= 0.0 && edge < std.f64.min(w, h) * 0.035 && !said.contains("edge $who") { said.push("edge $who"); out.push("$who is only ${short(edge)} px from the edge of the frame at ${fixed(p.at + t, 1)}s; leave ${fixed(std.f64.min(w, h) * 0.05, 0)} or more") }
+                if !moving && !said.contains("under $who") {
+                    let past = false
+                    for at in 0..seen.len() {
+                        let q = seen[at]
+                        if q.path == s.path { past = true; continue }
+                        if !past && q.hides && s.cap > 0.0 {
+                            let on: u64 = 0
+                            let all: u64 = 0
+                            for k in s.marks {
+                                // A letter stands on the last thing drawn below it.
+                                let lower = false
+                                for n in at + 1..seen.len() { if seen[n].path == s.path { break }; if seen[n].hides && k.x > seen[n].x && k.x < seen[n].x + seen[n].w && k.y > seen[n].y && k.y < seen[n].y + seen[n].h { lower = true; break } }
+                                if lower { continue }
+                                all += 1
+                                if k.x > q.x && k.x < q.x + q.w && k.y > q.y && k.y < q.y + q.h { on += 1 }
+                            }
+                            if on > 0 && on < all && !said.contains("half $who") { said.push("half $who"); out.push("$who is half on and half off ${q.path} (${q.what}) at ${fixed(p.at + t, 1)}s: $on of ${s.marks.len()} letters are on it") }
+                        }
+                        if !past || !q.hides { continue }
+                        let lost: u64 = 0
+                        for k in s.marks { if k.x > q.x - s.cap * 0.4 && k.x < q.x + q.w + s.cap * 0.4 && k.y > q.y - s.cap * (if k.low { 0.85 } else { 0.4 }) && k.y < q.y + q.h + s.cap * 0.4 { lost += 1 } }
+                        if lost > 0 && !said.contains("under $who") { said.push("under $who"); out.push("$who touches or goes under ${q.path} (${q.what}) at ${fixed(p.at + t, 1)}s: $lost letters; that layer is drawn after it") }
+                    }
+                }
+                if !moving && s.cap < least && !said.contains("small $who") { said.push("small $who"); out.push("$who is hard to read on a phone: its capitals are ${fixed(s.cap, 0)} px high, aim for ${fixed(least, 0)} or more") }
+            }
+            before = move seen
+        }
+    }
+    for r in reads { let secs = r.times.to_f64() * step; if r.letters < 200 && r.letters.to_f64() / secs > 22.0 { out.push("${r.path} ${r.what} is gone too soon: ${r.letters} letters in ${fixed(secs, 1)}s, allow ${fixed(r.letters.to_f64() / 17.0 + 0.4, 1)}s") } }
+    out
+}
+
+fn hex4(c: u32) -> str { let s = ""; let d = "0123456789ABCDEF"; for i in 0..4u32 { let k = ((c >> (12 - i * 4)) & 15).to_u64(); s.push(d[k..k + 1].clone()) }; s }
+
+/// Where everything is at frame `n`, one line each.
+pub fn boxes(sh: Show, n: u64) -> Vec<str> {
+    let t = n.to_f64() / sh.scene.fps.to_f64()
+    let i: u64 = 0
+    while i + 1 < sh.scene.parts.len() && t >= sh.scene.parts[i + 1].at - 0.000001 { i += 1 }
+    let seen: Vec<Seen> = []
+    let now = t - sh.scene.parts[i].at
+    see(sh.scene.parts[i].layers, sh, now, n, sh.scene.lens(i), sh.scene.world(i, now), true, mut seen)
+    see(sh.scene.over, sh, t, n, Lens.new(sh.scene.w.to_f64(), sh.scene.h.to_f64()), Space.id(), true, mut seen)
+    let out: Vec<str> = []
+    for s in seen { out.push("${s.path}${if s.name.len() > 0 { " ${s.name}" } else { "" }} ${s.what}: x ${short(s.x)}..${short(s.x + s.w)}  y ${short(s.y)}..${short(s.y + s.h)}  (${short(s.w)} x ${short(s.h)})") }
+    out
+}

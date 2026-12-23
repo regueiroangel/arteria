@@ -1,0 +1,57 @@
+[
+ {
+  "src": "g1",
+  "f0": 60,
+  "n": 120,
+  "fade_in": 10,
+  "hits": [
+   30
+  ],
+  "words": [
+   {
+    "at": 30,
+    "text": "UNA TECLA.",
+    "color": "WHITE",
+    "max": 15
+   }
+  ],
+  "bloom": 0.4
+ },
+ {
+  "src": "g2",
+  "f0": 0,
+  "n": 120,
+  "hits": [
+   0,
+   60
+  ],
+  "words": [
+   {
+    "at": 0,
+    "text": "UN TECLADO.",
+    "color": "WHITE",
+    "max": 15
+   }
+  ]
+ },
+ {
+  "src": "g4",
+  "f0": 55,
+  "n": 30,
+  "scale": 3,
+  "focus": 94,
+  "hits": [
+   0
+  ]
+ },
+ {
+  "src": "g1",
+  "f0": 235,
+  "n": 30,
+  "scale": 3,
+  "focus": 253,
+  "hits": [
+   0
+  ]
+ }
+]

@@ -1,0 +1,6 @@
+/// arteria: motion graphics from one JSON file, for agents. Drawn on the CPU, on every core, with ffmpeg only for video files.
+Package {
+    name: "arteria"
+    entry: "arteria.main"
+    deps: [Dep { name: "image", source: .Blood }]
+}

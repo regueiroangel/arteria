@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.mp4 binary
+*.wav binary
+*.ttf binary
+
+# What GitHub counts and folds. GitHub does not detect Blood yet; without this it would label the repo as Python or Shell.
+*.py linguist-detectable=false
+*.sh linguist-detectable=false
+*.jsx linguist-detectable=false
+engine/fonts.blood linguist-generated
+bench/blotion/** linguist-vendored

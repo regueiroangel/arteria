@@ -1,0 +1,6 @@
+/// The phase 1 prototype: five seconds of the trailer, drawn the way compose_epic.py draws them.
+Package {
+    name: "proto"
+    entry: "proto.main"
+    deps: [Dep { name: "image", source: .Blood }]
+}

@@ -1,0 +1,840 @@
+namespace arteria
+
+
+/// A scene with everything it needs loaded. Workers only read it.
+pub struct Show { scene: Scene, fonts: Vec<Font>, pics: Vec<Mips>, reels: Vec<Film> }
+
+/// Frames of one clip. `first` is the frame of the video its first frame belongs to.
+/// `long` is how many seconds the whole file has, 0 when it does not say.
+pub struct Film { file: str, w: u64, h: u64, n: u64, first: i64, long: f64 }
+
+const NOTHING: u64 = 1_000_000_000
+
+/// How many rows of a frame are smeared at a time.
+const STRIP: i64 = 90
+
+/// What one worker draws with. `kept` is the last gradient background, ready to copy; `pool` has empty canvases for what is drawn apart; `lens` is the eye.
+/// `part` is the scene being drawn, or NOTHING for the overlay. `film` is the last frame read of a clip. `open` is how long the shutter is, for particles, which smear one by one.
+pub struct Desk {
+    cv: Canvas, spare: Canvas, brush: Brush, frame: u64, kept: Canvas, kept_of: u64, pool: Vec<Canvas>, soft: Soft, pile: Pile, lens: Lens, part: u64,
+    dark: Vec<u8>, dark_of: f64, open: f64, row: Vec<u8>, shape: Outline, faces: Vec<Face>, film: Mips, film_of: (u64, u64),
+    // Whether what is drawn is in a group, whose place does not change while the shutter is open.
+    nested: bool,
+}
+
+pub fn Desk.new(w: u64, h: u64) -> Desk {
+    Desk {
+        cv: Canvas.new(w, h), spare: Canvas.new(0, 0), brush: Brush.new(w), frame: 0, kept: Canvas.new(0, 0), kept_of: NOTHING, pool: [], soft: Soft.new(), pile: Pile.new(), lens: Lens.new(w.to_f64(), h.to_f64()), part: NOTHING,
+        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false,
+    }
+}
+
+/// An empty canvas to draw something apart.
+fn Desk.sheet(mut d: Desk) -> Canvas { let n = d.pool.len(); if n == 0 { return Canvas.clear(d.cv.w, d.cv.h) }; try { d.pool.swap_remove(n - 1)? } catch { _ => Canvas.clear(d.cv.w, d.cv.h) } }
+fn Desk.put_back(mut d: Desk, move c: Canvas) { let q = move c; q.wipe(); d.pool.push(move q) }
+
+/// What an effect does to a layer, or to one piece of a text, at one moment. `cut` is how much a wipe shows, from 0 to 1.
+@derive(Copy)
+struct Pose { dx: f64, dy: f64, size: f64, alpha: f64, lift: f64, from: f64, to: f64, side: bool, shown: bool }
+
+fn unit(x: f64) -> f64 { std.f64.max(0.0, std.f64.min(1.0, x)) }
+
+fn pose(l: Layer, t: f64, i: u64, n: u64) -> Pose {
+    let p = Pose { dx: 0.0, dy: 0.0, size: 1.0, alpha: 1.0, lift: 0.0, from: 0.0, to: 1.0, side: true, shown: true }
+    let e = l.enter
+    if e.kind != .None {
+        let raw = if e.secs <= 0.0 { 1.0 } else { (t - l.start - i.to_f64() * e.gap) / e.secs }
+        if raw < 1.0 {
+            let u = unit(raw)
+            let k = e.ease.at(u)
+            match e.kind {
+                .Fade => { p.alpha = unit(k) }
+                .Move => { p.dx = 0.0 - e.dx * e.far * (1.0 - k); p.dy = 0.0 - e.dy * e.far * (1.0 - k); p.alpha = unit(u * 1.8) }
+                .Pop => { p.size = 0.4 + 0.6 * k; p.alpha = unit(u * 4.0) }
+                .Zoom => { p.size = 1.35 - 0.35 * k; p.alpha = unit(u * 2.0) }
+                .Rise => { p.lift = 1.0 - k; p.shown = raw > 0.0 }
+                .Wipe => { p.side = e.dx != 0.0; if p.side { p.to = unit(k) } else { p.from = 1.0 - unit(k) } }
+                _ => {}
+            }
+        }
+    }
+    let x = l.exit
+    if x.kind != .None {
+        // The pieces were counted for the way in; a different way out goes all at once.
+        let late = if x.by == .All || x.by != (if l.enter.kind == .None { x.by } else { l.enter.by }) { 0.0 } else { x.gap }
+        let from = l.end - x.secs - (n - std.num.min(n, 1)).to_f64() * late + i.to_f64() * late
+        let raw = if x.secs <= 0.0 { if t >= from { 1.0 } else { 0.0 } } else { (t - from) / x.secs }
+        if raw > 0.0 {
+            let u = unit(raw)
+            let k = x.ease.at(u)
+            match x.kind {
+                .Fade => { p.alpha *= 1.0 - unit(k) }
+                .Move => { p.dx += x.dx * x.far * k; p.dy += x.dy * x.far * k; p.alpha *= unit((1.0 - u) * 1.8) }
+                .Pop => { p.size *= 1.0 - 0.6 * k; p.alpha *= unit((1.0 - u) * 4.0) }
+                .Zoom => { p.size *= 1.0 + 0.35 * k; p.alpha *= unit((1.0 - u) * 2.0) }
+                .Rise => { p.lift -= k; if u >= 1.0 { p.shown = false } }
+                .Wipe => { p.side = x.dx != 0.0; if p.side { p.from = unit(k) } else { p.to = 1.0 - unit(k) } }
+                _ => {}
+            }
+        }
+    }
+    p
+}
+
+fn near(v: f64) -> i64 { std.f64.floor(std.f64.max(-1.0e6, std.f64.min(1.0e6, v)) + 0.5).to_i64() }
+fn whole(v: f64) -> bool { std.f64.abs(v - std.f64.floor(v + 0.5)) < 0.002 }
+
+/// The whole pixels a box covers, turned boxes included.
+fn cover(m: Affine, x0: f64, y0: f64, x1: f64, y1: f64) -> Clip {
+    let ax = m.x(x0, y0); let bx = m.x(x1, y0); let cx = m.x(x0, y1); let dx = m.x(x1, y1)
+    let ay = m.y(x0, y0); let by = m.y(x1, y0); let cy = m.y(x0, y1); let dy = m.y(x1, y1)
+    Clip { x0: near(std.f64.min(std.f64.min(ax, bx), std.f64.min(cx, dx))), y0: near(std.f64.min(std.f64.min(ay, by), std.f64.min(cy, dy))), x1: near(std.f64.max(std.f64.max(ax, bx), std.f64.max(cx, dx))), y1: near(std.f64.max(std.f64.max(ay, by), std.f64.max(cy, dy))) }
+}
+
+/// The box of a layer at `t`: width and height before scaling.
+pub fn Layer.box(l: Layer, t: f64, sh: Show, laid: Laid) -> (f64, f64) {
+    match l.kind {
+        .Words { .. } => (laid.w, laid.h)
+        .Picture { id, .. } => sized(l.w.at(t), l.h.at(t), sh.pics[id].levels[0].w.to_f64(), sh.pics[id].levels[0].h.to_f64())
+        .Clip { id, .. } => sized(l.w.at(t), l.h.at(t), sh.scene.clips[id].w.to_f64(), sh.scene.clips[id].h.to_f64())
+        .Group { .. } => (if l.w.at(t) > 0.0 { l.w.at(t) } else { sh.scene.w.to_f64() }, if l.h.at(t) > 0.0 { l.h.at(t) } else { sh.scene.h.to_f64() })
+        .Box { .. } => (l.w.at(t), l.h.at(t))
+        .Path { shape } => if shape.free { (shape.w, shape.h) } else { sized(l.w.at(t), l.h.at(t), shape.w, shape.h) }
+        .Particles { .. } => (0.0, 0.0)
+    }
+}
+
+/// A side that is not given follows from the other and the file's own shape.
+fn sized(w: f64, h: f64, pw: f64, ph: f64) -> (f64, f64) { if w > 0.0 && h > 0.0 { (w, h) } else if w > 0.0 { (w, w * ph / std.f64.max(1.0, pw)) } else if h > 0.0 { (h * pw / std.f64.max(1.0, ph), h) } else { (pw, ph) } }
+
+/// The point of a layer it scales and turns around, in its own measure.
+fn Layer.middle(l: Layer, w: f64, h: f64) -> (f64, f64) {
+    match l.kind {
+        .Group { px, py, .. } => (px, py)
+        .Path { shape } => if shape.free { (shape.x + shape.w / 2.0, shape.y + shape.h / 2.0) } else { (l.ax * w, l.ay * h) }
+        .Words { w: q } => if q.along.len() > 0 { (0.0, 0.0) } else { (l.ax * w, l.ay * h) }
+        _ => (l.ax * w, l.ay * h)
+    }
+}
+
+/// Where a layer lands at `t`; `dx, dy` moves it further, for its way in and out.
+pub fn Layer.place(l: Layer, t: f64, base: Space, w: f64, h: f64, dx: f64, dy: f64) -> Space {
+    let x = l.x.at(t) + dx
+    let y = l.y.at(t) + dy
+    let spin = l.rotate.at(t)
+    if l.follow.len() > 0 {
+        let (fx, fy, a) = l.follow[0].at(l.progress.at(t) * l.follow[0].length())
+        x += fx
+        y += fy
+        if l.orient { spin += a }
+    }
+    let s = l.scale.at(t)
+    let (mx, my) = l.middle(w, h)
+    // These keep their own coordinates: scaling must not move them.
+    let free = match l.kind { .Group { .. } => true, .Path { shape } => shape.free, _ => false }
+    let at = base.on(Space.move_by(if free { x + mx } else { x }, if free { y + my } else { y }, l.z.at(t)))
+    let ry = l.ry.at(t)
+    let rx = l.rx.at(t)
+    if ry != 0.0 { at = at.on(Space.turn_y(ry)) }
+    if rx != 0.0 { at = at.on(Space.turn_x(rx)) }
+    if spin != 0.0 { at = at.on(Space.turn(spin)) }
+    if s != 1.0 { at = at.on(Space.scale(s)) }
+    at.on(Space.move_by(0.0 - mx, 0.0 - my, 0.0))
+}
+
+/// The world as the camera of the scene sees it at `t`: what every layer of the scene is placed in.
+fn Camera.world(c: Camera, t: f64, w: f64, h: f64) -> Space {
+    let m = Space.move_by(w / 2.0, h / 2.0, c.z.at(t))
+    m = m.on(Space.turn(0.0 - c.rz.at(t))).on(Space.turn_x(c.rx.at(t))).on(Space.turn_y(c.ry.at(t)))
+    m.on(Space.move_by(0.0 - w / 2.0 - c.x.at(t), 0.0 - h / 2.0 - c.y.at(t), 0.0))
+}
+pub fn Scene.world(s: Scene, i: u64, t: f64) -> Space { if s.parts[i].cam.len() == 0 { Space.id() } else { s.parts[i].cam[0].world(t, s.w.to_f64(), s.h.to_f64()) } }
+pub fn Scene.lens(s: Scene, i: u64) -> Lens { let l = Lens.new(s.w.to_f64(), s.h.to_f64()); if s.parts[i].cam.len() > 0 { l.far = s.parts[i].cam[0].far }; l }
+fn Desk.world(d: Desk, sh: Show, t: f64) -> Space { if d.part == NOTHING { Space.id() } else { sh.scene.world(d.part, t) } }
+
+/// How far the farthest point of a layer moves on the frame from `t0` to `t1`, in pixels.
+fn Desk.pace(mut d: Desk, sh: Show, l: Layer, t0: f64, t1: f64, b0: Space, b1: Space, inner: bool) -> f64 {
+    if t1 < l.start || t0 >= l.end { return 0.0 }
+    let far = 0.0
+    let w = 0.0
+    let h = 0.0
+    if l.kind is .Words { w: q } {
+        // A text that is set anew in every frame is as large as it was a moment ago, near enough.
+        if q.laid.puts.len() > 0 { w = q.laid.w; h = q.laid.h } else { let g = l.set(q, sh.fonts, t0, d.frame, sh.scene.fps.to_f64(), sh.scene.data); w = g.w; h = g.h }
+    } else { let (a, b) = l.box(t0, sh, Laid.none()); w = a; h = b }
+    let (n, by) = if l.kind is .Words { .. } { (3u64, l.enter.by) } else { (1u64, By.All) }
+    for i in 0..n {
+        let p0 = pose(l, t0, i * 2, n * 2)
+        let p1 = pose(l, t1, i * 2, n * 2)
+        let m0 = d.lens.see(l.place(t0, b0, w, h, p0.dx, p0.dy))
+        let m1 = d.lens.see(l.place(t1, b1, w, h, p1.dx, p1.dy))
+        let x0 = 0.0
+        let y0 = 0.0
+        if l.kind is .Path { shape } { if shape.free { x0 = shape.x; y0 = shape.y } }
+        for c in [(x0, y0), (x0 + w, y0), (x0, y0 + h), (x0 + w, y0 + h)] {
+            let k = std.f64.hypot(m1.x(c.0, c.1) - m0.x(c.0, c.1), m1.y(c.0, c.1) - m0.y(c.0, c.1))
+            far = std.f64.max(far, std.f64.min(400.0, k))
+        }
+        far = std.f64.max(far, std.f64.abs(p1.size - p0.size) * std.f64.max(w, h) / (if by == .All { 2.0 } else { 6.0 }) * m0.size() + std.f64.abs(p1.lift - p0.lift) * h * m0.size())
+    }
+    if l.letters.len() > 0 {
+        let e = l.letters[0]
+        let size = d.lens.see(l.place(t0, b0, w, h, 0.0, 0.0)).size()
+        for i in [0u64, 2, 5, 9, 14, 20] {
+            let k0 = t0 - e.wait(i, 21)
+            let k1 = t1 - e.wait(i, 21)
+            let go = std.f64.abs(e.x.at(k1) - e.x.at(k0)) + std.f64.abs(e.y.at(k1) - e.y.at(k0)) + std.f64.abs(e.z.at(k1) - e.z.at(k0)) * 0.4 + (std.f64.abs(e.scale.at(k1) - e.scale.at(k0)) + (std.f64.abs(e.rotate.at(k1) - e.rotate.at(k0)) + std.f64.abs(e.rx.at(k1) - e.rx.at(k0)) + std.f64.abs(e.ry.at(k1) - e.ry.at(k0))) / 90.0) * h * 0.7
+            far = std.f64.max(far, go * size)
+        }
+    }
+    match l.kind {
+        .Group { inside, .. } if inner => {
+            let m0 = l.place(t0, b0, w, h, 0.0, 0.0)
+            let m1 = l.place(t1, b1, w, h, 0.0, 0.0)
+            for x in inside { far = std.f64.max(far, d.pace(sh, x, t0, t1, m0, m1, true)) }
+        }
+        _ => {}
+    }
+    far
+}
+
+fn grown(q: Clip, by: f64, limit: Clip) -> Clip { let k = std.f64.ceil(by).to_i64(); limit.meet(Clip { x0: q.x0 - k, y0: q.y0 - k, x1: q.x1 + k, y1: q.y1 + k }) }
+
+/// How out of focus and how lost in the fog a point `z` deep is: the blur in pixels and what is left of its opacity.
+fn Desk.air(d: Desk, sh: Show, t: f64, z: f64) -> (f64, f64) {
+    if d.part == NOTHING { return (0.0, 1.0) }
+    let p = sh.scene.parts[d.part]
+    if p.cam.len() == 0 { return (0.0, 1.0) }
+    let c = p.cam[0]
+    let off = if c.lens > 0.0 { std.f64.abs(z - c.focus.at(t)) * c.lens / 100.0 * c.far / std.f64.max(c.far * 0.1, c.far - z) } else { 0.0 }
+    let left = if c.fog1 > c.fog0 { 1.0 - unit((0.0 - z - c.fog0) / (c.fog1 - c.fog0)) } else { 1.0 }
+    (std.f64.min(80.0, off), left)
+}
+
+/// Draws a layer, apart first when something has to be done to all of it. `smear` is how much of a frame the shutter stays open.
+fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, clip: Clip, smear: f64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let open = if l.smear >= 0.0 && smear >= 0.0 { l.smear } else { std.f64.max(0.0, smear) }
+    let long = open / sh.scene.fps.to_f64()
+    if t + long < l.start || t >= l.end || clip.empty() { return }
+    let a = alpha * unit(l.opacity.at(t))
+    if a <= 0.0 && long <= 0.0 { return }
+    let blur = l.blur.at(t)
+    let group = match l.kind { .Group { .. } => true, _ => false }
+    let own = match l.kind { .Particles { .. } => true, .Group { .. } => true, _ => false }
+    if !own && d.part != NOTHING {
+        if sh.scene.parts[d.part].cam.len() > 0 {
+            let (w, h) = l.box(t, sh, Laid.none())
+            let (_, _, z) = l.place(t, base, w, h, 0.0, 0.0).at(w / 2.0, h / 2.0, 0.0)
+            let (off, left) = d.air(sh, t, z)
+            if off > 0.6 { blur = std.f64.hypot(blur, off) }
+            a *= left
+            if a <= 0.0 { return }
+        }
+    }
+    let glow = l.glow.at(t)
+    let times: u64 = 1
+    let each = -1.0
+    if long > 0.0 {
+        let then = if d.nested { base } else { d.world(sh, t + long) }
+        // A group that stays where it is leaves it to what is inside: only that is smeared.
+        if group && d.pace(sh, l, t, t + long, base, then, false) <= 1.2 { each = open }
+        let k = if each >= 0.0 { 0.0 } else { d.pace(sh, l, t, t + long, base, then, true) }
+        if k > 1.2 { times = std.num.max(2u64, std.num.min(28u64, std.f64.ceil(k / 2.6).to_u64())) }
+    }
+    d.open = if times == 1 { long } else { 0.0 }
+    // Things inside a group that overlap must not show through each other when the whole fades.
+    let p = pose(l, t, 0, 1)
+    let whole_a = group && (a * p.alpha < 0.999)
+    let solid = false
+    let cut = false
+    if l.kind is .Group { inside, cut: c, .. } { solid = inside.len() > 1; if c { let (w, h) = l.box(t, sh, Laid.none()); cut = l.radius.at(t) > 0.0 || !straight(d.lens.see(l.place(t, base, w, h, 0.0, 0.0))) } }
+    if times == 1 && l.blend == .Normal && l.mask.len() == 0 && blur < 0.05 && glow <= 0.0 && !(whole_a && solid) && !cut { d.plain(sh, l, t, base, a, clip, each)?; return }
+    let all = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
+    // Draw it on its own. What may spread needs room around the clip.
+    let room = if blur > 0.05 || glow > 0.0 { grown(clip, std.f64.max(blur, l.glow_r) * 3.0, all) } else { clip }
+    let blank = d.sheet()
+    let under = std.mem.replace(mut d.cv, move blank)
+    if times == 1 { d.plain(sh, l, t, base, 1.0, room, each)? } else {
+        // Its opacity follows the samples, for things that flash. A strip at a time, so that all of them add up inside the cache instead of going through the whole frame again and again.
+        let whole = d.sheet()
+        let y = room.y0
+        while y < room.y1 {
+            let strip = room.meet(Clip { x0: room.x0, y0: y, x1: room.x1, y1: y + STRIP })
+            d.pile.start(d.cv.w, d.cv.h, Clip { x0: 0, y0: 0, x1: 0, y1: 0 })
+            for i in 0..times {
+                let ti = t + long * (i.to_f64() + 0.5) / times.to_f64()
+                d.plain(sh, l, ti, if d.nested { base } else { d.world(sh, ti) }, 1.0, strip, -1.0)?
+                let done = std.mem.replace(mut d.cv, Canvas.clear(0, 0))
+                d.pile.add(done)
+                done.wipe()
+                d.cv = move done
+            }
+            d.pile.settle(mut whole)
+            y += STRIP
+        }
+        let empty = std.mem.replace(mut d.cv, move whole)
+        d.pool.push(move empty)
+    }
+    if l.mask.len() > 0 {
+        let blank = d.sheet()
+        let mine = std.mem.replace(mut d.cv, move blank)
+        d.layer(sh, l.mask[0], t, base, 1.0, room, -1.0)?
+        let mask = std.mem.replace(mut d.cv, Canvas.clear(0, 0))
+        mine.keep(mask, l.outside)
+        d.put_back(move mask)
+        d.cv = move mine
+    }
+    let mine = std.mem.replace(mut d.cv, move under)
+    let q = mine.touched().meet(all)
+    if !q.empty() {
+        let size = std.f64.max(0.05, d.lens.see(l.place(t, base, 0.0, 0.0, 0.0, 0.0)).size())
+        let hold = [q.x0 <= 0, q.x1 >= all.x1, q.y0 <= 0, q.y1 >= all.y1]
+        if glow > 0.0 {
+            // Two sizes at once: a tight one around the edge and a wide one that fills the air.
+            let wide = l.glow_r * size
+            for tight in [true, false] {
+                let s = std.f64.max(0.8, if tight { wide * 0.32 } else { wide })
+                let g = grown(q, s * 3.2, all)
+                d.soft.take(mine, g, shrink_for(s), 0.0)
+                d.soft.blur(s, hold)
+                d.cv.lay_soft(d.soft, g.meet(clip), a * glow * (if tight { 0.55 } else { 0.75 }), .Add, l.glow_c)
+            }
+        }
+        if blur >= 0.05 {
+            let g = grown(q, blur * 3.2, all)
+            d.soft.take(mine, g, shrink_for(blur), 0.0)
+            d.soft.blur(blur, hold)
+            d.cv.lay_soft(d.soft, g.meet(clip), a, l.blend, .None)
+        } else { d.cv.lay(mine, q.meet(clip), a, l.blend) }
+    }
+    d.put_back(move mine)
+}
+
+/// Whether what is upright stays upright, so a box can be cut by whole rows and columns.
+fn straight(m: Affine) -> bool { m.b == 0.0 && m.c == 0.0 && m.g == 0.0 && m.h == 0.0 }
+
+/// One side of something with depth, already on the frame: its four corners, how far it is and its colour.
+@derive(Copy)
+struct Face { z: f64, ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64, c: Rgba, a: f64, clip: Clip }
+
+/// The colour of the sides, before light: what "extrude" says or a darker shade of the front.
+fn side_ink(l: Layer, c: Rgba) -> Rgba { match l.side { .Some(x) => x, .None => Rgba { r: (c.r.to_u32() * 6 / 10).to_u8(), g: (c.g.to_u32() * 6 / 10).to_u8(), b: (c.b.to_u32() * 6 / 10).to_u8(), a: c.a } } }
+
+/// Adds the sides of an outline pushed `deep` back. Those that look away from the eye are left out; the others are lit from the top left.
+fn Desk.sides(mut d: Desk, o: Outline, s: Space, deep: f64, c: Rgba, clip: Clip, a: f64) {
+    if deep <= 0.0 { return }
+    let n = o.seg.len() / 4
+    let area = 0.0
+    for i in 0..n { area += o.seg[i * 4] * o.seg[i * 4 + 3] - o.seg[i * 4 + 2] * o.seg[i * 4 + 1] }
+    let out = if area < 0.0 { -1.0 } else { 1.0 }
+    let size = std.f64.sqrt(s.ux * s.ux + s.uy * s.uy + s.uz * s.uz)
+    if size <= 0.0 { return }
+    for i in 0..n {
+        let x0 = o.seg[i * 4]
+        let y0 = o.seg[i * 4 + 1]
+        let x1 = o.seg[i * 4 + 2]
+        let y1 = o.seg[i * 4 + 3]
+        let tx = x1 - x0
+        let ty = y1 - y0
+        let long = std.f64.hypot(tx, ty)
+        if long <= 0.0 { continue }
+        let (nx, ny, nz) = s.along(ty / long * out, 0.0 - tx / long * out, 0.0)
+        let (px, py, pz) = s.at((x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0 - deep / 2.0)
+        if nx * (d.lens.cx - px) + ny * (d.lens.cy - py) + nz * (d.lens.far - pz) <= 0.0 { continue }
+        // Neighbours overlap by a hair, or the background would show between them.
+        let e = 0.3 / size / long
+        let (ax, ay, az) = s.at(x0 - tx * e, y0 - ty * e, 0.0)
+        let (bx, by, bz) = s.at(x1 + tx * e, y1 + ty * e, 0.0)
+        let (cx, cy, cz) = s.at(x1 + tx * e, y1 + ty * e, 0.0 - deep)
+        let (dx, dy, dz) = s.at(x0 - tx * e, y0 - ty * e, 0.0 - deep)
+        let p = d.lens.dot(ax, ay, az)
+        let q = d.lens.dot(bx, by, bz)
+        let u = d.lens.dot(cx, cy, cz)
+        let v = d.lens.dot(dx, dy, dz)
+        if p.2 <= 0.0 || q.2 <= 0.0 || u.2 <= 0.0 || v.2 <= 0.0 { continue }
+        let lit = std.f64.max(0.0, (0.0 - nx * 0.42 - ny * 0.80 + nz * 0.43) / size)
+        let fill = std.f64.max(0.0, (nx * 0.75 + ny * 0.25 + nz * 0.6) / size)
+        let k = 0.5 + 0.62 * lit + 0.28 * fill
+        let shade = Rgba { r: std.f64.min(255.0, c.r.to_f64() * k).to_u8(), g: std.f64.min(255.0, c.g.to_f64() * k).to_u8(), b: std.f64.min(255.0, c.b.to_f64() * k).to_u8(), a: c.a }
+        d.faces.push(Face { z: pz, ax: p.0, ay: p.1, bx: q.0, by: q.1, cx: u.0, cy: u.1, dx: v.0, dy: v.1, c: shade, a, clip })
+    }
+}
+
+/// Draws the sides that were added, the farthest first.
+fn Desk.show_sides(mut d: Desk) {
+    if d.faces.len() == 0 { return }
+    let all = std.mem.replace(mut d.faces, [])
+    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { .Equal } }
+    let o = Outline.new()
+    for f in all { o.seg.clear(); quad(mut o, f.ax, f.ay, f.bx, f.by, f.cx, f.cy, f.dx, f.dy); d.cv.solid(mut d.brush, o, Affine.id(), f.clip, f.c, f.a) }
+    all.clear()
+    d.faces = move all
+}
+
+fn Desk.plain(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, a0: f64, clip: Clip, smear: f64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if t < l.start || t >= l.end { return }
+    let a = a0
+    if l.kind is .Words { w } {
+        if l.settled(w) { d.words(sh, l, w, w.laid, t, base, a, clip) } else { let now = l.set(w, sh.fonts, t, d.frame, sh.scene.fps.to_f64(), sh.scene.data); d.words(sh, l, w, now, t, base, a, clip) }
+        return
+    }
+    let none = Laid.none()
+    let (w, h) = l.box(t, sh, none)
+    let p = pose(l, t, 0, 1)
+    a *= p.alpha
+    if a <= 0.0 { return }
+    let s = l.place(t, base, w, h, p.dx, p.dy)
+    if p.size != 1.0 {
+        let mid = match l.kind { .Group { .. } => l.middle(w, h), .Path { shape } => if shape.free { l.middle(w, h) } else { (w / 2.0, h / 2.0) }, _ => (w / 2.0, h / 2.0) }
+        s = s.on(Space.move_by(mid.0, mid.1, 0.0)).on(Space.scale(p.size)).on(Space.move_by(0.0 - mid.0, 0.0 - mid.1, 0.0))
+    }
+    let m = d.lens.see(s)
+    let area = clip
+    let x0: f64 = 0.0
+    let y0: f64 = 0.0
+    if l.kind is .Path { shape } { if shape.free { x0 = shape.x; y0 = shape.y } }
+    if p.from > 0.0 || p.to < 1.0 {
+        // A wipe also hides the shadow until it is done.
+        let far = if m.deep() { 200.0 } else { 100000.0 }
+        area = clip.meet(if p.side { cover(m, if p.from > 0.0 { x0 + w * p.from } else { x0 - far }, y0 - far, if p.to < 1.0 { x0 + w * p.to } else { x0 + w + far }, y0 + h + far) } else { cover(m, x0 - far, if p.from > 0.0 { y0 + h * p.from } else { y0 - far }, x0 + w + far, if p.to < 1.0 { y0 + h * p.to } else { y0 + h + far }) })
+        if area.empty() { return }
+    }
+    let r = l.radius.at(t)
+    let deep = l.depth.at(t)
+    let bare = l.shadow is .None && deep <= 0.0 && (match l.kind { .Box { .. } => true, .Picture { .. } => true, .Clip { .. } => true, _ => false })
+    if bare && area.meet(cover(m, -2.0, -2.0, w + 2.0, h + 2.0)).empty() { return }
+    if l.shadow is .Some(q) { d.cv.shadow(mut d.brush, m, w, h, r, q, area, a) }
+    match l.kind {
+        .Group { inside, cut, sort, .. } => {
+            if cut && (l.w.at(t) <= 0.0 || l.h.at(t) <= 0.0) { return }
+            let round = cut && (r > 0.0 || !straight(m))
+            if cut { area = area.meet(cover(m, 0.0, 0.0, w, h)) }
+            let was = d.nested
+            d.nested = true
+            d.several(sh, inside, t, s, a, area, sort, smear)?
+            d.nested = was
+            if round {
+                // Whoever called draws groups like this apart, so all there is on the canvas is theirs.
+                let blank = d.sheet()
+                let mine = std.mem.replace(mut d.cv, move blank)
+                let o = Outline.new()
+                o.round_box(0.0, 0.0, w, h, r, m.size(), false)
+                d.cv.solid(mut d.brush, o, m, area, Rgba { r: 255, g: 255, b: 255, a: 255 }, 1.0)
+                let mask = std.mem.replace(mut d.cv, Canvas.clear(0, 0))
+                mine.keep(mask, false)
+                d.put_back(move mask)
+                d.cv = move mine
+            }
+        }
+        .Box { fill, line, .. } => {
+            if w <= 0.0 || h <= 0.0 { return }
+            let o = Outline.new()
+            o.round_box(0.0, 0.0, w, h, r, m.size(), false)
+            let c = if l.hue.len() > 0 { hue_at(l.hue, t) } else { fill.c }
+            d.sides(o, s, deep, side_ink(l, c), area, a)
+            d.show_sides()
+            if fill.fill == .Solid || l.hue.len() > 0 {
+                let q = cover(m, 0.0, 0.0, w, h)
+                if r <= 0.0 && a >= 0.999 && c.a == 255 && flat(m, w, h) { d.cv.flood(q.meet(area), c) } else { d.cv.solid(mut d.brush, o, m, area, c, a) }
+            } else { d.cv.gradient(mut d.brush, .Some(o), m, m, w, h, area, fill, a) }
+            let thick = l.thick.at(t)
+            if thick > 0.0 {
+                let ring = Outline.new()
+                ring.round_box(0.0, 0.0, w, h, r, m.size(), false)
+                if w > 2.0 * thick && h > 2.0 * thick { ring.round_box(thick, thick, w - 2.0 * thick, h - 2.0 * thick, r - thick, m.size(), true) }
+                d.cv.solid(mut d.brush, ring, m, area, line, a)
+            }
+        }
+        .Picture { id, fit, crisp } => d.photo(sh.pics[id], m, w, h, r, fit, l.fx, l.fy, crisp, area, a)
+        .Clip { id, fit } => {
+            let f = sh.reels[id]
+            if f.n == 0 { return }
+            let i = std.num.max(0i64, std.num.min(f.n.to_i64() - 1, d.frame.to_i64() - f.first)).to_u64()
+            if d.film_of != (id, i) {
+                let size = f.w * f.h * 3 / 2
+                let fd = std.sys.Fs.open(f.file, .Read)?
+                let raw: Vec<u8> = try { std.sys.Fs.read_exact_at(fd, i * size, size)? } catch { _ => [] }
+                std.sys.Fs.close(move fd)?
+                if raw.len() < size { return }
+                let px: Vec<u8> = []
+                yuv_to_rgba(raw.view_of(), f.w, f.h, mut px)
+                d.film = Mips.of(Pic { w: f.w, h: f.h, px: move px, solid: true }, m.deep() || m.size() * std.f64.max(w / f.w.to_f64(), h / f.h.to_f64()) < 0.7)
+                d.film_of = (id, i)
+            }
+            let pic = std.mem.replace(mut d.film, Mips { levels: [] })
+            d.photo(pic, m, w, h, r, fit, l.fx, l.fy, false, area, a)
+            d.film = move pic
+        }
+        .Path { shape } => d.path(l, shape, t, s, w, h, area, a, deep)
+        .Particles { cells } => d.particles(sh, l, cells, t, base, s, area, a)
+        .Words { .. } => {}
+    }
+}
+
+/// Draws layers in their order, or from the farthest to the nearest.
+fn Desk.several(mut d: Desk, sh: Show, ls: Vec<Layer>, t: f64, base: Space, a: f64, clip: Clip, sort: bool, smear: f64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !sort { for l in ls { d.layer(sh, l, t, base, a, clip, smear)? }; return }
+    let order: Vec<(f64, u64)> = []
+    for i in 0..ls.len() {
+        let (w, h) = ls[i].box(t, sh, Laid.none())
+        let (_, _, z) = ls[i].place(t, base, w, h, 0.0, 0.0).at(w / 2.0, h / 2.0, 0.0)
+        order.push((z, i))
+    }
+    order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else if a.1 < b.1 { .Less } else { .Greater } }
+    for o in order { d.layer(sh, ls[o.1], t, base, a, clip, smear)? }
+}
+
+fn Desk.path(mut d: Desk, l: Layer, p: Trace, t: f64, s: Space, w: f64, h: f64, clip: Clip, a: f64, deep: f64) {
+    let line = if p.other.len() > 0 { morph(p.line, p.other[0], l.morph.at(t)) } else { p.line.clone() }
+    if !p.free { line = line.fit(p.x, p.y, w / p.w, h / p.h) }
+    if p.across { line.across() }
+    let from = l.from.at(t)
+    let to = l.to.at(t)
+    let long = line.length()
+    if to <= from { return }
+    if from > 0.0 || to < 1.0 { let part = Line.new(); line.cut(std.f64.max(0.0, from) * long, std.f64.min(1.0, to) * long, mut part); line = move part }
+    if line.x.len() == 0 { return }
+    let m = d.lens.see(s)
+    let (mx, my) = l.middle(w, h)
+    let size = m.size_at(mx, my)
+    let thick = l.thick.at(t)
+    let area = Outline.new()
+    let band = Outline.new()
+    let fills = p.fill.fill != .Solid || p.fill.c.a > 0
+    if fills { line.inside(mut area) }
+    if thick > 0.0 { if p.on > 0.0 { line.dashes(p.on, p.off, l.shift.at(t)).band(thick, p.round, 1.0, 1.0, size, mut band) } else { line.band(thick, p.round, p.tail, p.head, size, mut band) } }
+    if p.tip > 0.0 { let e = line.x.len() - 1; disc(mut band, line.x[e], line.y[e], p.tip / 2.0, 40) }
+    let dyed = l.hue.len() > 0
+    let hue = if dyed { hue_at(l.hue, t) } else { p.ink.c }
+    // Gradients go over the box the whole line takes.
+    let box = m.on(if p.free { Affine.move_by(p.x, p.y) } else { Affine.id() })
+    if fills { d.sides(area, s, deep, side_ink(l, if dyed && thick <= 0.0 { hue } else { p.fill.c }), clip, a) }
+    if thick > 0.0 { d.sides(band, s, deep, side_ink(l, hue), clip, a) }
+    d.show_sides()
+    if fills { if p.fill.fill == .Solid || (dyed && thick <= 0.0) { d.cv.solid(mut d.brush, area, m, clip, if dyed && thick <= 0.0 { hue } else { p.fill.c }, a) } else { d.cv.gradient(mut d.brush, .Some(area), m, box, w, h, clip, p.fill, a) } }
+    if thick > 0.0 { if p.ink.fill == .Solid || dyed { d.cv.solid(mut d.brush, band, m, clip, hue, a) } else { d.cv.gradient(mut d.brush, .Some(band), m, box, w, h, clip, p.ink, a) } }
+}
+
+fn Desk.particles(mut d: Desk, sh: Show, l: Layer, p: Cells, t: f64, base: Space, s: Space, clip: Clip, a: f64) {
+    let go = l.progress.at(t)
+    let all: Vec<(f64, f64, f64, f64, f64, u64)> = []
+    let kept: Vec<Cell> = []
+    let size = std.f64.hypot(s.ux, std.f64.hypot(s.uy, s.uz))
+    let age = t - l.start
+    // Where each one is when the shutter closes: the fast ones leave a trail.
+    let long = d.open
+    let s1 = if long > 0.0 { l.place(t + long, if d.nested { base } else { d.world(sh, t + long) }, 0.0, 0.0, 0.0, 0.0) } else { s }
+    let go1 = l.progress.at(t + long)
+    let trail: Vec<(f64, f64)> = []
+    for i in 0..p.n {
+        let .Some(c) = p.at(i, age, go) else { continue }
+        let (x, y, z) = s.at(c.x, c.y, c.z)
+        let (px, py, k) = d.lens.dot(x, y, z)
+        let r = c.r * k * size
+        if k <= 0.0 || r <= 0.0 || px + r * 3.0 + 90.0 < clip.x0.to_f64() || px - r * 3.0 - 90.0 > clip.x1.to_f64() || py + r * 3.0 + 90.0 < clip.y0.to_f64() || py - r * 3.0 - 90.0 > clip.y1.to_f64() { continue }
+        all.push((z, px, py, r, k, kept.len()))
+        kept.push(c)
+        let run: (f64, f64) = (0.0, 0.0)
+        if long > 0.0 {
+            if p.at(i, age + long, go1) is .Some(e) {
+                let (x, y, z) = s1.at(e.x, e.y, e.z)
+                let (qx, qy, k1) = d.lens.dot(x, y, z)
+                // One that starts over jumps: that is no movement.
+                if k1 > 0.0 && std.f64.hypot(qx - px, qy - py) < 400.0 { run = (qx - px, qy - py) }
+            }
+        }
+        trail.push(run)
+    }
+    if p.depth > 0.0 { all.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else if a.5 < b.5 { .Less } else { .Greater } } }
+    for q in all {
+        let c = kept[q.5]
+        let (off, left) = d.air(sh, t, q.0)
+        // Out of focus it grows and lets more through.
+        let r = q.3 + off * 1.1
+        // Right in front of the eye it would fill the frame with next to nothing: it is gone by then.
+        let k = a * c.alpha * left * (1.0 - unit((q.4 - 4.0) / 4.0))
+        if off > 0.6 { k *= std.f64.max(0.10, (q.3 * q.3) / (r * r)) }
+        if k <= 0.002 { continue }
+        let soft = if off > 0.6 { std.f64.min(1.0, 2.0 * off / r) } else { 0.0 }
+        let run = trail[q.5]
+        let far = std.f64.hypot(run.0, run.1)
+        let steps: u64 = 1
+        if far > std.f64.max(1.5, r * 0.5) {
+            steps = std.num.max(2u64, std.num.min(48u64, std.f64.ceil(far / std.f64.max(1.0, r * 0.3)).to_u64()))
+            // Every point of the trail is covered by some of the steps: together they must come to what one would.
+            let over = std.f64.max(1.0, steps.to_f64() * 2.0 * r / (far + 2.0 * r))
+            k = 1.0 - std.f64.pow(1.0 - std.f64.min(0.98, k * std.f64.min(1.0, 2.6 * r / (far + r))), 1.0 / over)
+            soft = std.f64.max(soft, 0.9)
+        }
+        for j in 0..steps {
+        let u = if steps == 1 { 0.0 } else { j.to_f64() / (steps - 1).to_f64() }
+        let q = (q.0, q.1 + run.0 * u, q.2 + run.1 * u)
+        match p.grain {
+            .Dot => d.cv.dot(clip, q.1, q.2, r, c.c, k, soft, 0.0)
+            .Glow => d.cv.dot(clip, q.1, q.2, r, c.c, k, 1.0, 0.0)
+            .Cell => d.cv.cell(clip, q.1, q.2, r, c.tip, c.turn, c.c, k, soft)
+            .Square => { let o = Outline.new(); o.round_box(0.0 - r, 0.0 - r, 2.0 * r, 2.0 * r, 0.0, 1.0, false); d.cv.solid(mut d.brush, o, Affine.move_by(q.1, q.2).on(Affine.turn(c.turn)), clip, c.c, k) }
+        }
+        }
+    }
+}
+
+/// Whether the box lands on whole pixels, unturned: then it needs no soft edges.
+fn flat(m: Affine, w: f64, h: f64) -> bool {
+    m.b == 0.0 && m.c == 0.0 && whole(m.e) && whole(m.f) && whole(m.x(w, h)) && whole(m.y(w, h))
+}
+
+fn Desk.photo(mut d: Desk, pic: Mips, m: Affine, w: f64, h: f64, r: f64, fit: Fit, fx: f64, fy: f64, crisp: bool, clip: Clip, a: f64) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let pw = pic.levels[0].w.to_f64()
+    let ph = pic.levels[0].h.to_f64()
+    let sx = w / pw
+    let sy = h / ph
+    if fit == .Cover { sx = std.f64.max(sx, sy); sy = sx }
+    if fit == .Contain { sx = std.f64.min(sx, sy); sy = sx }
+    let o = Outline.new()
+    let x = (w - pw * sx) * (if fit == .Contain { 0.5 } else { fx })
+    let y = (h - ph * sy) * (if fit == .Contain { 0.5 } else { fy })
+    if fit == .Contain { o.round_box(x, y, pw * sx, ph * sy, r, m.size(), false) } else { o.round_box(0.0, 0.0, w, h, r, m.size(), false) }
+    d.cv.picture(mut d.brush, o, m, m.on(Affine.move_by(x, y)).on(Affine.scale(sx, sy)), clip, pic, crisp, a)
+}
+
+fn Desk.words(mut d: Desk, sh: Show, l: Layer, w: Words, laid: Laid, t: f64, base: Space, a: f64, clip: Clip) {
+    let m = l.place(t, base, laid.w, laid.h, 0.0, 0.0)
+    let by = if l.enter.kind != .None { l.enter.by } else { l.exit.by }
+    let own = l.letters.len() > 0
+    // The smallest piece anything is done to: letters of a word that turns turn together.
+    let part = if own { finer(by, l.letters[0].by) } else { by }
+    let n = laid.units(by)
+    let np = laid.units(part)
+    // Boxes of the pieces, to scale each around its own middle.
+    let lo: Vec<f64> = Vec.filled<f64>(np, 1.0e9)
+    let hi: Vec<f64> = Vec.filled<f64>(np, -1.0e9)
+    let base_y: Vec<f64> = Vec.filled<f64>(np, 0.0)
+    for p in laid.puts { let u = p.unit(part); lo[u] = std.f64.min(lo[u], p.x); hi[u] = std.f64.max(hi[u], p.x + p.adv); base_y[u] = p.y }
+    let typed = laid.letters
+    if l.enter.kind == .Type { typed = std.f64.floor(unit(if l.enter.secs <= 0.0 { 1.0 } else { (t - l.start) / l.enter.secs }) * laid.letters.to_f64() + 0.0001).to_u64() }
+    let u_now: u64 = 1_000_000_000
+    let ps = pose(l, t, 0, n)
+    let ms = m
+    let mu = d.lens.see(m)
+    let flat_m = mu
+    let area = clip
+    let fade: f64 = 1.0
+    let limit: Option<(f64, f64)> = .None
+    let deep = l.depth.at(t)
+    let dyed = l.hue.len() > 0
+    let hue = if dyed { hue_at(l.hue, t) } else { Rgba { r: 0, g: 0, b: 0, a: 255 } }
+    let far = if m.uz != 0.0 || m.vz != 0.0 { laid.size } else { 100000.0 }
+    let path = w.along.len() > 0
+    let start = if path { l.progress.at(t) * w.along[0].length() - laid.w * w.align } else { 0.0 }
+    // With depth the sides of every letter come first, or one letter would be under its neighbour's side.
+    let rounds: u64 = if deep > 0.0 && !own { 2 } else { 1 }
+    for round in 0..rounds {
+        u_now = 1_000_000_000
+        for p in laid.puts {
+            if p.ch >= typed { break }
+            let u = p.unit(part)
+            if u != u_now || path {
+                u_now = u
+                let v = p.unit(by)
+                ps = pose(l, t, v, n)
+                area = clip
+                limit = .None
+                fade = 1.0
+                ms = if ps.dx != 0.0 || ps.dy != 0.0 { l.place(t, base, laid.w, laid.h, ps.dx, ps.dy) } else { m }
+                let cx = if part == .All { laid.w / 2.0 } else { (lo[u] + hi[u]) / 2.0 }
+                let cy = if part == .All { laid.h / 2.0 } else { base_y[u] - laid.cap / 2.0 }
+                if path {
+                    let mid = p.x + p.adv / 2.0
+                    let long = w.along[0].length()
+                    // Round a closed line the text goes on and on.
+                    let far = start + mid
+                    let (x, y, turn) = w.along[0].at(if w.along[0].shut[0] && long > 0.0 { far - std.f64.floor(far / long) * long } else { far })
+                    ms = ms.on(Space.move_by(x, y, 0.0)).on(Space.turn(turn)).on(Space.move_by(0.0 - mid, 0.0 - laid.cap, 0.0))
+                }
+                if ps.size != 1.0 { ms = ms.on(Space.move_by(cx, cy, 0.0)).on(Space.scale(ps.size)).on(Space.move_by(0.0 - cx, 0.0 - cy, 0.0)) }
+                if own {
+                    let e = l.letters[0]
+                    let k = t - e.wait(p.unit(e.by), laid.units(e.by))
+                    fade = unit(e.opacity.at(k))
+                    let q = Space.move_by(cx + e.x.at(k), cy + e.y.at(k), e.z.at(k))
+                    let (rx, ry, rz, sc) = (e.rx.at(k), e.ry.at(k), e.rotate.at(k), e.scale.at(k))
+                    if ry != 0.0 { q = q.on(Space.turn_y(ry)) }
+                    if rx != 0.0 { q = q.on(Space.turn_x(rx)) }
+                    if rz != 0.0 { q = q.on(Space.turn(rz)) }
+                    if sc != 1.0 { q = q.on(Space.scale(sc)) }
+                    ms = ms.on(q).on(Space.move_by(0.0 - cx, 0.0 - cy, 0.0))
+                }
+                if ps.lift != 0.0 && ps.shown {
+                    let f = sh.fonts[p.font]
+                    let y0 = base_y[u] - f.asc * laid.size
+                    let y1 = base_y[u] - f.desc * laid.size
+                    let off = ps.lift * (f.asc - f.desc) * laid.size
+                    if straight(flat_m) { area = clip.meet(cover(flat_m, 0.0 - far, y0, laid.w + far, y1)) } else { limit = .Some(((y0 - off - base_y[u]) / laid.size, (y1 - off - base_y[u]) / laid.size)) }
+                    ms = ms.on(Space.move_by(0.0, off, 0.0))
+                }
+                if ps.from > 0.0 || ps.to < 1.0 {
+                    let x0 = if by == .All { 0.0 } else { lo[u] }
+                    let x1 = if by == .All { laid.w } else { hi[u] }
+                    let y0 = 0.0 - laid.size * 0.4
+                    let y1 = laid.h + laid.size * 0.4
+                    area = clip.meet(if ps.side { cover(flat_m, if ps.from > 0.0 { x0 + (x1 - x0) * ps.from } else { x0 - far }, 0.0 - far, if ps.to < 1.0 { x0 + (x1 - x0) * ps.to } else { x1 + far }, laid.h + far) } else { cover(flat_m, 0.0 - far, if ps.from > 0.0 { y0 + (y1 - y0) * ps.from } else { 0.0 - far }, laid.w + far, if ps.to < 1.0 { y0 + (y1 - y0) * ps.to } else { laid.h + far }) })
+                }
+                mu = d.lens.see(ms)
+            }
+            if !ps.shown || ps.alpha * fade <= 0.0 { continue }
+            let g = mu.on(Affine.move_by(p.x, p.y)).on(Affine.scale(laid.size, laid.size))
+            let f = sh.fonts[p.font]
+            let coarse = g.size() < 90.0
+            let c = if dyed { hue } else { p.c }
+            let k = a * ps.alpha * fade
+            let flex = f.masters.len() > 0
+            if flex { f.shape(p.slot, p.b, !coarse, mut d.shape) }
+            if limit is .Some(q) { d.shape = (if flex { d.shape.clone() } else if coarse { f.glyphs[p.slot].coarse.clone() } else { f.glyphs[p.slot].fine.clone() }).between(q.0, q.1) }
+            if deep > 0.0 && (own || round == 0) {
+                let at = ms.on(Space.move_by(p.x, p.y, 0.0)).on(Space.scale(laid.size))
+                if flex || limit is .Some(_) { let o = d.shape.clone(); d.sides(o, at, deep / laid.size, side_ink(l, c), area, k) } else { d.sides(if coarse { f.glyphs[p.slot].coarse } else { f.glyphs[p.slot].fine }, at, deep / laid.size, side_ink(l, c), area, k) }
+                if !own { continue }
+                // Letters with a life of their own carry their sides with them.
+                d.show_sides()
+            }
+            if w.paint.len() > 0 && !dyed {
+                let q = mu.on(Affine.move_by(0.0, 0.0))
+                if flex || limit is .Some(_) { d.cv.gradient(mut d.brush, .Some(d.shape.clone()), g, q, laid.w, laid.h, area, w.paint[0], k) } else { d.cv.gradient(mut d.brush, .Some(if coarse { f.glyphs[p.slot].coarse.clone() } else { f.glyphs[p.slot].fine.clone() }), g, q, laid.w, laid.h, area, w.paint[0], k) }
+                continue
+            }
+            if flex || limit is .Some(_) { d.cv.solid(mut d.brush, d.shape, g, area, c, k) } else if coarse { d.cv.solid(mut d.brush, f.glyphs[p.slot].coarse, g, area, c, k) } else { d.cv.solid(mut d.brush, f.glyphs[p.slot].fine, g, area, c, k) }
+        }
+        if rounds == 2 && round == 0 { d.show_sides() }
+    }
+    if w.cursor {
+        // Steady while typing, then blinking twice a second.
+        let done = t - l.start - l.enter.secs
+        if typed < laid.letters || std.f64.floor(done * 2.0).to_i64() % 2 == 0 {
+            let x = 0.0
+            let y = laid.cap
+            if typed > 0 && typed <= laid.puts.len() { let p = laid.puts[typed - 1]; x = p.x + p.adv + laid.size * 0.06; y = p.y }
+            let o = Outline.new()
+            o.round_box(x, y - laid.cap - laid.size * 0.1, laid.size * 0.5, laid.cap + laid.size * 0.2, 0.0, 1.0, false)
+            d.cv.solid(mut d.brush, o, flat_m, clip, w.spans[0].c, a)
+        }
+    }
+}
+
+fn finer(a: By, b: By) -> By { if a == .Char || b == .Char { .Char } else if a == .Word || b == .Word { .Word } else if a == .Line || b == .Line { .Line } else { .All } }
+
+/// One scene at its own time `t`. `then` moves or scales the finished picture, for transitions.
+fn Desk.scene(mut d: Desk, sh: Show, i: u64, t: f64, then: Affine, clip: Clip) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = sh.scene.parts[i]
+    d.lens = sh.scene.lens(i)
+    d.lens.then = then
+    d.part = i
+    match p.back { .Some(b) => d.back(sh, b, (p.at * 1000.0).to_u64() + 1, then, clip), .None => d.back(sh, sh.scene.back, 0, then, clip) }
+    d.several(sh, p.layers, t, d.world(sh, t), 1.0, clip, p.sort, p.smear)?
+    d.part = NOTHING
+    d.lens = Lens.new(sh.scene.w.to_f64(), sh.scene.h.to_f64())
+}
+
+fn Desk.back(mut d: Desk, sh: Show, p: Paint, id: u64, base: Affine, clip: Clip) {
+    let w = sh.scene.w.to_f64()
+    let h = sh.scene.h.to_f64()
+    let q = clip.meet(cover(base, 0.0, 0.0, w, h))
+    if p.fill == .Solid { d.cv.flood(q, p.c); return }
+    let still = base.a == 1.0 && base.d == 1.0 && base.e == 0.0 && base.f == 0.0 && q == clip && q.x0 == 0 && q.y0 == 0 && q.x1 == sh.scene.w.to_i64() && q.y1 == sh.scene.h.to_i64()
+    if still && d.kept_of == id { let _ = std.slice.copy_bytes(mut d.cv.px.view_of_mut(), d.kept.px.view_of()); return }
+    if !still { d.cv.gradient(mut d.brush, .None, base, base, w, h, q, p, 1.0); return }
+    // The gradient may let what is under it show: start from black.
+    d.cv.flood(q, Rgba { r: 0, g: 0, b: 0, a: 255 })
+    d.cv.gradient(mut d.brush, .None, base, base, w, h, q, p, 1.0)
+    if d.kept.w == 0 { d.kept = Canvas.new(sh.scene.w, sh.scene.h) }
+    let _ = std.slice.copy_bytes(mut d.kept.px.view_of_mut(), d.cv.px.view_of())
+    d.kept_of = id
+}
+
+fn around(w: f64, h: f64, s: f64) -> Affine { Affine.move_by(w / 2.0, h / 2.0).on(Affine.scale(s, s)).on(Affine.move_by(0.0 - w / 2.0, 0.0 - h / 2.0)) }
+
+/// Draws frame `n` into `d.cv`.
+pub fn Desk.draw(mut d: Desk, sh: Show, n: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    d.frame = n
+    let t = n.to_f64() / sh.scene.fps.to_f64()
+    let i: u64 = 0
+    while i + 1 < sh.scene.parts.len() && t >= sh.scene.parts[i + 1].at - 0.000001 { i += 1 }
+    let p = sh.scene.parts[i]
+    let now = std.f64.max(0.0, t - p.at)
+    let w = sh.scene.w.to_f64()
+    let h = sh.scene.h.to_f64()
+    let all = Clip { x0: 0, y0: 0, x1: sh.scene.w.to_i64(), y1: sh.scene.h.to_i64() }
+    let id = Affine.id()
+    if i > 0 && p.turn != .Cut && now < p.turn_secs {
+        let k = p.ease.at(now / p.turn_secs)
+        let before = t - sh.scene.parts[i - 1].at
+        let gone = Affine.move_by(std.f64.floor(p.dx * w * k + 0.5), std.f64.floor(p.dy * h * k + 0.5))
+        let come = Affine.move_by(std.f64.floor(p.dx * w * (k - 1.0) + 0.5), std.f64.floor(p.dy * h * (k - 1.0) + 0.5))
+        match p.turn {
+            .Push => { d.scene(sh, i - 1, before, gone, all.meet(cover(gone, 0.0, 0.0, w, h)))?; d.scene(sh, i, now, come, all.meet(cover(come, 0.0, 0.0, w, h)))? }
+            .Slide => { d.scene(sh, i - 1, before, id, all)?; d.scene(sh, i, now, come, all.meet(cover(come, 0.0, 0.0, w, h)))? }
+            .Wipe => {
+                d.scene(sh, i - 1, before, id, all)?
+                let at = cover(come, 0.0, 0.0, w, h)
+                d.scene(sh, i, now, id, all.meet(at))?
+            }
+            .Fade => { d.scene(sh, i, now, id, all)?; d.swap(); d.scene(sh, i - 1, before, id, all)?; d.under(k) }
+            .Zoom => { d.scene(sh, i, now, around(w, h, 1.3 - 0.3 * k), all)?; d.swap(); d.scene(sh, i - 1, before, around(w, h, 1.0 + 0.5 * k), all)?; d.under(unit(k * 1.4 - 0.2)) }
+            _ => {
+                let o = Outline.new()
+                match p.turn {
+                    .Iris => { let r = std.f64.hypot(w, h) / 2.0 * std.f64.max(0.0, k); o.round_box(w / 2.0 - r, h / 2.0 - r, 2.0 * r, 2.0 * r, r, 1.0, false) }
+                    .Slant => {
+                        // A leaning edge crosses the frame: it starts and ends with all of it outside.
+                        let lean = h * 0.35
+                        let x = (w + lean) * k
+                        if p.dx < 0.0 { quad(mut o, w - x + lean, 0.0, w + lean, 0.0, w + lean, h, w - x, h) } else { quad(mut o, 0.0 - lean, 0.0, x - lean, 0.0, x, h, 0.0 - lean, h) }
+                    }
+                    _ => {
+                        let n = 7.0
+                        for q in 0..7u64 {
+                            let j = q.to_f64()
+                            let u = unit(k * 1.6 - (if p.dx < 0.0 { n - 1.0 - j } else { j }) / (n - 1.0) * 0.6)
+                            let x0 = w * j / n
+                            let wide = w / n * u
+                            if wide > 0.0 { o.round_box(if p.dx < 0.0 { x0 + w / n - wide } else { x0 }, 0.0, wide, h, 0.0, 1.0, false) }
+                        }
+                    }
+                }
+                d.scene(sh, i, now, id, all)?
+                d.swap()
+                d.scene(sh, i - 1, before, id, all)?
+                let over = std.mem.replace(mut d.spare, Canvas.clear(0, 0))
+                d.cv.through(mut d.brush, over, o, all)
+                d.spare = move over
+            }
+        }
+    } else { d.scene(sh, i, now, id, all)? }
+    if p.post.len() > 0 { d.finish(p.post[0], now) }
+    d.several(sh, sh.scene.over, t, Space.id(), 1.0, all, false, 0.0)?
+    if p.post.len() > 0 { if p.post[0].grain > 0.0 { d.cv.grain(p.post[0].grain, n) } }
+}
+
+fn quad(mut o: Outline, ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) { o.line(ax, ay, bx, by); o.line(bx, by, cx, cy); o.line(cx, cy, dx, dy); o.line(dx, dy, ax, ay) }
+
+/// Keeps what was drawn aside, to draw another scene and join them.
+fn Desk.swap(mut d: Desk) { if d.spare.w != d.cv.w { d.spare = Canvas.new(d.cv.w, d.cv.h) }; std.mem.swap(mut d.cv, mut d.spare) }
+fn Desk.under(mut d: Desk, k: f64) { let over = std.mem.replace(mut d.spare, Canvas.clear(0, 0)); d.cv.mix(over, k); d.spare = move over }
+
+/// What "post" asks for, on the finished picture.
+fn Desk.finish(mut d: Desk, p: Post, t: f64) {
+    let all = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
+    let k = p.bloom.at(t)
+    if k > 0.0 {
+        d.soft.take(d.cv, all, shrink_for(p.reach), p.floor * 255.0)
+        d.soft.blur(p.reach, [true, true, true, true])
+        d.cv.lay_soft(d.soft, all, k, .Screen, .None)
+    }
+    let s = p.split.at(t)
+    if s >= 0.3 { d.cv.split(s, mut d.row) }
+    if p.vignette > 0.0 {
+        if d.dark_of != p.vignette { d.dark = vignette_map(d.cv.w, d.cv.h, p.vignette); d.dark_of = p.vignette }
+        d.cv.vignette(d.dark.view_of())
+    }
+}

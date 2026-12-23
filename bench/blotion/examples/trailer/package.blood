@@ -1,0 +1,6 @@
+/// Five seconds of the Under the Keycaps trailer, as far as Blotion can take it.
+Package {
+    name: "trailer"
+    entry: "trailer.main"
+    deps: [Dep { name: "blotion" }, Dep { name: "motion" }, Dep { name: "ui", allow_ffi: true }]
+}

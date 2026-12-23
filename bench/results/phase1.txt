@@ -1,0 +1,20 @@
+== five seconds to MP4 (300 frames, 1080x1920, x264 slow crf 15)
+mp4 python original                median   34.306 s  (min 34.288, max 34.367)  peak    1146 MB
+mp4 python parallel                median    6.874 s  (min 6.803, max 7.046)  peak    2058 MB
+mp4 blood same algorithm           median    5.194 s  (min 5.157, max 5.270)  peak    1700 MB
+mp4 blotion (less work)            median    5.552 s  (min 5.490, max 5.791)  peak    1984 MB
+mp4 python parallel design         median    6.340 s  (min 5.691, max 6.414)  peak    1929 MB
+mp4 blood design                   median    4.021 s  (min 3.887, max 4.095)  peak    1684 MB
+encoder alone                      median    3.465 s  (min 3.441, max 3.772)  peak    1112 MB
+== drawing only, pixels thrown away
+draw python original               median   32.967 s  (min 32.765, max 33.593)  peak     119 MB
+draw python parallel               median    4.731 s  (min 4.672, max 4.769)  peak     929 MB
+draw blood same algorithm          median    2.270 s  (min 2.241, max 2.462)  peak     584 MB
+draw python parallel design        median    3.840 s  (min 3.669, max 3.973)  peak     902 MB
+draw blood design                  median    1.124 s  (min 1.111, max 1.137)  peak     566 MB
+== one loose frame to PNG, from a cold process
+still python                       median    0.326 s  (min 0.313, max 0.357)  peak      81 MB
+still blood same algorithm         median    0.101 s  (min 0.097, max 0.103)  peak      26 MB
+still blotion (1-frame mp4)        median    0.600 s  (min 0.582, max 0.765)  peak     189 MB
+still python design                median    0.264 s  (min 0.260, max 0.276)  peak      81 MB
+still blood design                 median    0.081 s  (min 0.072, max 0.085)  peak      26 MB

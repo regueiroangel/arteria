@@ -1,0 +1,399 @@
+namespace arteria
+
+/// Lines through points, one after the other. `ends[k]` is one past the last point of line `k`; `far` is how long the whole is at each point.
+pub struct Line { x: Vec<f64>, y: Vec<f64>, far: Vec<f64>, ends: Vec<u64>, shut: Vec<bool> }
+
+pub struct BadPath { at: u64, why: str }
+
+pub fn Line.new() -> Line { Line { x: [], y: [], far: [], ends: [], shut: [] } }
+pub fn Line.length(l: Line) -> f64 { if l.far.len() == 0 { 0.0 } else { l.far[l.far.len() - 1] } }
+
+fn Line.start(mut l: Line, x: f64, y: f64) { let d = l.length(); l.x.push(x); l.y.push(y); l.far.push(d); l.ends.push(l.x.len()); l.shut.push(false) }
+
+fn Line.to(mut l: Line, x: f64, y: f64) {
+    let n = l.x.len()
+    if n == 0 { l.start(x, y); return }
+    let dx = x - l.x[n - 1]
+    let dy = y - l.y[n - 1]
+    let d = std.f64.sqrt(dx * dx + dy * dy)
+    if d < 0.000001 { return }
+    l.x.push(x)
+    l.y.push(y)
+    l.far.push(l.far[n - 1] + d)
+    l.ends[l.ends.len() - 1] = n + 1
+}
+
+fn Line.cubic(mut l: Line, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
+    let n = l.x.len()
+    if n == 0 { return }
+    let x0 = l.x[n - 1]
+    let y0 = l.y[n - 1]
+    let long = std.f64.hypot(x1 - x0, y1 - y0) + std.f64.hypot(x2 - x1, y2 - y1) + std.f64.hypot(x - x2, y - y2)
+    let steps = std.num.max(8u64, std.num.min(96u64, (std.f64.sqrt(long) * 1.6).to_u64()))
+    for i in 1..=steps {
+        let t = i.to_f64() / steps.to_f64()
+        let r = 1.0 - t
+        let a = r * r * r
+        let b = 3.0 * r * r * t
+        let c = 3.0 * r * t * t
+        let d = t * t * t
+        l.to(a * x0 + b * x1 + c * x2 + d * x, a * y0 + b * y1 + c * y2 + d * y)
+    }
+}
+
+/// An SVG arc, from the last point.
+fn Line.arc(mut l: Line, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, x: f64, y: f64) {
+    let n = l.x.len()
+    if n == 0 { return }
+    let x0 = l.x[n - 1]
+    let y0 = l.y[n - 1]
+    let rx = std.f64.abs(rx0)
+    let ry = std.f64.abs(ry0)
+    if rx < 0.000001 || ry < 0.000001 { l.to(x, y); return }
+    let f = turn * std.f64.PI / 180.0
+    let cf = std.f64.cos(f)
+    let sf = std.f64.sin(f)
+    let dx = (x0 - x) / 2.0
+    let dy = (y0 - y) / 2.0
+    let px = cf * dx + sf * dy
+    let py = cf * dy - sf * dx
+    let big = px * px / (rx * rx) + py * py / (ry * ry)
+    if big > 1.0 { let k = std.f64.sqrt(big); rx *= k; ry *= k }
+    let below = rx * rx * py * py + ry * ry * px * px
+    if below <= 0.0 { return }
+    let q = std.f64.sqrt(std.f64.max(0.0, (rx * rx * ry * ry - below) / below)) * (if large == sweep { -1.0 } else { 1.0 })
+    let ccx = q * rx * py / ry
+    let ccy = 0.0 - q * ry * px / rx
+    let cx = cf * ccx - sf * ccy + (x0 + x) / 2.0
+    let cy = sf * ccx + cf * ccy + (y0 + y) / 2.0
+    let a0 = std.f64.atan2((py - ccy) / ry, (px - ccx) / rx)
+    let a1 = std.f64.atan2((0.0 - py - ccy) / ry, (0.0 - px - ccx) / rx)
+    let span = a1 - a0
+    if sweep && span < 0.0 { span += 2.0 * std.f64.PI }
+    if !sweep && span > 0.0 { span -= 2.0 * std.f64.PI }
+    let steps = std.num.max(6u64, std.num.min(160u64, (std.f64.sqrt(std.f64.max(rx, ry)) * 1.6 * std.f64.abs(span)).to_u64()))
+    for i in 1..=steps {
+        let a = a0 + span * i.to_f64() / steps.to_f64()
+        let ex = rx * std.f64.cos(a)
+        let ey = ry * std.f64.sin(a)
+        if i == steps { l.to(x, y) } else { l.to(cf * ex - sf * ey + cx, sf * ex + cf * ey + cy) }
+    }
+}
+
+fn Line.close(mut l: Line) {
+    let k = l.ends.len()
+    if k == 0 { return }
+    let a = if k > 1 { l.ends[k - 2] } else { 0 }
+    let x = l.x[a]
+    let y = l.y[a]
+    l.to(x, y)
+    l.shut[k - 1] = true
+}
+
+/// Reads the numbers and letters of an SVG path.
+struct Pen { s: str, at: u64 }
+
+fn Pen.skip(mut p: Pen) { while p.at < p.s.len() { let c = p.s.byte(p.at); if c == 32 || c == 44 || c == 10 || c == 13 || c == 9 { p.at += 1 } else { break } } }
+fn Pen.more(mut p: Pen) -> bool { p.skip(); if p.at >= p.s.len() { return false }; let c = p.s.byte(p.at); (c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46 }
+
+fn Pen.num(mut p: Pen) -> f64 fails { BadPath } {
+    p.skip()
+    let from = p.at
+    let n = p.s.len()
+    if p.at < n && (p.s.byte(p.at) == 45 || p.s.byte(p.at) == 43) { p.at += 1 }
+    let whole: f64 = 0.0
+    let part: f64 = 1.0
+    let any = false
+    let dot = false
+    while p.at < n {
+        let c = p.s.byte(p.at)
+        if c >= 48 && c <= 57 { any = true; if dot { part /= 10.0; whole += (c - 48).to_f64() * part } else { whole = whole * 10.0 + (c - 48).to_f64() } } else if c == 46 && !dot { dot = true } else { break }
+        p.at += 1
+    }
+    if !any { fail BadPath { at: from, why: "expected a number" } }
+    if p.at < n && (p.s.byte(p.at) == 101 || p.s.byte(p.at) == 69) {
+        p.at += 1
+        let down = p.at < n && p.s.byte(p.at) == 45
+        if p.at < n && (down || p.s.byte(p.at) == 43) { p.at += 1 }
+        let e: f64 = 0.0
+        while p.at < n && p.s.byte(p.at) >= 48 && p.s.byte(p.at) <= 57 { e = e * 10.0 + (p.s.byte(p.at) - 48).to_f64(); p.at += 1 }
+        whole *= std.f64.pow(10.0, if down { 0.0 - e } else { e })
+    }
+    if p.s.byte(from) == 45 { 0.0 - whole } else { whole }
+}
+
+fn Pen.flag(mut p: Pen) -> bool fails { BadPath } { p.skip(); if p.at < p.s.len() { let c = p.s.byte(p.at); if c == 48 || c == 49 { p.at += 1; return c == 49 } }; fail BadPath { at: p.at, why: "expected 0 or 1" } }
+
+/// An SVG path (M L H V C S Q T A Z, large letters or small) as straight pieces.
+pub fn read_path(s: str) -> Line fails { BadPath } {
+    let l = Line.new()
+    let p = Pen { s: s.clone(), at: 0 }
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let mx: f64 = 0.0
+    let my: f64 = 0.0
+    let hx: f64 = 0.0
+    let hy: f64 = 0.0
+    let last: u8 = 0
+    let open = false
+    loop () {
+        p.skip()
+        if p.at >= p.s.len() { break }
+        let c = p.s.byte(p.at)
+        if p.more() {
+            if last == 0 { fail BadPath { at: p.at, why: "a path starts with M" } }
+            c = if last == 77 { 76 } else if last == 109 { 108 } else { last }
+        } else { p.at += 1 }
+        let small = c >= 97
+        let k = if small { c - 32 } else { c }
+        let ox = if small { x } else { 0.0 }
+        let oy = if small { y } else { 0.0 }
+        if last == 0 && k != 77 { fail BadPath { at: 0, why: "a path starts with M" } }
+        if k != 77 && k != 90 && !open { l.start(x, y); open = true }
+        let kept = false
+        if k == 77 { x = ox + p.num()?; y = oy + p.num()?; mx = x; my = y; l.start(x, y); open = true }
+        else if k == 76 { x = ox + p.num()?; y = oy + p.num()?; l.to(x, y) }
+        else if k == 72 { x = ox + p.num()?; l.to(x, y) }
+        else if k == 86 { y = oy + p.num()?; l.to(x, y) }
+        else if k == 67 || k == 83 {
+            let ax = 2.0 * x - hx
+            let ay = 2.0 * y - hy
+            let smooth = last == 67 || last == 99 || last == 83 || last == 115
+            if k == 67 { ax = ox + p.num()?; ay = oy + p.num()? } else if !smooth { ax = x; ay = y }
+            hx = ox + p.num()?
+            hy = oy + p.num()?
+            x = ox + p.num()?
+            y = oy + p.num()?
+            l.cubic(ax, ay, hx, hy, x, y)
+            kept = true
+        } else if k == 81 || k == 84 {
+            let smooth = last == 81 || last == 113 || last == 84 || last == 116
+            let qx = if smooth { 2.0 * x - hx } else { x }
+            let qy = if smooth { 2.0 * y - hy } else { y }
+            if k == 81 { qx = ox + p.num()?; qy = oy + p.num()? }
+            let nx = ox + p.num()?
+            let ny = oy + p.num()?
+            l.cubic(x + (qx - x) * 2.0 / 3.0, y + (qy - y) * 2.0 / 3.0, nx + (qx - nx) * 2.0 / 3.0, ny + (qy - ny) * 2.0 / 3.0, nx, ny)
+            hx = qx; hy = qy; x = nx; y = ny
+            kept = true
+        } else if k == 65 {
+            let rx = p.num()?
+            let ry = p.num()?
+            let turn = p.num()?
+            let large = p.flag()?
+            let sweep = p.flag()?
+            x = ox + p.num()?
+            y = oy + p.num()?
+            l.arc(rx, ry, turn, large, sweep, x, y)
+        } else if k == 90 { l.close(); x = mx; y = my; open = false }
+        else { fail BadPath { at: p.at - 1, why: "unknown letter \"${p.s[p.at - 1..p.at]}\"; use M L H V C S Q T A Z" } }
+        if !kept { hx = x; hy = y }
+        last = c
+        continue()
+    }
+    if l.x.len() < 2 { fail BadPath { at: 0, why: "the path draws nothing" } }
+    l
+}
+
+/// Left, top, right, bottom.
+pub fn Line.bounds(l: Line) -> (f64, f64, f64, f64) {
+    let b = (1.0e18, 1.0e18, -1.0e18, -1.0e18)
+    for i in 0..l.x.len() { b = (std.f64.min(b.0, l.x[i]), std.f64.min(b.1, l.y[i]), std.f64.max(b.2, l.x[i]), std.f64.max(b.3, l.y[i])) }
+    b
+}
+
+/// Which contour a point belongs to.
+fn Line.first(l: Line, k: u64) -> u64 { if k == 0 { 0 } else { l.ends[k - 1] } }
+
+/// Where `s` along the line is, and which way it goes there, in degrees.
+pub fn Line.at(l: Line, s: f64) -> (f64, f64, f64) {
+    let n = l.x.len()
+    if n == 0 { return (0.0, 0.0, 0.0) }
+    if n == 1 { return (l.x[0], l.y[0], 0.0) }
+    let lo: u64 = 0
+    let hi = n - 1
+    while lo + 1 < hi { let m = (lo + hi) / 2; if l.far[m] <= s { lo = m } else { hi = m } }
+    // Two points in the same place are where one contour ends and the next begins.
+    while hi + 1 < n && l.far[hi] == l.far[lo] { hi += 1; lo += 1 }
+    let d = l.far[hi] - l.far[lo]
+    // Before the start and past the end it goes straight on.
+    let t = if d <= 0.0 { 0.0 } else { (s - l.far[lo]) / d }
+    let dx = l.x[hi] - l.x[lo]
+    let dy = l.y[hi] - l.y[lo]
+    (l.x[lo] + dx * t, l.y[lo] + dy * t, std.f64.atan2(dy, dx) * 180.0 / std.f64.PI)
+}
+
+/// The piece from `a` to `b`, in lengths along the line.
+pub fn Line.cut(l: Line, a: f64, b: f64, mut out: Line) {
+    if b <= a { return }
+    for k in 0..l.ends.len() {
+        let from = l.first(k)
+        let to = l.ends[k]
+        if to < from + 2 || l.far[to - 1] <= a || l.far[from] >= b { continue }
+        if a <= l.far[from] && b >= l.far[to - 1] { out.start(l.x[from], l.y[from]); for i in from + 1..to { out.to(l.x[i], l.y[i]) }; out.shut[out.shut.len() - 1] = l.shut[k]; continue }
+        let going = false
+        for i in from..to - 1 {
+            let s0 = l.far[i]
+            let s1 = l.far[i + 1]
+            if s1 <= a || s0 >= b { continue }
+            let d = s1 - s0
+            let t0 = std.f64.max(0.0, (a - s0) / d)
+            let t1 = std.f64.min(1.0, (b - s0) / d)
+            if !going { out.start(l.x[i] + (l.x[i + 1] - l.x[i]) * t0, l.y[i] + (l.y[i + 1] - l.y[i]) * t0); going = true }
+            out.to(l.x[i] + (l.x[i + 1] - l.x[i]) * t1, l.y[i] + (l.y[i + 1] - l.y[i]) * t1)
+        }
+    }
+}
+
+/// Contour `k` as `n` points at even distances.
+fn Line.even(l: Line, k: u64, n: u64, mut x: Vec<f64>, mut y: Vec<f64>) {
+    let from = l.first(k)
+    let to = l.ends[k]
+    let a = l.far[from]
+    let long = l.far[to - 1] - a
+    let i = from
+    for q in 0..n {
+        let s = a + long * q.to_f64() / (n - 1).to_f64()
+        while i + 2 < to && l.far[i + 1] < s { i += 1 }
+        let j = std.num.min(i + 1, to - 1)
+        let d = l.far[j] - l.far[i]
+        let t = if d <= 0.0 { 0.0 } else { std.f64.max(0.0, std.f64.min(1.0, (s - l.far[i]) / d)) }
+        x.push(l.x[i] + (l.x[j] - l.x[i]) * t)
+        y.push(l.y[i] + (l.y[j] - l.y[i]) * t)
+    }
+}
+
+/// Between two shapes: 0 is `a`, 1 is `b`. Contours pair up in order; one too many shrinks to a point.
+pub fn morph(a: Line, b: Line, t: f64) -> Line {
+    if t <= 0.0 { return a.clone() }
+    if t >= 1.0 { return b.clone() }
+    let out = Line.new()
+    let na = a.ends.len()
+    let nb = b.ends.len()
+    let n: u64 = 180
+    for k in 0..std.num.max(na, nb) {
+        let ax: Vec<f64> = []
+        let ay: Vec<f64> = []
+        let bx: Vec<f64> = []
+        let by: Vec<f64> = []
+        if k < na { a.even(k, n, mut ax, mut ay) }
+        if k < nb { b.even(k, n, mut bx, mut by) }
+        if k >= na { let (cx, cy) = middle(bx, by); for _ in 0..n { ax.push(cx); ay.push(cy) } }
+        if k >= nb { let (cx, cy) = middle(ax, ay); for _ in 0..n { bx.push(cx); by.push(cy) } }
+        let shut = if k < na { a.shut[k] } else { b.shut[k] }
+        for i in 0..n { let x = ax[i] + (bx[i] - ax[i]) * t; let y = ay[i] + (by[i] - ay[i]) * t; if i == 0 { out.start(x, y) } else { out.to(x, y) } }
+        out.shut[out.shut.len() - 1] = shut
+    }
+    out
+}
+
+fn middle(x: Vec<f64>, y: Vec<f64>) -> (f64, f64) { let a = 0.0; let b = 0.0; for i in 0..x.len() { a += x[i]; b += y[i] }; let n = std.num.max(1u64, x.len()).to_f64(); (a / n, b / n) }
+
+/// The area inside, every contour closed.
+pub fn Line.inside(l: Line, mut o: Outline) {
+    for k in 0..l.ends.len() {
+        let from = l.first(k)
+        let to = l.ends[k]
+        if to < from + 3 { continue }
+        for i in from..to - 1 { o.line(l.x[i], l.y[i], l.x[i + 1], l.y[i + 1]) }
+        o.line(l.x[to - 1], l.y[to - 1], l.x[from], l.y[from])
+    }
+}
+
+/// Adds a small shape, always the same way round, so that shapes on top of each other join instead of cutting holes.
+fn tri(mut o: Outline, ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) {
+    let s = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if s > 0.0 { o.line(ax, ay, bx, by); o.line(bx, by, cx, cy); o.line(cx, cy, ax, ay) } else if s < 0.0 { o.line(ax, ay, cx, cy); o.line(cx, cy, bx, by); o.line(bx, by, ax, ay) }
+}
+
+fn disc(mut o: Outline, x: f64, y: f64, r: f64, n: u64) {
+    let px = x + r
+    let py = y
+    for i in 1..=n { let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64(); let qx = x + r * std.f64.cos(a); let qy = y + r * std.f64.sin(a); o.line(px, py, qx, qy); px = qx; py = qy }
+}
+
+/// The line as a band `wide` across. `tail` is how much of its width is left at the start, `head` at the end: 1 keeps it whole.
+/// `scale` is how much it will be enlarged, to know how round the corners must be.
+pub fn Line.band(l: Line, wide: f64, round: bool, tail: f64, head: f64, scale: f64, mut o: Outline) {
+    let long = std.f64.max(0.000001, l.length())
+    let from0 = if l.far.len() == 0 { 0.0 } else { l.far[0] }
+    let half = wide / 2.0
+    let fan = std.num.max(8u64, std.num.min(48u64, (std.f64.sqrt(half * scale) * 5.0).to_u64()))
+    for k in 0..l.ends.len() {
+        let from = l.first(k)
+        let to = l.ends[k]
+        if to < from + 2 { continue }
+        let lx = 0.0
+        let ly = 0.0
+        for i in from..to - 1 {
+            let dx = l.x[i + 1] - l.x[i]
+            let dy = l.y[i + 1] - l.y[i]
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            if d <= 0.0 { continue }
+            let ux = 0.0 - dy / d
+            let uy = dx / d
+            let t0 = (l.far[i] - from0) / long
+            let t1 = (l.far[i + 1] - from0) / long
+            let r0 = half * (tail + (head - tail) * t0)
+            let r1 = half * (tail + (head - tail) * t1)
+            let ax = l.x[i]
+            let ay = l.y[i]
+            let bx = l.x[i + 1]
+            let by = l.y[i + 1]
+            // From the left side round to the right side: the same turn as `tri` gives.
+            o.line(ax - ux * r0, ay - uy * r0, bx - ux * r1, by - uy * r1)
+            o.line(bx - ux * r1, by - uy * r1, bx + ux * r1, by + uy * r1)
+            o.line(bx + ux * r1, by + uy * r1, ax + ux * r0, ay + uy * r0)
+            o.line(ax + ux * r0, ay + uy * r0, ax - ux * r0, ay - uy * r0)
+            if i > from {
+                let turn = lx * uy - ly * ux
+                let same = lx * ux + ly * uy
+                if same > 0.94 { let s = if turn > 0.0 { -1.0 } else { 1.0 }; tri(mut o, ax, ay, ax + lx * r0 * s, ay + ly * r0 * s, ax + ux * r0 * s, ay + uy * r0 * s) } else { disc(mut o, ax, ay, r0, fan) }
+            }
+            lx = ux
+            ly = uy
+        }
+        if l.shut[k] { disc(mut o, l.x[from], l.y[from], half * tail, fan) } else if round {
+            if tail > 0.0 { disc(mut o, l.x[from], l.y[from], half * tail, fan) }
+            let e = (l.far[to - 1] - from0) / long
+            disc(mut o, l.x[to - 1], l.y[to - 1], half * (tail + (head - tail) * e), fan)
+        }
+    }
+}
+
+/// Only every other piece: `on` drawn, `off` left out, moved along by `shift`.
+pub fn Line.dashes(l: Line, on: f64, off: f64, shift: f64) -> Line {
+    let out = Line.new()
+    let step = on + off
+    if step <= 0.0 || on <= 0.0 { return out }
+    let s = 0.0 - (shift - std.f64.floor(shift / step) * step)
+    let long = l.length()
+    while s < long { l.cut(std.f64.max(0.0, s), std.f64.min(long, s + on), mut out); s += step }
+    out
+}
+
+/// Measures the line by how far across it is.
+pub fn Line.across(mut l: Line) { for i in 0..l.x.len() { l.far[i] = l.x[i] - l.x[0] } }
+
+/// Numbers as a line: the first at x 0, the last at `w`; `lo` at the bottom of `h`, `hi` at the top.
+pub fn plot(v: Vec<f64>, w: f64, h: f64, lo: f64, hi: f64) -> Line {
+    let l = Line.new()
+    let n = v.len()
+    let span = std.f64.max(0.000001, hi - lo)
+    for i in 0..n {
+        let x = if n < 2 { 0.0 } else { w * i.to_f64() / (n - 1).to_f64() }
+        let y = h - h * std.f64.max(0.0, std.f64.min(1.0, (v[i] - lo) / span))
+        if i == 0 { l.start(x, y) } else { l.to(x, y) }
+    }
+    l
+}
+
+/// The same line moved and stretched.
+pub fn Line.fit(l: Line, x: f64, y: f64, sx: f64, sy: f64) -> Line {
+    let out = Line.new()
+    for k in 0..l.ends.len() {
+        for i in l.first(k)..l.ends[k] { let px = (l.x[i] - x) * sx; let py = (l.y[i] - y) * sy; if i == l.first(k) { out.start(px, py) } else { out.to(px, py) } }
+        out.shut[out.shut.len() - 1] = l.shut[k]
+    }
+    out
+}

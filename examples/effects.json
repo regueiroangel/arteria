@@ -1,0 +1,40 @@
+{
+  "//": "One effect in each scene, each as short as it can be. Copy the scene you need.",
+  "size": [1920, 1080], "fps": 60, "background": "paper", "motionBlur": 0.5,
+  "colors": { "paper": "#f4ebdf", "ink": "#140a0c", "red": "#e3142b" },
+  "data": { "visits": [3, 5, 4, 8, 7, 11, 10, 15, 14, 21, 19, 28] },
+  "styles": { "name": { "type": "text", "font": "flex", "weight": 700, "size": 60, "anchor": "left", "x": 110, "y": 950, "color": "ink", "enter": { "type": "up", "duration": 0.35 } } },
+  "scenes": [
+    { "id": "letters", "duration": 2, "layers": [
+      { "type": "text", "font": "flex", "text": "Weight", "size": 420, "y": 480, "color": "ink", "weight": 200, "width": 80, "letters": { "stagger": 0.08, "animate": { "weight": { "keys": [[0, 0], [0.5, 700, "in-out-sine"], [1, 0, "in-out-sine"]], "loop": "repeat" }, "width": { "keys": [[0, 0], [0.5, 30, "in-out-sine"], [1, 0, "in-out-sine"]], "loop": "repeat" } } } },
+      { "style": "name", "text": "letters: each one by itself" }
+    ] },
+    { "id": "depth", "duration": 2, "background": "red", "transition": { "type": "slant-left", "duration": 0.6 }, "camera": { "animate": { "x": [[0, -260], [2, 260, "in-out-sine"]], "rotateY": [[0, 10], [2, -10, "in-out-sine"]] } }, "layers": [
+      { "type": "text", "font": "flex", "weight": 900, "text": "Depth", "size": 460, "y": 480, "color": "paper", "rotateX": -12, "extrude": { "depth": 180, "color": "#7d0a18" }, "animate": { "rotateY": [[0, -40], [2, 24, "out-cubic"]] } },
+      { "style": "name", "text": "camera, extrude, rotateY", "color": "paper" }
+    ] },
+    { "id": "line", "duration": 2.5, "transition": { "type": "push-up", "duration": 0.5 }, "layers": [
+      { "type": "path", "plot": { "data": "visits", "w": 1700, "h": 560, "min": 0 }, "anchor": "bottom-left", "x": 110, "y": 800, "stroke": "red", "strokeWidth": 14, "tip": 44, "animate": { "trimEnd": [[0.4, 0], [1.5, 1, "in-out-cubic"]] } },
+      { "type": "text", "font": "flex", "weight": 900, "text": "{value} visits", "size": 150, "anchor": "left", "x": 110, "y": 190, "color": "ink", "animate": { "value": [[0.4, 3], [1.5, 28, "in-out-cubic"]] } },
+      { "style": "name", "text": "plot, trimEnd, tip" }
+    ] },
+    { "id": "morph", "duration": 2, "background": "ink", "transition": { "type": "iris", "duration": 0.6 }, "layers": [
+      { "type": "path", "d": "M-26 -150 H26 V20 H96 L0 130 L-96 20 H-26 Z", "to": "M-120 0 L-86 -34 L-40 12 L86 -114 L120 -80 L-40 80 Z", "x": 960, "y": 470, "scale": 2, "fill": "paper", "animate": { "morph": [[0.8, 0], [1.2, 1, "out-back"]] } },
+      { "type": "rect", "y": 470, "w": 640, "h": 640, "radius": 320, "stroke": "red", "strokeWidth": 10, "repeat": { "count": 4, "scale": 0.12, "opacity": -0.22, "delay": 0.06 }, "enter": { "type": "pop", "duration": 0.5 } },
+      { "style": "name", "text": "morph, repeat", "color": "paper" }
+    ] },
+    { "id": "mask", "duration": 2, "transition": { "type": "blinds-left", "duration": 0.6 }, "layers": [
+      { "type": "image", "src": "cells.jpg", "w": 1920, "h": 1080, "mask": { "type": "text", "font": "flex", "weight": 900, "text": "Mask", "size": 620, "y": 480, "animate": { "scale": [[0.2, 9], [0.9, 1, "out-expo"]] } } },
+      { "style": "name", "text": "mask: a picture inside a word" }
+    ] },
+    { "id": "dots", "duration": 2.5, "background": "ink", "transition": { "type": "fade", "duration": 0.3 }, "layers": [
+      { "type": "particles", "form": { "text": "Dots", "font": "flex", "weight": 900, "size": 560 }, "x": 960, "y": 480, "count": 3000, "size": [12, 20], "colors": ["red", "red", "paper"], "spread": [1900, 1060], "swirl": 0.5, "animate": { "progress": [[0, 0], [1.4, 1, "in-out-sine"]] } },
+      { "style": "name", "text": "particles into a form", "color": "paper" }
+    ] },
+    { "id": "light", "duration": 2, "background": "ink", "transition": { "type": "fade", "duration": 0.3 }, "post": { "bloom": 0.5, "vignette": 0.25 }, "layers": [
+      { "type": "path", "d": "M200 480 C500 100 800 860 960 480 S1420 100 1720 480", "stroke": "red", "strokeWidth": 16, "taper": [0, 1], "glow": { "strength": 1, "radius": 40 }, "animate": { "trimEnd": [[0, 0], [1.2, 1, "in-out-cubic"]] } },
+      { "type": "rect", "w": 60, "h": 60, "radius": 30, "fill": "paper", "follow": "M200 480 C500 100 800 860 960 480 S1420 100 1720 480", "animate": { "progress": [[0, 0], [1.2, 1, "in-out-cubic"]] } },
+      { "style": "name", "text": "glow, bloom, follow, taper", "color": "paper" }
+    ] }
+  ]
+}

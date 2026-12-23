@@ -1,0 +1,162 @@
+namespace arteria
+
+@derive(Copy, Eq)
+pub enum Curve { Linear, Hold, Quad, Cubic, Quart, Expo, Sine, Back, Circ, Elastic, Spring { stiff: f64, damp: f64 }, Bounce, Bezier { x1: f64, y1: f64, x2: f64, y2: f64 } }
+
+@derive(Copy, Eq)
+pub enum Side { In, Out, InOut }
+
+@derive(Copy, Eq)
+pub struct Ease { curve: Curve, side: Side }
+
+pub const EASES: [str; 32] = ["linear", "hold", "in-quad", "out-quad", "in-out-quad", "in-cubic", "out-cubic", "in-out-cubic", "in-quart", "out-quart", "in-out-quart", "in-expo", "out-expo", "in-out-expo", "in-sine", "out-sine", "in-out-sine", "in-back", "out-back", "in-out-back", "in-circ", "out-circ", "in-out-circ", "in-elastic", "out-elastic", "in-out-elastic", "spring", "spring-soft", "spring-loose", "bounce", "ease", "ease-in-out"]
+
+pub fn ease_named(s: str) -> Option<Ease> {
+    if s == "linear" { return .Some(Ease { curve: .Linear, side: .In }) }
+    if s == "hold" { return .Some(Ease { curve: .Hold, side: .In }) }
+    if s == "spring" { return .Some(Ease { curve: .Spring { stiff: 11.0, damp: 6.5 }, side: .In }) }
+    if s == "spring-soft" { return .Some(Ease { curve: .Spring { stiff: 7.0, damp: 7.5 }, side: .In }) }
+    if s == "spring-loose" { return .Some(Ease { curve: .Spring { stiff: 20.0, damp: 4.5 }, side: .In }) }
+    if s == "bounce" { return .Some(Ease { curve: .Bounce, side: .In }) }
+    if s == "ease" { return .Some(Ease { curve: .Bezier { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0 }, side: .In }) }
+    if s == "ease-in-out" { return .Some(Ease { curve: .Bezier { x1: 0.42, y1: 0.0, x2: 0.58, y2: 1.0 }, side: .In }) }
+    let (side, rest) = if s.starts_with("in-out-") { (Side.InOut, s[7..s.len()].clone()) } else if s.starts_with("in-") { (Side.In, s[3..s.len()].clone()) } else if s.starts_with("out-") { (Side.Out, s[4..s.len()].clone()) } else { return .None }
+    let curve = if rest == "quad" { Curve.Quad } else if rest == "cubic" { Curve.Cubic } else if rest == "quart" { Curve.Quart } else if rest == "expo" { Curve.Expo } else if rest == "sine" { Curve.Sine } else if rest == "back" { Curve.Back } else if rest == "circ" { Curve.Circ } else if rest == "elastic" { Curve.Elastic } else { return .None }
+    .Some(Ease { curve, side })
+}
+
+fn ease_in(c: Curve, t: f64) -> f64 {
+    match c {
+        .Quad => t * t
+        .Cubic => t * t * t
+        .Quart => t * t * t * t
+        .Expo => if t <= 0.0 { 0.0 } else { std.f64.pow(2.0, 10.0 * t - 10.0) }
+        .Sine => 1.0 - std.f64.cos(t * std.f64.PI / 2.0)
+        .Back => 2.70158 * t * t * t - 1.70158 * t * t
+        .Circ => 1.0 - std.f64.sqrt(std.f64.max(0.0, 1.0 - t * t))
+        .Elastic => if t <= 0.0 { 0.0 } else if t >= 1.0 { 1.0 } else { 0.0 - std.f64.pow(2.0, 10.0 * t - 10.0) * std.f64.sin((t * 10.0 - 10.75) * 2.0 * std.f64.PI / 3.0) }
+        _ => t
+    }
+}
+
+fn bounce(t: f64) -> f64 {
+    let n = 7.5625
+    let d = 2.75
+    if t < 1.0 / d { n * t * t } else if t < 2.0 / d { let u = t - 1.5 / d; n * u * u + 0.75 } else if t < 2.5 / d { let u = t - 2.25 / d; n * u * u + 0.9375 } else { let u = t - 2.625 / d; n * u * u + 0.984375 }
+}
+
+/// One axis of a CSS cubic-bezier.
+fn bez(a: f64, b: f64, s: f64) -> f64 { let r = 1.0 - s; 3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s }
+
+/// The curve's value at `t` in 0..1. Back and spring go past 1 on the way.
+pub fn Ease.at(e: Ease, t: f64) -> f64 {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    match e.curve {
+        .Linear => return t
+        .Hold => return 0.0
+        .Bounce => return bounce(t)
+        .Spring { stiff, damp } => return 1.0 - std.f64.exp(0.0 - damp * t) * std.f64.cos(stiff * t) * (1.0 - t * t * t)
+        .Bezier { x1, y1, x2, y2 } => {
+            let lo = 0.0
+            let hi = 1.0
+            for _ in 0..40u64 { let m = (lo + hi) / 2.0; if bez(x1, x2, m) < t { lo = m } else { hi = m } }
+            return bez(y1, y2, (lo + hi) / 2.0)
+        }
+        _ => {}
+    }
+    match e.side {
+        .In => ease_in(e.curve, t)
+        .Out => 1.0 - ease_in(e.curve, 1.0 - t)
+        .InOut => if t < 0.5 { ease_in(e.curve, t * 2.0) / 2.0 } else { 1.0 - ease_in(e.curve, 2.0 - t * 2.0) / 2.0 }
+    }
+}
+
+/// A keyframe. Its curve shapes the way here from the key before.
+@derive(Copy)
+pub struct Key { t: f64, v: f64, ease: Ease }
+
+/// What happens after the last key: it stays, starts again, or goes back and forth.
+@derive(Copy, Eq)
+pub enum Lap { Once, Again, Back }
+
+/// A property over time. `shake` adds a smooth wander of up to that much, `per` times a second.
+pub struct Track { keys: Vec<Key>, lap: Lap, shake: f64, per: f64, seed: f64 }
+
+pub fn Track.still(v: f64) -> Track { Track { keys: [Key { t: 0.0, v, ease: Ease { curve: .Linear, side: .In } }], lap: .Once, shake: 0.0, per: 0.0, seed: 0.0 } }
+
+fn wobble(i: f64, seed: f64) -> f64 { let q = std.f64.sin(i * 127.1 + seed * 311.7) * 43758.5453; (q - std.f64.floor(q)) * 2.0 - 1.0 }
+
+/// Smooth noise from -1 to 1.
+fn wander(t: f64, seed: f64) -> f64 {
+    let i = std.f64.floor(t)
+    let f = t - i
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0)
+    let a = wobble(i, seed)
+    a + (wobble(i + 1.0, seed) - a) * u
+}
+
+pub fn Track.at(k: Track, t0: f64) -> f64 {
+    let n = k.keys.len()
+    if n == 0 { return 0.0 }
+    let t = t0
+    if k.lap != .Once && n > 1 {
+        let a = k.keys[0].t
+        let long = k.keys[n - 1].t - a
+        if t > a && long > 0.0 {
+            let turns = (t - a) / long
+            let whole = std.f64.floor(turns)
+            let part = turns - whole
+            t = a + long * (if k.lap == .Back && whole.to_i64() % 2 == 1 { 1.0 - part } else { part })
+        }
+    }
+    let v = k.between(t)
+    if k.shake != 0.0 { v += k.shake * (wander(t0 * k.per, k.seed) + 0.5 * wander(t0 * k.per * 2.13 + 7.0, k.seed + 3.0)) / 1.5 }
+    v
+}
+
+fn Track.between(k: Track, t: f64) -> f64 {
+    let n = k.keys.len()
+    if n == 1 || t <= k.keys[0].t { return k.keys[0].v }
+    for i in 1..n {
+        let b = k.keys[i]
+        if t < b.t { let a = k.keys[i - 1]; return a.v + (b.v - a.v) * b.ease.at((t - a.t) / (b.t - a.t)) }
+    }
+    k.keys[n - 1].v
+}
+
+/// Whether it ever changes.
+pub fn Track.moves(k: Track) -> bool { k.keys.len() > 1 || k.shake != 0.0 }
+/// Whether it is this number and stays so.
+pub fn Track.is(k: Track, v: f64) -> bool { k.keys.len() == 1 && k.shake == 0.0 && k.keys[0].v == v }
+
+/// The same a little later, `by` higher.
+pub fn Track.shifted(k: Track, later: f64, by: f64) -> Track {
+    let r = k.clone()
+    for i in 0..r.keys.len() { r.keys[i].t += later; r.keys[i].v += by }
+    r.seed += by * 0.37 + later * 1.7
+    r
+}
+
+/// The largest value it has at a key. Curves that overshoot go a little past it.
+pub fn Track.most(k: Track) -> f64 { let m = k.keys[0].v; for q in k.keys { m = std.f64.max(m, q.v) }; m + k.shake }
+
+/// A colour over time.
+@derive(Copy)
+pub struct Hue { t: f64, c: Rgba, ease: Ease }
+
+pub fn hue_at(k: Vec<Hue>, t: f64) -> Rgba {
+    let n = k.len()
+    if n == 1 || t <= k[0].t { return k[0].c }
+    for i in 1..n {
+        let b = k[i]
+        if t < b.t { let a = k[i - 1]; return a.c.toward(b.c, b.ease.at((t - a.t) / (b.t - a.t))) }
+    }
+    k[n - 1].c
+}
+
+pub fn Rgba.toward(a: Rgba, b: Rgba, k: f64) -> Rgba {
+    let f = { let q = std.f64.max(0.0, std.f64.min(1.0, k)); q }
+    Rgba { r: tween8(a.r, b.r, f), g: tween8(a.g, b.g, f), b: tween8(a.b, b.b, f), a: tween8(a.a, b.a, f) }
+}
+fn tween8(a: u8, b: u8, k: f64) -> u8 { (a.to_f64() + (b.to_f64() - a.to_f64()) * k + 0.5).to_u8() }

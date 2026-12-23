@@ -1,0 +1,88 @@
+namespace trailer
+
+const BASE: f64 = 1.6875
+const NONE: u64 = 1_000_000
+
+@derive(Copy)
+struct Cut { from: u64, n: u64, src: u64, f0: u64, scale: f64, cx: f64, cy: f64, hit: u64, hit2: u64, word: u64, word_at: u64, fade_in: u64 }
+
+fn cuts() -> [Cut; 4] {
+    [
+        Cut { from: 0, n: 120, src: 1, f0: 60, scale: BASE, cx: 320.0, cy: 180.0, hit: 30, hit2: NONE, word: 0, word_at: 30, fade_in: 10 },
+        Cut { from: 120, n: 120, src: 2, f0: 0, scale: BASE, cx: 320.0, cy: 180.0, hit: 0, hit2: 60, word: 1, word_at: 0, fade_in: 0 },
+        Cut { from: 240, n: 30, src: 4, f0: 55, scale: 3.0, cx: 507.0, cy: 286.0, hit: 0, hit2: NONE, word: NONE, word_at: 0, fade_in: 0 },
+        Cut { from: 270, n: 30, src: 1, f0: 235, scale: 3.0, cx: 507.0, cy: 286.0, hit: 0, hit2: NONE, word: NONE, word_at: 0, fade_in: 0 },
+    ]
+}
+
+fn reel(dir: str) -> blotion.Reel {
+    blotion.Reel { w: 1080, h: 1920, fps: 60, segments: [blotion.Segment { from: c.from, to: c.from + c.n, clip: .Some(blotion.Source { path: "$dir/g${c.src}.avi", start: c.f0.to_f64() / 60.0, w: 1280, h: 720 }) } for c in cuts()] }
+}
+
+fn at_most(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+fn draw(mut f: blotion.Frame, src: [u8], line: Option<blotion.Stamp>, n: u64, mut s: blotion.Scratch) {
+    let all = cuts()
+    let k: u64 = 0
+    while n >= all[k].from + all[k].n { k += 1 }
+    let c = all[k]
+    let i = n - c.from
+    let pz = 0.0
+    let sx = 0.0
+    let sy = 0.0
+    let fl = 0.0
+    for h in [c.hit, c.hit2] {
+        if i < h { continue }
+        let d = (i - h).to_f64()
+        pz += 0.11 * std.f64.exp(0.0 - d / 5.0)
+        if d < 12.0 { let a = 5.0 * (1.0 - d / 12.0); sx += blotion.round(std.f64.sin(d * 2.9) * a).to_f64(); sy += blotion.round(std.f64.cos(d * 3.7) * a).to_f64() }
+        if d < 3.0 { fl = 0.28 * (1.0 - d / 3.0) }
+    }
+    let sc = c.scale * (1.0 + pz)
+    let x0 = at_most(c.cx - 540.0 / sc + sx / 2.0, 0.0, 640.0 - 1080.0 / sc)
+    let y0 = at_most(c.cy - 304.0 / sc + sy / 2.0, 0.0, 360.0 - 607.5 / sc)
+    // No blur, bloom or vignette in Blotion: the background is the flat ink the blur nearly fades to.
+    f.clear(blotion.ink(0x19141f))
+    f.clip(src, 1280, 720, blotion.Place { x: 0.0 - x0 * sc, y: 636.0 - y0 * sc, w: 640.0 * sc, h: 360.0 * sc }, blotion.Box { x: 0, y: 636, w: 1080, h: 608 }, 0.0, mut s)
+    let whole = blotion.Box { x: 0, y: 0, w: 1080, h: 1920 }
+    if fl > 0.0 { f.rect(whole, 0.0, blotion.ink(0xfff8e2), fl) }
+    if c.word != NONE && i >= c.word_at { if line is .Some(l) {
+        // An outline by hand: the word in ink around itself, then in white.
+        let q: u64 = 12
+        let x = (1080 - l.w) / 4 * 2
+        for dy in 0..4u64 { for dx in 0..3u64 { f.stamp(l, x + dx * q - q, 270 + dy * q - q, 0.0, blotion.ink(0x181425)) } }
+        f.stamp(l, x, 270, 0.0, blotion.ink(0xfffaeb))
+    } }
+    if i < c.fade_in { f.rect(whole, 0.0, blotion.ink(0x000000), 1.0 - i.to_f64() / c.fade_in.to_f64()) }
+}
+
+struct Usage { why: str }
+
+fn run() needs { ui.WindowHost, std.sys.Env, std.sys.Stdio } fails { Usage, blotion.Refused, blotion.NoType, std.sys.IoError, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    if a.len() < 3 { fail Usage { why: "usage: trailer info FONT DIR | trailer draw FROM TO FONT DIR" } }
+    let r = reel(a[a.len() - 1])
+    if a[0] == "info" { std.sys.Stdio.write_out(r.describe())?; return }
+    let from = std.num.parse_u64(a[1])?
+    let to = std.num.parse_u64(a[2])?
+    let line: Option<blotion.Stamp> = .None
+    if from < 240 {
+        let type = blotion.Setter.open(1060, 160)?
+        type.font(0, a[3])?
+        let w = if from < 120 { "UNA TECLA." } else { "UN TECLADO." }
+        line = .Some(type.set(w, 160, 0.0, blotion.Font { slot: 0, size: if from < 120 { 240.0 } else { 224.0 }, tracking: 0.0 })?)
+        type.close()
+    }
+    r.pump(from, to) { mut f, src, n, mut s => draw(mut f, src, line, n, mut s) }?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { ui.WindowHost } {
+        try { run()?; 0 } catch {
+            Usage { why } => { std.sys.Stdio.eprintln(why); 2 }
+            blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 2 }
+            blotion.NoType { why } => { std.sys.Stdio.eprintln(why); 3 }
+            _ => { std.sys.Stdio.eprintln("input or output failed"); 4 }
+        }
+    }
+}

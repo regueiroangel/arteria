@@ -1,0 +1,272 @@
+namespace arteria
+
+/// x' = (a x + c y + e) / w,  y' = (b x + d y + f) / w,  w = g x + h y + i. Flat drawing has g = h = 0 and i = 1.
+@derive(Copy)
+pub struct Affine { a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64 }
+
+/// Nothing closer to the eye than this is drawn, as a part of the eye's distance.
+const NEAR: f64 = 0.03
+
+pub fn Affine.six(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Affine { Affine { a, b, c, d, e, f, g: 0.0, h: 0.0, i: 1.0 } }
+pub fn Affine.id() -> Affine { Affine.six(1.0, 0.0, 0.0, 1.0, 0.0, 0.0) }
+pub fn Affine.move_by(x: f64, y: f64) -> Affine { Affine.six(1.0, 0.0, 0.0, 1.0, x, y) }
+pub fn Affine.scale(x: f64, y: f64) -> Affine { Affine.six(x, 0.0, 0.0, y, 0.0, 0.0) }
+pub fn Affine.turn(degrees: f64) -> Affine {
+    if degrees == 0.0 { return Affine.id() }
+    let r = degrees * std.f64.PI / 180.0
+    let s = std.f64.sin(r)
+    let c = std.f64.cos(r)
+    Affine.six(c, s, 0.0 - s, c, 0.0, 0.0)
+}
+
+/// Whether far things look smaller through it.
+pub fn Affine.deep(m: Affine) -> bool { m.g != 0.0 || m.h != 0.0 || m.i != 1.0 }
+
+/// `m` after `n`: first `n`, then `m`.
+pub fn Affine.on(m: Affine, n: Affine) -> Affine {
+    let r = Affine {
+        a: m.a * n.a + m.c * n.b, b: m.b * n.a + m.d * n.b,
+        c: m.a * n.c + m.c * n.d, d: m.b * n.c + m.d * n.d,
+        e: m.a * n.e + m.c * n.f + m.e * n.i, f: m.b * n.e + m.d * n.f + m.f * n.i,
+        g: 0.0, h: 0.0, i: 1.0,
+    }
+    if !m.deep() && !n.deep() { return r }
+    r.a += m.e * n.g; r.b += m.f * n.g
+    r.c += m.e * n.h; r.d += m.f * n.h
+    r.g = m.g * n.a + m.h * n.b + m.i * n.g
+    r.h = m.g * n.c + m.h * n.d + m.i * n.h
+    r.i = m.g * n.e + m.h * n.f + m.i * n.i
+    r
+}
+
+/// How far a point is, 1 at the plane of the frame, never nearer than NEAR.
+@inline
+pub fn Affine.w(m: Affine, x: f64, y: f64) -> f64 { std.f64.max(NEAR, m.g * x + m.h * y + m.i) }
+@inline
+pub fn Affine.x(m: Affine, x: f64, y: f64) -> f64 { let q = m.a * x + m.c * y + m.e; if m.deep() { q / m.w(x, y) } else { q } }
+@inline
+pub fn Affine.y(m: Affine, x: f64, y: f64) -> f64 { let q = m.b * x + m.d * y + m.f; if m.deep() { q / m.w(x, y) } else { q } }
+
+/// Above 0 when the front can be seen.
+pub fn Affine.det(m: Affine) -> f64 { if !m.deep() { return m.a * m.d - m.b * m.c }; m.a * (m.d * m.i - m.f * m.h) - m.c * (m.b * m.i - m.f * m.g) + m.e * (m.b * m.h - m.d * m.g) }
+pub fn Affine.inverse(m: Affine) -> Affine {
+    let q = 1.0 / m.det()
+    if !m.deep() { return Affine.six(m.d * q, 0.0 - m.b * q, 0.0 - m.c * q, m.a * q, (m.c * m.f - m.d * m.e) * q, (m.b * m.e - m.a * m.f) * q) }
+    Affine {
+        a: (m.d * m.i - m.f * m.h) * q, b: (m.f * m.g - m.b * m.i) * q, c: (m.e * m.h - m.c * m.i) * q, d: (m.a * m.i - m.e * m.g) * q,
+        e: (m.c * m.f - m.e * m.d) * q, f: (m.e * m.b - m.a * m.f) * q, g: (m.b * m.h - m.d * m.g) * q, h: (m.c * m.g - m.a * m.h) * q, i: (m.a * m.d - m.c * m.b) * q,
+    }
+}
+
+/// How much `m` enlarges around a point, as one number.
+pub fn Affine.size_at(m: Affine, x: f64, y: f64) -> f64 {
+    let d = std.f64.abs(m.det())
+    if !m.deep() { return std.f64.sqrt(d) }
+    let w = m.w(x, y)
+    std.f64.sqrt(d / (w * w * w))
+}
+pub fn Affine.size(m: Affine) -> f64 { m.size_at(0.0, 0.0) }
+
+/// Whole pixels, right and bottom excluded.
+@derive(Copy, Eq)
+pub struct Clip { x0: i64, y0: i64, x1: i64, y1: i64 }
+
+pub fn Clip.meet(a: Clip, b: Clip) -> Clip {
+    Clip { x0: std.num.max(a.x0, b.x0), y0: std.num.max(a.y0, b.y0), x1: std.num.min(a.x1, b.x1), y1: std.num.min(a.y1, b.y1) }
+}
+pub fn Clip.empty(c: Clip) -> bool { c.x1 <= c.x0 || c.y1 <= c.y0 }
+
+/// Closed outlines as straight segments, in any units: x0, y0, x1, y1 each.
+pub struct Outline { seg: Vec<f64> }
+
+pub fn Outline.new() -> Outline { Outline { seg: [] } }
+pub fn Outline.line(mut o: Outline, x0: f64, y0: f64, x1: f64, y1: f64) { o.seg.push(x0); o.seg.push(y0); o.seg.push(x1); o.seg.push(y1) }
+
+/// A quadratic curve, split finely enough for `steps` pieces.
+pub fn Outline.quad(mut o: Outline, x0: f64, y0: f64, cx: f64, cy: f64, x1: f64, y1: f64, steps: u64) {
+    let px = x0
+    let py = y0
+    for i in 1..=steps {
+        let t = i.to_f64() / steps.to_f64()
+        let r = 1.0 - t
+        let x = if i == steps { x1 } else { r * r * x0 + 2.0 * r * t * cx + t * t * x1 }
+        let y = if i == steps { y1 } else { r * r * y0 + 2.0 * r * t * cy + t * t * y1 }
+        o.line(px, py, x, y)
+        px = x
+        py = y
+    }
+}
+
+/// Only the part between two heights: what lies beyond is pressed flat on the limit.
+pub fn Outline.between(o: Outline, lo: f64, hi: f64) -> Outline {
+    let out = Outline.new()
+    let i: u64 = 0
+    while i + 3 < o.seg.len() {
+        let (ax, ay, bx, by) = (o.seg[i], o.seg[i + 1], o.seg[i + 2], o.seg[i + 3])
+        i += 4
+        // Cut where the piece crosses a limit, in order, then press every cut end.
+        let at: [f64; 4] = [0.0, 1.0, 1.0, 1.0]
+        if ay != by {
+            let p = (lo - ay) / (by - ay)
+            let q = (hi - ay) / (by - ay)
+            let a = std.f64.min(p, q)
+            let b = std.f64.max(p, q)
+            at = [0.0, std.f64.max(0.0, std.f64.min(1.0, a)), std.f64.max(0.0, std.f64.min(1.0, b)), 1.0]
+        }
+        for k in 0..3u64 {
+            if at[k + 1] <= at[k] { continue }
+            let y0 = std.f64.max(lo, std.f64.min(hi, ay + (by - ay) * at[k]))
+            let y1 = std.f64.max(lo, std.f64.min(hi, ay + (by - ay) * at[k + 1]))
+            out.line(ax + (bx - ax) * at[k], y0, ax + (bx - ax) * at[k + 1], y1)
+        }
+    }
+    out
+}
+
+/// A box from (0, 0) to (w, h) with corners of `r`. `inner` runs it backwards, to cut a hole.
+pub fn Outline.round_box(mut o: Outline, x: f64, y: f64, w: f64, h: f64, r0: f64, scale: f64, inner: bool) {
+    let r = std.f64.max(0.0, std.f64.min(r0, std.f64.min(w, h) / 2.0))
+    let pts: Vec<(f64, f64)> = []
+    if r <= 0.0 { pts.push((x, y)); pts.push((x + w, y)); pts.push((x + w, y + h)); pts.push((x, y + h)) } else {
+        let n = std.num.max(4u64, std.num.min(64u64, std.f64.sqrt(r * scale).to_u64() * 2 + 4))
+        for q in 0..4u64 {
+            let ox = if q == 0 || q == 3 { x + r } else { x + w - r }
+            let oy = if q < 2 { y + r } else { y + h - r }
+            for i in 0..=n {
+                let a = (q.to_f64() + 2.0 + i.to_f64() / n.to_f64()) * std.f64.PI / 2.0
+                pts.push((ox + std.f64.cos(a) * r, oy + std.f64.sin(a) * r))
+            }
+        }
+    }
+    let n = pts.len()
+    for i in 0..n {
+        let (ax, ay) = pts[i]
+        let (bx, by) = pts[(i + 1) % n]
+        if inner { o.line(bx, by, ax, ay) } else { o.line(ax, ay, bx, by) }
+    }
+}
+
+/// Signed area per pixel, summed along each row to give coverage: exact edges at any angle, no sampling.
+pub struct Raster { acc: Vec<f32>, w: u64, h: u64, x: i64, y: i64, lo: Vec<u32>, hi: Vec<u32> }
+
+pub fn Raster.new() -> Raster { Raster { acc: [], w: 0, h: 0, x: 0, y: 0, lo: [], hi: [] } }
+
+/// Draws `o` through `m` into a mask no larger than `clip`. False when nothing lands there.
+pub fn Raster.trace(mut r: Raster, o: Outline, m: Affine, clip: Clip) -> bool {
+    let n = o.seg.len() / 4
+    if n == 0 || clip.empty() { return false }
+    let x0 = 1.0e18
+    let y0 = 1.0e18
+    let x1 = -1.0e18
+    let y1 = -1.0e18
+    let deep = m.deep()
+    let seen = !deep
+    for i in 0..n {
+        let px = o.seg[i * 4]
+        let py = o.seg[i * 4 + 1]
+        if deep && m.g * px + m.h * py + m.i > NEAR { seen = true }
+        let x = m.x(px, py)
+        let y = m.y(px, py)
+        x0 = std.f64.min(x0, x); x1 = std.f64.max(x1, x); y0 = std.f64.min(y0, y); y1 = std.f64.max(y1, y)
+    }
+    let big = 1.0e9
+    if !seen || !(x0 > -big && x1 < big && y0 > -big && y1 < big) { return false }
+    let b = clip.meet(Clip { x0: std.f64.floor(x0).to_i64(), y0: std.f64.floor(y0).to_i64(), x1: std.f64.ceil(x1).to_i64() + 1, y1: std.f64.ceil(y1).to_i64() + 1 })
+    if b.empty() { return false }
+    r.x = b.x0
+    r.y = b.y0
+    r.w = (b.x1 - b.x0).to_u64()
+    r.h = (b.y1 - b.y0).to_u64()
+    let need = (r.w + 2) * r.h
+    if r.acc.len() < need { r.acc = Vec.filled<f32>(need, 0.0) }
+    r.lo.clear()
+    r.hi.clear()
+    for _ in 0..r.h { r.lo.push(std.u32.MAX); r.hi.push(0) }
+    let ox = b.x0.to_f64()
+    let oy = b.y0.to_f64()
+    for i in 0..n {
+        let ax = o.seg[i * 4]
+        let ay = o.seg[i * 4 + 1]
+        let bx = o.seg[i * 4 + 2]
+        let by = o.seg[i * 4 + 3]
+        r.edge(m.x(ax, ay) - ox, m.y(ax, ay) - oy, m.x(bx, by) - ox, m.y(bx, by) - oy)
+    }
+    true
+}
+
+priv fn Raster.edge(mut r: Raster, ax: f64, ay: f64, bx: f64, by: f64) {
+    if ay == by { return }
+    let dir: f64 = if ay < by { 1.0 } else { -1.0 }
+    let (x0, y0, x1, y1) = if ay < by { (ax, ay, bx, by) } else { (bx, by, ax, ay) }
+    let hf = r.h.to_f64()
+    if y1 <= 0.0 || y0 >= hf { return }
+    let dxdy = (x1 - x0) / (y1 - y0)
+    let x = if y0 < 0.0 { x0 - y0 * dxdy } else { x0 }
+    let wf = r.w.to_f64()
+    let from = if y0 < 0.0 { 0u64 } else { y0.to_u64() }
+    let to = std.num.min(r.h, std.f64.ceil(y1).to_u64())
+    let p = r.w + 2
+    for y in from..to {
+        let top = std.f64.max(y.to_f64(), y0)
+        let bot = std.f64.min(y.to_f64() + 1.0, y1)
+        let dy = bot - top
+        let xn = x + dxdy * dy
+        let d = dir * dy
+        let (l, h) = if x < xn { (x, xn) } else { (xn, x) }
+        l = std.f64.max(0.0, std.f64.min(wf, l))
+        h = std.f64.max(0.0, std.f64.min(wf, h))
+        let li = l.to_u64()
+        let at = y * p
+        let end: u64 = li + 1
+        if h <= li.to_f64() + 1.0 {
+            let mid = (l + h) / 2.0 - li.to_f64()
+            r.acc[at + li] += (d * (1.0 - mid)).to_f32()
+            r.acc[at + li + 1] += (d * mid).to_f32()
+        } else {
+            let s = 1.0 / (h - l)
+            let lf = l - li.to_f64()
+            let a0 = 0.5 * s * (1.0 - lf) * (1.0 - lf)
+            let hi = std.f64.ceil(h).to_u64()
+            let hf2 = h - hi.to_f64() + 1.0
+            let am = 0.5 * s * hf2 * hf2
+            r.acc[at + li] += (d * a0).to_f32()
+            if hi == li + 2 { r.acc[at + li + 1] += (d * (1.0 - a0 - am)).to_f32() } else {
+                let a1 = s * (1.5 - lf)
+                r.acc[at + li + 1] += (d * (a1 - a0)).to_f32()
+                for q in li + 2..hi - 1 { r.acc[at + q] += (d * s).to_f32() }
+                let a2 = a1 + (hi - li - 3).to_f64() * s
+                r.acc[at + hi - 1] += (d * (1.0 - a2 - am)).to_f32()
+            }
+            r.acc[at + hi] += (d * am).to_f32()
+            end = hi
+        }
+        if li.to_u32() < r.lo[y] { r.lo[y] = li.to_u32() }
+        if end.to_u32() > r.hi[y] { r.hi[y] = end.to_u32() }
+        x = xn
+    }
+}
+
+/// Reads row `y` out as 0..255 coverage and leaves it clean for the next shape. Past `hi` it is all zero.
+pub fn Raster.row(mut r: Raster, y: u64, mut out: Vec<u8>) -> (u64, u64) {
+    let lo = r.lo[y].to_u64()
+    if r.lo[y] == std.u32.MAX { return (0, 0) }
+    let hi = std.num.min(r.hi[y].to_u64() + 1, r.w + 2)
+    let at = y * (r.w + 2)
+    let sum: f32 = 0.0
+    let d = r.acc.items.slice_mut(at + lo, at + hi)
+    let end = std.num.min(hi, r.w)
+    let i: u64 = 0
+    while i < d.len() {
+        sum += d[i]
+        d[i] = 0.0
+        let a = std.f32.abs(sum)
+        let v = (if a >= 1.0 { 255.0f32 } else { a * 255.0 + 0.5 }).to_u8()
+        // Between two edges nothing changes: the middle of a large shape goes in one stroke.
+        let j = i + 1
+        while j < d.len() && d[j] == 0.0 { j += 1 }
+        let last = std.num.min(lo + j, end)
+        if lo + i < last { if j == i + 1 { out[lo + i] = v } else { std.slice.fill(mut out.items.slice_mut(lo + i, last), v) } }
+        i = j
+    }
+    (std.num.min(lo, end), end)
+}

@@ -1,0 +1,6 @@
+{"name": "render mp4", "median_s": 14.8532, "min_s": 14.449, "max_s": 15.4992, "runs": [14.8532, 14.449, 14.5655, 15.4992, 14.8675, 14.8634, 14.7876], "peak_mb": 1753.0, "cmd": "bin/arteria render video/video.json -o .tmp/m.mp4"}
+{"name": "render draw only", "median_s": 7.003, "min_s": 6.9611, "max_s": 7.1633, "runs": [6.9611, 7.003, 6.9958, 7.0049, 7.1633], "peak_mb": 791.1, "cmd": "bin/arteria render video/video.json --draw-only"}
+{"name": "frame --at 31", "median_s": 0.0593, "min_s": 0.057, "max_s": 0.0643, "runs": [0.0632, 0.0599, 0.0605, 0.0584, 0.0593, 0.0587, 0.0589, 0.0643, 0.0571, 0.0587, 0.0629, 0.0622, 0.0615, 0.057, 0.0589], "peak_mb": 0.0, "cmd": "bin/arteria frame video/video.json --at 31 -o .tmp/m.png"}
+{"name": "frame --at 3 (16 clips)", "median_s": 0.7529, "min_s": 0.7106, "max_s": 0.8255, "runs": [0.8255, 0.7387, 0.7529, 0.8132, 0.7106], "peak_mb": 222.5, "cmd": "bin/arteria frame video/video.json --at 3 -o .tmp/m.png"}
+{"name": "contact sheet, 40 frames", "median_s": 1.7242, "min_s": 1.6154, "max_s": 2.0574, "runs": [1.7242, 1.7213, 2.0574, 1.7478, 1.6154], "peak_mb": 591.1, "cmd": "bin/arteria sheet video/video.json --every 0.8 -o .tmp/m.png"}
+{"name": "check", "median_s": 0.5087, "min_s": 0.4922, "max_s": 0.6201, "runs": [0.6201, 0.536, 0.5087, 0.4929, 0.4922], "peak_mb": 149.2, "cmd": "bin/arteria check video/video.json"}

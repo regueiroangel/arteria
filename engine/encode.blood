@@ -1,0 +1,119 @@
+namespace arteria
+
+pub struct Job { from: u64, to: u64, jobs: u64, crf: u64, preset: str, out: str, draw_only: bool, gpu: bool }
+
+/// How long each frame took to draw, in milliseconds, in order.
+pub struct Times { ms: Vec<f64> }
+
+struct Done { n: u64, px: Vec<u8>, ms: f64 }
+
+/// Draws frames until there are none left. It takes an empty buffer first and a number second, so the frame everyone waits for always has a buffer.
+fn worker(sh: Show, last: u64, next: std.sync.Atomic<u64>, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) needs { std.sys.Fs, std.sys.Clock } {
+    let desk = Desk.new(sh.scene.w, sh.scene.h)
+    loop () {
+        let b = try { free.recv()? } catch { _ => return }
+        let n = next.fetch_add(1, std.sync.Ordering.AcqRel)
+        if n >= last { return }
+        let since = std.sys.Clock.now()
+        try { desk.draw(sh, n)? } catch { _ => { std.sync.Channel.close(done); return } }
+        desk.cv.yuv(mut b.view_of_mut())
+        let ms = (std.sys.Clock.now() - since).to_f64() / 1.0e6
+        if done.send(Done { n, px: move b, ms }) is .Err(_) { return }
+        continue()
+    }
+}
+
+/// Waits for frame `want`, keeping the ones that come early.
+fn await(want: u64, mut held: Vec<Done>, done: std.sync.Channel<Done>) -> Done fails { std.sync.ChannelClosed, std.NotFound } {
+    let at = held.find_index { d => d.n == want }
+    while at is .None { held.push(done.recv()?); at = held.find_index { d => d.n == want } }
+    held.swap_remove(at ?? 0)?
+}
+
+/// Hands the frames to ffmpeg in order, and the empty buffers back to the workers.
+fn deliver(j: Job, mut times: Times, mut pipe: std.sys.PipeChild, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) needs { std.sys.Process } fails { std.sync.ChannelClosed, std.sys.IoError, std.NotFound } {
+    let held: Vec<Done> = []
+    for want in j.from..j.to {
+        let d = await(want, mut held, done)?
+        pipe.write_all(d.px.view_of())?
+        times.ms.push(d.ms)
+        let Done { px, .. } = move d
+        let _ = free.send(move px)
+    }
+}
+
+/// Counts the frames and throws them away, to time the drawing alone.
+fn drop_all(j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) fails { std.sync.ChannelClosed, std.NotFound } {
+    let held: Vec<Done> = []
+    for want in j.from..j.to { let Done { px, ms, .. } = await(want, mut held, done)?; times.ms.push(ms); let _ = free.send(move px) }
+}
+
+/// ffmpeg's arguments: raw frames on standard input, sounds mixed, H.264 and AAC out.
+pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
+    let a: Vec<str> = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "${s.w}x${s.h}", "-framerate", "${s.fps}", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "-"]
+    for x in s.sounds { a.push("-i"); a.push(x.file.clone()) }
+    let begin = j.from.to_f64() / s.fps.to_f64()
+    let long = (j.to - j.from).to_f64() / s.fps.to_f64()
+    if s.sounds.len() > 0 {
+        let f = ""
+        for i in 0..s.sounds.len() {
+            let x = s.sounds[i]
+            f.push("[${i + 1}:a]atrim=start=${fixed(x.skip, 6)}")
+            if x.secs > 0.0 { f.push(":duration=${fixed(x.secs, 6)}") }
+            f.push(",asetpts=PTS-STARTPTS,aresample=48000,${if x.mono { "pan=stereo|c0=c0|c1=c0," } else { "" }}aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${fixed(x.volume, 4)}")
+            if x.fade_in > 0.0 { f.push(",afade=t=in:d=${fixed(x.fade_in, 4)}") }
+            if x.fade_out > 0.0 { f.push(",afade=t=out:st=${fixed(std.f64.max(0.0, x.secs - x.fade_out), 4)}:d=${fixed(x.fade_out, 4)}") }
+            f.push(",adelay=${std.f64.floor(x.at * 1000.0 + 0.5).to_u64()}:all=1[s$i];")
+        }
+        for i in 0..s.sounds.len() { f.push("[s$i]") }
+        f.push("amix=inputs=${s.sounds.len()}:normalize=0:duration=longest,alimiter=limit=0.89:level=0:latency=1,apad,atrim=start=${fixed(begin, 6)}:duration=${fixed(long, 6)},asetpts=PTS-STARTPTS[mix]")
+        for x in ["-filter_complex", f, "-map", "0:v", "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"] { a.push(x.clone()) }
+    }
+    // NVENC's scale of quality looks like x264's six steps further on.
+    let how: Vec<str> = if j.gpu { ["h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-b:v", "0", "-cq", "${j.crf + 6}", "-spatial-aq", "1", "-rc-lookahead", "32", "-bf", "3"] } else { ["libx264", "-preset", j.preset.clone(), "-tune", "animation", "-crf", "${j.crf}"] }
+    a.push("-c:v")
+    for x in how { a.push(x.clone()) }
+    for x in ["-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", "-frames:v", "${j.to - j.from}", j.out.clone()] { a.push(x.clone()) }
+    a
+}
+
+/// Draws every frame of the job on `j.jobs` threads and sends them to ffmpeg.
+pub fn render(sh: Show, j: Job, mut times: Times) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Broken } {
+    let free = std.sync.Channel.new<Vec<u8>>(0)
+    let done = std.sync.Channel.new<Done>(0)
+    let size = sh.scene.w * sh.scene.h * 3 / 2
+    for _ in 0..j.jobs * 2 { let _ = free.send(Vec.filled<u8>(size, 0)) }
+    let next = std.sync.Atomic.new<u64>(j.from)
+    let bad = scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..j.jobs { crew.push_linear(fork { worker(sh, j.to, next, free, done) }) }
+        let bad = if j.draw_only { try { drop_all(j, mut times, free, done)?; "" } catch { _ => "a clip's frames could not be read" } } else { encode(sh.scene, j, mut times, free, done) }
+        next.store(j.to, std.sync.Ordering.Release)
+        std.sync.Channel.close(free)
+        std.Vec.drain_with(move crew) { move t => std.tasks.Task.join_ok(move t) }
+        bad
+    }
+    std.sync.Channel.release(move free)
+    std.sync.Channel.release(move done)
+    if bad.len() > 0 { fail Broken { why: bad } }
+}
+
+/// Runs ffmpeg over the frames. Gives back what went wrong, or nothing.
+fn encode(s: Scene, j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) -> str needs { std.sys.Process } {
+    let c = std.sys.command("ffmpeg")
+    c.args = encoder_args(s, j)
+    let p = try { std.sys.spawn_stdin(c)? } catch { _ => return "cannot run ffmpeg: is it installed and on PATH?" }
+    let fine = try { deliver(j, mut times, mut p, free, done)?; true } catch { _ => false }
+    let o = try { std.sys.PipeChild.close(move p)? } catch { _ => return "ffmpeg stopped before the end" }
+    if o.status != std.sys.Exit.Code(0) { return "ffmpeg could not write ${j.out}${if j.gpu { " with --gpu, which needs an NVIDIA card; leave it out to encode on the CPU" } else { "" }}: ${o.stderr.trim()}" }
+    if fine { "" } else { "drawing stopped: a clip's frames could not be read" }
+}
+
+/// One frame as a picture.
+pub fn still(sh: Show, n: u64) -> image.Image needs { std.sys.Fs } fails { Broken } {
+    let d = Desk.new(sh.scene.w, sh.scene.h)
+    try { d.draw(sh, n)? } catch { _ => fail Broken { why: "a clip's frames could not be read" } }
+    let Desk { cv, .. } = move d
+    let Canvas { w, h, px, .. } = move cv
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px }
+}

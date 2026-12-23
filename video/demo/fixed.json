@@ -1,0 +1,11 @@
+{
+  "background": "#e3142b",
+  "scenes": [{
+    "duration": 3,
+    "layers": [{
+      "type": "text", "font": "flex", "weight": 900,
+      "text": "An AI made this video.",
+      "size": 220, "fitWidth": 1640
+    }]
+  }]
+}

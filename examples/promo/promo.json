@@ -1,0 +1,2356 @@
+{
+ "size": [
+  1920,
+  1080
+ ],
+ "fps": 60,
+ "background": "cream",
+ "colors": {
+  "cream": "#f3e2b8",
+  "cap": "#fff3d2",
+  "side_c": "#e0a470",
+  "side_b": "#0f4c8a",
+  "blue": "#1093dc",
+  "brown": "#4a1f1c",
+  "dirt": "#6b3322",
+  "ink": "#1a0d10",
+  "yellow": "#ffb02e",
+  "mat": "#1d4f38"
+ },
+ "audio": [
+  {
+   "src": "assets/beat.wav",
+   "volume": 8,
+   "duration": 11.3,
+   "fadeOut": 1.5
+  }
+ ],
+ "scenes": [
+  {
+   "id": "open",
+   "duration": 2.3,
+   "background": "cream",
+   "layers": [
+    {
+     "type": "group",
+     "layers": [
+      {
+       "type": "rect",
+       "x": 335,
+       "y": 392,
+       "w": 230,
+       "h": 236,
+       "radius": 30,
+       "fill": "ink"
+      },
+      {
+       "type": "group",
+       "id": "cap0",
+       "animate": {
+        "y": [
+         [
+          0.1,
+          0
+         ],
+         [
+          0.19,
+          20,
+          "out-quad"
+         ],
+         [
+          0.55,
+          0,
+          "out-back"
+         ]
+        ]
+       },
+       "layers": [
+        {
+         "type": "rect",
+         "x": 335,
+         "y": 376,
+         "w": 218,
+         "h": 224,
+         "radius": 26,
+         "fill": "side_b"
+        },
+        {
+         "type": "rect",
+         "x": 335,
+         "y": 356,
+         "w": 186,
+         "h": 172,
+         "radius": 20,
+         "fill": "blue"
+        },
+        {
+         "type": "text",
+         "x": 335,
+         "y": 356,
+         "text": "K",
+         "font": "display",
+         "size": 140,
+         "color": "cream",
+         "start": 0.16,
+         "enter": {
+          "type": "pop",
+          "duration": 0.3
+         }
+        }
+       ]
+      },
+      {
+       "type": "rect",
+       "w": 34,
+       "h": 23.799999999999997,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.1,
+          285
+         ],
+         [
+          0.7,
+          215,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.1,
+          316
+         ],
+         [
+          0.30000000000000004,
+          206,
+          "out-quad"
+         ],
+         [
+          0.7,
+          436,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.1,
+          0
+         ],
+         [
+          0.7,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.44999999999999996,
+          1
+         ],
+         [
+          0.7,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 46,
+       "h": 32.199999999999996,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.1,
+          365
+         ],
+         [
+          0.7,
+          455,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.1,
+          346
+         ],
+         [
+          0.30000000000000004,
+          236,
+          "out-quad"
+         ],
+         [
+          0.7,
+          466,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.1,
+          0
+         ],
+         [
+          0.7,
+          200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.44999999999999996,
+          1
+         ],
+         [
+          0.7,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 28,
+       "h": 19.599999999999998,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.1,
+          315
+         ],
+         [
+          0.7,
+          205,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.1,
+          401
+         ],
+         [
+          0.30000000000000004,
+          291,
+          "out-quad"
+         ],
+         [
+          0.7,
+          521,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.1,
+          0
+         ],
+         [
+          0.7,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.44999999999999996,
+          1
+         ],
+         [
+          0.7,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "type": "group",
+     "layers": [
+      {
+       "type": "rect",
+       "x": 585,
+       "y": 392,
+       "w": 230,
+       "h": 236,
+       "radius": 30,
+       "fill": "ink"
+      },
+      {
+       "type": "group",
+       "id": "cap1",
+       "animate": {
+        "y": [
+         [
+          0.21000000000000002,
+          0
+         ],
+         [
+          0.30000000000000004,
+          20,
+          "out-quad"
+         ],
+         [
+          0.66,
+          0,
+          "out-back"
+         ]
+        ]
+       },
+       "layers": [
+        {
+         "type": "rect",
+         "x": 585,
+         "y": 376,
+         "w": 218,
+         "h": 224,
+         "radius": 26,
+         "fill": "side_c"
+        },
+        {
+         "type": "rect",
+         "x": 585,
+         "y": 356,
+         "w": 186,
+         "h": 172,
+         "radius": 20,
+         "fill": "cap"
+        },
+        {
+         "type": "text",
+         "x": 585,
+         "y": 356,
+         "text": "E",
+         "font": "display",
+         "size": 140,
+         "color": "brown",
+         "start": 0.27,
+         "enter": {
+          "type": "pop",
+          "duration": 0.3
+         }
+        }
+       ]
+      },
+      {
+       "type": "rect",
+       "w": 34,
+       "h": 23.799999999999997,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.21000000000000002,
+          535
+         ],
+         [
+          0.81,
+          465,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.21000000000000002,
+          316
+         ],
+         [
+          0.41000000000000003,
+          206,
+          "out-quad"
+         ],
+         [
+          0.81,
+          436,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.21000000000000002,
+          0
+         ],
+         [
+          0.81,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.56,
+          1
+         ],
+         [
+          0.81,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 46,
+       "h": 32.199999999999996,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.21000000000000002,
+          615
+         ],
+         [
+          0.81,
+          705,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.21000000000000002,
+          346
+         ],
+         [
+          0.41000000000000003,
+          236,
+          "out-quad"
+         ],
+         [
+          0.81,
+          466,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.21000000000000002,
+          0
+         ],
+         [
+          0.81,
+          200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.56,
+          1
+         ],
+         [
+          0.81,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 28,
+       "h": 19.599999999999998,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.21000000000000002,
+          565
+         ],
+         [
+          0.81,
+          455,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.21000000000000002,
+          401
+         ],
+         [
+          0.41000000000000003,
+          291,
+          "out-quad"
+         ],
+         [
+          0.81,
+          521,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.21000000000000002,
+          0
+         ],
+         [
+          0.81,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.56,
+          1
+         ],
+         [
+          0.81,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "type": "group",
+     "layers": [
+      {
+       "type": "rect",
+       "x": 835,
+       "y": 392,
+       "w": 230,
+       "h": 236,
+       "radius": 30,
+       "fill": "ink"
+      },
+      {
+       "type": "group",
+       "id": "cap2",
+       "animate": {
+        "y": [
+         [
+          0.32,
+          0
+         ],
+         [
+          0.41000000000000003,
+          20,
+          "out-quad"
+         ],
+         [
+          0.77,
+          0,
+          "out-back"
+         ]
+        ]
+       },
+       "layers": [
+        {
+         "type": "rect",
+         "x": 835,
+         "y": 376,
+         "w": 218,
+         "h": 224,
+         "radius": 26,
+         "fill": "side_c"
+        },
+        {
+         "type": "rect",
+         "x": 835,
+         "y": 356,
+         "w": 186,
+         "h": 172,
+         "radius": 20,
+         "fill": "cap"
+        },
+        {
+         "type": "text",
+         "x": 835,
+         "y": 356,
+         "text": "Y",
+         "font": "display",
+         "size": 140,
+         "color": "brown",
+         "start": 0.38,
+         "enter": {
+          "type": "pop",
+          "duration": 0.3
+         }
+        }
+       ]
+      },
+      {
+       "type": "rect",
+       "w": 34,
+       "h": 23.799999999999997,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.32,
+          785
+         ],
+         [
+          0.9199999999999999,
+          715,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.32,
+          316
+         ],
+         [
+          0.52,
+          206,
+          "out-quad"
+         ],
+         [
+          0.9199999999999999,
+          436,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.32,
+          0
+         ],
+         [
+          0.9199999999999999,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.6699999999999999,
+          1
+         ],
+         [
+          0.9199999999999999,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 46,
+       "h": 32.199999999999996,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.32,
+          865
+         ],
+         [
+          0.9199999999999999,
+          955,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.32,
+          346
+         ],
+         [
+          0.52,
+          236,
+          "out-quad"
+         ],
+         [
+          0.9199999999999999,
+          466,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.32,
+          0
+         ],
+         [
+          0.9199999999999999,
+          200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.6699999999999999,
+          1
+         ],
+         [
+          0.9199999999999999,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 28,
+       "h": 19.599999999999998,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.32,
+          815
+         ],
+         [
+          0.9199999999999999,
+          705,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.32,
+          401
+         ],
+         [
+          0.52,
+          291,
+          "out-quad"
+         ],
+         [
+          0.9199999999999999,
+          521,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.32,
+          0
+         ],
+         [
+          0.9199999999999999,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.6699999999999999,
+          1
+         ],
+         [
+          0.9199999999999999,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "type": "group",
+     "layers": [
+      {
+       "type": "rect",
+       "x": 1085,
+       "y": 392,
+       "w": 230,
+       "h": 236,
+       "radius": 30,
+       "fill": "ink"
+      },
+      {
+       "type": "group",
+       "id": "cap3",
+       "animate": {
+        "y": [
+         [
+          0.43000000000000005,
+          0
+         ],
+         [
+          0.52,
+          20,
+          "out-quad"
+         ],
+         [
+          0.8800000000000001,
+          0,
+          "out-back"
+         ]
+        ]
+       },
+       "layers": [
+        {
+         "type": "rect",
+         "x": 1085,
+         "y": 376,
+         "w": 218,
+         "h": 224,
+         "radius": 26,
+         "fill": "side_c"
+        },
+        {
+         "type": "rect",
+         "x": 1085,
+         "y": 356,
+         "w": 186,
+         "h": 172,
+         "radius": 20,
+         "fill": "cap"
+        },
+        {
+         "type": "text",
+         "x": 1085,
+         "y": 356,
+         "text": "C",
+         "font": "display",
+         "size": 140,
+         "color": "brown",
+         "start": 0.49,
+         "enter": {
+          "type": "pop",
+          "duration": 0.3
+         }
+        }
+       ]
+      },
+      {
+       "type": "rect",
+       "w": 34,
+       "h": 23.799999999999997,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.43000000000000005,
+          1035
+         ],
+         [
+          1.03,
+          965,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.43000000000000005,
+          316
+         ],
+         [
+          0.6300000000000001,
+          206,
+          "out-quad"
+         ],
+         [
+          1.03,
+          436,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.43000000000000005,
+          0
+         ],
+         [
+          1.03,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.78,
+          1
+         ],
+         [
+          1.03,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 46,
+       "h": 32.199999999999996,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.43000000000000005,
+          1115
+         ],
+         [
+          1.03,
+          1205,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.43000000000000005,
+          346
+         ],
+         [
+          0.6300000000000001,
+          236,
+          "out-quad"
+         ],
+         [
+          1.03,
+          466,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.43000000000000005,
+          0
+         ],
+         [
+          1.03,
+          200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.78,
+          1
+         ],
+         [
+          1.03,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 28,
+       "h": 19.599999999999998,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.43000000000000005,
+          1065
+         ],
+         [
+          1.03,
+          955,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.43000000000000005,
+          401
+         ],
+         [
+          0.6300000000000001,
+          291,
+          "out-quad"
+         ],
+         [
+          1.03,
+          521,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.43000000000000005,
+          0
+         ],
+         [
+          1.03,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.78,
+          1
+         ],
+         [
+          1.03,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "type": "group",
+     "layers": [
+      {
+       "type": "rect",
+       "x": 1335,
+       "y": 392,
+       "w": 230,
+       "h": 236,
+       "radius": 30,
+       "fill": "ink"
+      },
+      {
+       "type": "group",
+       "id": "cap4",
+       "animate": {
+        "y": [
+         [
+          0.54,
+          0
+         ],
+         [
+          0.63,
+          20,
+          "out-quad"
+         ],
+         [
+          0.99,
+          0,
+          "out-back"
+         ]
+        ]
+       },
+       "layers": [
+        {
+         "type": "rect",
+         "x": 1335,
+         "y": 376,
+         "w": 218,
+         "h": 224,
+         "radius": 26,
+         "fill": "side_c"
+        },
+        {
+         "type": "rect",
+         "x": 1335,
+         "y": 356,
+         "w": 186,
+         "h": 172,
+         "radius": 20,
+         "fill": "cap"
+        },
+        {
+         "type": "text",
+         "x": 1335,
+         "y": 356,
+         "text": "A",
+         "font": "display",
+         "size": 140,
+         "color": "brown",
+         "start": 0.6,
+         "enter": {
+          "type": "pop",
+          "duration": 0.3
+         }
+        }
+       ]
+      },
+      {
+       "type": "rect",
+       "w": 34,
+       "h": 23.799999999999997,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.54,
+          1285
+         ],
+         [
+          1.1400000000000001,
+          1215,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.54,
+          316
+         ],
+         [
+          0.74,
+          206,
+          "out-quad"
+         ],
+         [
+          1.1400000000000001,
+          436,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.54,
+          0
+         ],
+         [
+          1.1400000000000001,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.89,
+          1
+         ],
+         [
+          1.1400000000000001,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 46,
+       "h": 32.199999999999996,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.54,
+          1365
+         ],
+         [
+          1.1400000000000001,
+          1455,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.54,
+          346
+         ],
+         [
+          0.74,
+          236,
+          "out-quad"
+         ],
+         [
+          1.1400000000000001,
+          466,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.54,
+          0
+         ],
+         [
+          1.1400000000000001,
+          200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.89,
+          1
+         ],
+         [
+          1.1400000000000001,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 28,
+       "h": 19.599999999999998,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.54,
+          1315
+         ],
+         [
+          1.1400000000000001,
+          1205,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.54,
+          401
+         ],
+         [
+          0.74,
+          291,
+          "out-quad"
+         ],
+         [
+          1.1400000000000001,
+          521,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.54,
+          0
+         ],
+         [
+          1.1400000000000001,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          0.89,
+          1
+         ],
+         [
+          1.1400000000000001,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "type": "group",
+     "layers": [
+      {
+       "type": "rect",
+       "x": 1585,
+       "y": 392,
+       "w": 230,
+       "h": 236,
+       "radius": 30,
+       "fill": "ink"
+      },
+      {
+       "type": "group",
+       "id": "cap5",
+       "animate": {
+        "y": [
+         [
+          0.65,
+          0
+         ],
+         [
+          0.74,
+          20,
+          "out-quad"
+         ],
+         [
+          1.1,
+          0,
+          "out-back"
+         ]
+        ]
+       },
+       "layers": [
+        {
+         "type": "rect",
+         "x": 1585,
+         "y": 376,
+         "w": 218,
+         "h": 224,
+         "radius": 26,
+         "fill": "side_b"
+        },
+        {
+         "type": "rect",
+         "x": 1585,
+         "y": 356,
+         "w": 186,
+         "h": 172,
+         "radius": 20,
+         "fill": "blue"
+        },
+        {
+         "type": "text",
+         "x": 1585,
+         "y": 356,
+         "text": "P",
+         "font": "display",
+         "size": 140,
+         "color": "cream",
+         "start": 0.71,
+         "enter": {
+          "type": "pop",
+          "duration": 0.3
+         }
+        }
+       ]
+      },
+      {
+       "type": "rect",
+       "w": 34,
+       "h": 23.799999999999997,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.65,
+          1535
+         ],
+         [
+          1.25,
+          1465,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.65,
+          316
+         ],
+         [
+          0.8500000000000001,
+          206,
+          "out-quad"
+         ],
+         [
+          1.25,
+          436,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.65,
+          0
+         ],
+         [
+          1.25,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          1.0,
+          1
+         ],
+         [
+          1.25,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 46,
+       "h": 32.199999999999996,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.65,
+          1615
+         ],
+         [
+          1.25,
+          1705,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.65,
+          346
+         ],
+         [
+          0.8500000000000001,
+          236,
+          "out-quad"
+         ],
+         [
+          1.25,
+          466,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.65,
+          0
+         ],
+         [
+          1.25,
+          200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          1.0,
+          1
+         ],
+         [
+          1.25,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      },
+      {
+       "type": "rect",
+       "w": 28,
+       "h": 19.599999999999998,
+       "radius": 6,
+       "fill": "dirt",
+       "animate": {
+        "x": [
+         [
+          0.65,
+          1565
+         ],
+         [
+          1.25,
+          1455,
+          "out-quad"
+         ]
+        ],
+        "y": [
+         [
+          0.65,
+          401
+         ],
+         [
+          0.8500000000000001,
+          291,
+          "out-quad"
+         ],
+         [
+          1.25,
+          521,
+          "in-quad"
+         ]
+        ],
+        "rotate": [
+         [
+          0.65,
+          0
+         ],
+         [
+          1.25,
+          -200,
+          "linear"
+         ]
+        ],
+        "opacity": [
+         [
+          1.0,
+          1
+         ],
+         [
+          1.25,
+          0,
+          "linear"
+         ]
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "id": "cleaner",
+     "text": "CLEANER",
+     "font": "display",
+     "size": 300,
+     "color": "brown",
+     "letterSpacing": -0.02,
+     "fitWidth": 1480,
+     "y": 720,
+     "start": 0.6,
+     "enter": {
+      "type": "rise",
+      "by": "char",
+      "stagger": 0.05,
+      "duration": 0.5
+     }
+    }
+   ]
+  },
+  {
+   "id": "clip",
+   "duration": 2.8,
+   "background": {
+    "type": "linear",
+    "angle": 60,
+    "stops": [
+     "#0a4f8f",
+     "#0b86cf"
+    ]
+   },
+   "transition": {
+    "type": "push-up",
+    "duration": 0.5
+   },
+   "layers": [
+    {
+     "type": "group",
+     "animate": {
+      "scale": [
+       [
+        0,
+        0.97
+       ],
+       [
+        3.4,
+        1.03,
+        "linear"
+       ]
+      ]
+     },
+     "pivot": [
+      960,
+      420
+     ],
+     "layers": [
+      {
+       "type": "rect",
+       "y": 430,
+       "w": 1608,
+       "h": 688,
+       "radius": 52,
+       "fill": "cream",
+       "shadow": {
+        "blur": 60,
+        "y": 26,
+        "color": "#00000070"
+       }
+      },
+      {
+       "type": "video",
+       "src": "assets/gameplay.mp4",
+       "from": 1.2,
+       "speed": 0.5,
+       "y": 430,
+       "w": 1580,
+       "h": 660,
+       "radius": 38
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "id": "caption",
+     "text": [
+      "Send every key ",
+      {
+       "text": "flying",
+       "color": "yellow"
+      }
+     ],
+     "font": "display",
+     "size": 100,
+     "color": "cream",
+     "y": 920,
+     "start": 0.45,
+     "enter": {
+      "type": "up",
+      "by": "word",
+      "stagger": 0.08,
+      "duration": 0.45
+     }
+    }
+   ]
+  },
+  {
+   "id": "chart",
+   "duration": 3.2,
+   "background": "mat",
+   "transition": {
+    "type": "wipe-left",
+    "duration": 0.5
+   },
+   "layers": [
+    {
+     "type": "rect",
+     "x": 120,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 240,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 360,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 480,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 600,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 720,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 840,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 960,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1080,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1200,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1320,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1440,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1560,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1680,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "x": 1800,
+     "w": 2,
+     "h": 1080,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 120,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 240,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 360,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 480,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 600,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 720,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 840,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "rect",
+     "y": 960,
+     "w": 1920,
+     "h": 2,
+     "fill": "#ffffff0c"
+    },
+    {
+     "type": "text",
+     "text": "Weekly\nplayers",
+     "font": "display",
+     "size": 110,
+     "color": "cream",
+     "anchor": "top-left",
+     "x": 120,
+     "y": 224,
+     "enter": {
+      "type": "rise",
+      "by": "line",
+      "stagger": 0.08
+     }
+    },
+    {
+     "type": "text",
+     "id": "counter",
+     "text": "{value}K",
+     "decimals": 1,
+     "font": "display",
+     "size": 220,
+     "color": "yellow",
+     "anchor": "bottom-left",
+     "x": 120,
+     "y": 890,
+     "animate": {
+      "value": [
+       [
+        0.45,
+        0
+       ],
+       [
+        1.9,
+        48.2,
+        "out-cubic"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "rect",
+     "anchor": "top-left",
+     "x": 930,
+     "y": 890,
+     "h": 6,
+     "w": 870,
+     "radius": 3,
+     "fill": "cream"
+    },
+    {
+     "type": "rect",
+     "id": "bar1",
+     "anchor": "bottom",
+     "x": 990,
+     "y": 890,
+     "w": 120,
+     "radius": 14,
+     "fill": "blue",
+     "animate": {
+      "h": [
+       [
+        0.4,
+        0
+       ],
+       [
+        1.2000000000000002,
+        27,
+        "out-back"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "2K",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "bottom",
+     "x": 990,
+     "start": 0.4,
+     "animate": {
+      "y": [
+       [
+        0.4,
+        870
+       ],
+       [
+        1.2000000000000002,
+        843,
+        "out-back"
+       ]
+      ],
+      "opacity": [
+       [
+        0.4,
+        0
+       ],
+       [
+        0.7,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "W1",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "top",
+     "x": 990,
+     "y": 926
+    },
+    {
+     "type": "rect",
+     "id": "bar2",
+     "anchor": "bottom",
+     "x": 1140,
+     "y": 890,
+     "w": 120,
+     "radius": 14,
+     "fill": "blue",
+     "animate": {
+      "h": [
+       [
+        0.52,
+        0
+       ],
+       [
+        1.32,
+        81,
+        "out-back"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "6K",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "bottom",
+     "x": 1140,
+     "start": 0.52,
+     "animate": {
+      "y": [
+       [
+        0.52,
+        870
+       ],
+       [
+        1.32,
+        789,
+        "out-back"
+       ]
+      ],
+      "opacity": [
+       [
+        0.52,
+        0
+       ],
+       [
+        0.8200000000000001,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "W2",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "top",
+     "x": 1140,
+     "y": 926
+    },
+    {
+     "type": "rect",
+     "id": "bar3",
+     "anchor": "bottom",
+     "x": 1290,
+     "y": 890,
+     "w": 120,
+     "radius": 14,
+     "fill": "blue",
+     "animate": {
+      "h": [
+       [
+        0.64,
+        0
+       ],
+       [
+        1.44,
+        162,
+        "out-back"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "13K",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "bottom",
+     "x": 1290,
+     "start": 0.64,
+     "animate": {
+      "y": [
+       [
+        0.64,
+        870
+       ],
+       [
+        1.44,
+        708,
+        "out-back"
+       ]
+      ],
+      "opacity": [
+       [
+        0.64,
+        0
+       ],
+       [
+        0.94,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "W3",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "top",
+     "x": 1290,
+     "y": 926
+    },
+    {
+     "type": "rect",
+     "id": "bar4",
+     "anchor": "bottom",
+     "x": 1440,
+     "y": 890,
+     "w": 120,
+     "radius": 14,
+     "fill": "blue",
+     "animate": {
+      "h": [
+       [
+        0.76,
+        0
+       ],
+       [
+        1.56,
+        272,
+        "out-back"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "22K",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "bottom",
+     "x": 1440,
+     "start": 0.76,
+     "animate": {
+      "y": [
+       [
+        0.76,
+        870
+       ],
+       [
+        1.56,
+        598,
+        "out-back"
+       ]
+      ],
+      "opacity": [
+       [
+        0.76,
+        0
+       ],
+       [
+        1.06,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "W4",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "top",
+     "x": 1440,
+     "y": 926
+    },
+    {
+     "type": "rect",
+     "id": "bar5",
+     "anchor": "bottom",
+     "x": 1590,
+     "y": 890,
+     "w": 120,
+     "radius": 14,
+     "fill": "blue",
+     "animate": {
+      "h": [
+       [
+        0.88,
+        0
+       ],
+       [
+        1.6800000000000002,
+        418,
+        "out-back"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "33K",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "bottom",
+     "x": 1590,
+     "start": 0.88,
+     "animate": {
+      "y": [
+       [
+        0.88,
+        870
+       ],
+       [
+        1.6800000000000002,
+        452,
+        "out-back"
+       ]
+      ],
+      "opacity": [
+       [
+        0.88,
+        0
+       ],
+       [
+        1.18,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "W5",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "top",
+     "x": 1590,
+     "y": 926
+    },
+    {
+     "type": "rect",
+     "id": "bar6",
+     "anchor": "bottom",
+     "x": 1740,
+     "y": 890,
+     "w": 120,
+     "radius": 14,
+     "fill": "yellow",
+     "animate": {
+      "h": [
+       [
+        1.0,
+        0
+       ],
+       [
+        1.8,
+        610,
+        "out-back"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "48K",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "bottom",
+     "x": 1740,
+     "start": 1.0,
+     "animate": {
+      "y": [
+       [
+        1.0,
+        870
+       ],
+       [
+        1.8,
+        260,
+        "out-back"
+       ]
+      ],
+      "opacity": [
+       [
+        1.0,
+        0
+       ],
+       [
+        1.3,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "text": "W6",
+     "font": "sans-bold",
+     "size": 50,
+     "color": "cream",
+     "anchor": "top",
+     "x": 1740,
+     "y": 926
+    }
+   ]
+  },
+  {
+   "id": "close",
+   "duration": 3.0,
+   "background": "ink",
+   "transition": {
+    "type": "zoom",
+    "duration": 0.5
+   },
+   "layers": [
+    {
+     "type": "group",
+     "pivot": [
+      960,
+      500
+     ],
+     "animate": {
+      "scale": [
+       [
+        0,
+        1.3
+       ],
+       [
+        3,
+        1.44,
+        "linear"
+       ]
+      ],
+      "x": [
+       [
+        0,
+        30
+       ],
+       [
+        3,
+        -30,
+        "linear"
+       ]
+      ],
+      "y": [
+       [
+        0,
+        60
+       ],
+       [
+        3,
+        60
+       ]
+      ]
+     },
+     "layers": [
+      {
+       "type": "image",
+       "src": "assets/screenshot.png",
+       "w": 1920
+      }
+     ]
+    },
+    {
+     "type": "rect",
+     "w": 1920,
+     "h": 1080,
+     "fill": {
+      "type": "linear",
+      "angle": 90,
+      "stops": [
+       [
+        0,
+        "#1a0d1000"
+       ],
+       [
+        0.35,
+        "#1a0d1040"
+       ],
+       [
+        0.62,
+        "#1a0d10f0"
+       ],
+       [
+        1,
+        "#1a0d10ff"
+       ]
+      ]
+     }
+    },
+    {
+     "type": "text",
+     "id": "name",
+     "text": "Keycap Cleaner",
+     "font": "display",
+     "size": 180,
+     "color": "cream",
+     "fitWidth": 1680,
+     "y": 740,
+     "start": 0.25,
+     "enter": {
+      "type": "rise",
+      "by": "word",
+      "stagger": 0.1,
+      "duration": 0.5
+     }
+    },
+    {
+     "type": "group",
+     "id": "cta",
+     "start": 0.7,
+     "pivot": [
+      960,
+      950
+     ],
+     "enter": {
+      "type": "pop",
+      "duration": 0.45
+     },
+     "layers": [
+      {
+       "type": "rect",
+       "y": 950,
+       "w": 620,
+       "h": 120,
+       "radius": 30,
+       "fill": "yellow"
+      },
+      {
+       "type": "text",
+       "y": 950,
+       "text": "Wishlist it now",
+       "font": "sans-bold",
+       "size": 66,
+       "color": "brown"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

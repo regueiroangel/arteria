@@ -1,0 +1,99 @@
+namespace arteria
+
+// What each effect costs on a full HD frame: `blood bench` runs these. Every one draws on a canvas that is already warm.
+
+fn hd() -> Canvas { let c = Canvas.new(1920, 1080); c.flood(Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 }, Rgba { r: 13, g: 5, b: 7, a: 255 }); c }
+fn all_hd() -> Clip { Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 } }
+fn bench_box() -> Canvas { let c = Canvas.clear(1920, 1080); c.flood(Clip { x0: 460, y0: 340, x1: 1460, y1: 740 }, Rgba { r: 255, g: 27, b: 54, a: 255 }); c }
+
+/// The whole of bloom: shrink, blur, add.
+pub fn bench_bloom_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let s = Soft.new()
+    let n: u64 = 0
+    while b.step() { s.take(c, all_hd(), 8, 140.0); s.blur(40.0, [true, true, true, true]); c.lay_soft(s, all_hd(), 0.5, .Screen, .None); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// A blur of 12 pixels over a 1000 by 400 shape.
+pub fn bench_blur_layer(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let o = bench_box()
+    let s = Soft.new()
+    let q = Clip { x0: 420, y0: 300, x1: 1500, y1: 780 }
+    let n: u64 = 0
+    while b.step() { s.take(o, q, 4, 0.0); s.blur(12.0, [false, false, false, false]); c.lay_soft(s, q, 1.0, .Normal, .None); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+pub fn bench_blend_screen_layer(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let o = bench_box()
+    let n: u64 = 0
+    while b.step() { c.lay(o, o.touched(), 0.5, .Screen); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+pub fn bench_vignette_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let m = vignette_map(1920, 1080, 0.4)
+    let n: u64 = 0
+    while b.step() { c.vignette(m.view_of()); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+pub fn bench_aberration_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let row: Vec<u8> = []
+    let n: u64 = 0
+    while b.step() { c.split(6.0, mut row); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+pub fn bench_grain_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let n: u64 = 0
+    while b.step() { c.grain(6.0, n); n = n.wrapping_add(1) }
+    n
+}
+
+/// A hundred shaded blood cells of 60 pixels.
+pub fn bench_100_cells(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let n: u64 = 0
+    while b.step() {
+        for i in 0..100u64 { c.cell(all_hd(), 40.0 + (i % 20).to_f64() * 95.0, 60.0 + (i / 20).to_f64() * 200.0, 30.0, i.to_f64() * 9.0, i.to_f64() * 31.0, Rgba { r: 255, g: 27, b: 54, a: 255 }, 1.0, 0.0) }
+        n = n.wrapping_add(c.px[0].to_u64())
+    }
+    n
+}
+
+/// One sample of motion blur over a 1000 by 400 layer.
+pub fn bench_motion_sample(mut b: std.perf.Bencher) -> u64 {
+    let o = bench_box()
+    let p = Pile.new()
+    let n: u64 = 0
+    while b.step() { p.start(1920, 1080, o.touched()); p.add(o); n = n.wrapping_add(p.sum[0].to_u64()) }
+    n
+}
+
+/// A line of 2,400 points, as a band with round corners.
+pub fn bench_plot_2400(mut b: std.perf.Bencher) -> u64 {
+    let v: Vec<f64> = []
+    for i in 0..2400u64 { v.push(chance(1, i, 0)) }
+    let l = plot(v, 1900.0, 300.0, 0.0, 1.0)
+    let c = hd()
+    let k = Brush.new(1920)
+    let n: u64 = 0
+    while b.step() { let o = Outline.new(); l.band(4.0, true, 1.0, 1.0, 1.0, mut o); c.solid(mut k, o, Affine.move_by(10.0, 400.0), all_hd(), Rgba { r: 255, g: 27, b: 54, a: 255 }, 1.0); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// The canvas as the encoder wants it.
+pub fn bench_to_video_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let o: Vec<u8> = Vec.filled<u8>(1920 * 1080 * 3 / 2, 0)
+    let n: u64 = 0
+    while b.step() { c.yuv(mut o.view_of_mut()); n = n.wrapping_add(o[0].to_u64()) }
+    n
+}

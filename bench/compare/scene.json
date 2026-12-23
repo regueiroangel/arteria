@@ -1,0 +1,14 @@
+{
+  "//": "Five seconds, the same in every tool of this folder: a title that comes in word by word, a card with a shadow that travels, a counter and a bar. No motion blur, because not every tool has it.",
+  "size": [1920, 1080], "fps": 60, "background": "#f4ebdf",
+  "scenes": [{ "duration": 5, "layers": [
+    { "type": "text", "font": "display", "text": "The same five seconds", "size": 120, "anchor": "left", "x": 110, "y": 160, "color": "#140a0c", "enter": { "type": "up", "by": "word", "stagger": 0.08, "duration": 0.5, "distance": 60, "ease": "out-cubic" } },
+    { "type": "group", "animate": { "x": [[0, 700], [1.5, 0, "in-out-cubic"], [3.5, 0], [5, -200, "in-out-cubic"]] }, "layers": [
+      { "type": "rect", "x": 1330, "y": 560, "w": 950, "h": 530, "radius": 24, "fill": "#e3142b", "shadow": { "blur": 60, "y": 24, "color": "#140a0c40" } },
+      { "type": "text", "font": "display", "text": "An AI made\nthis video.", "size": 110, "anchor": "left", "x": 930, "y": 560, "color": "#f4ebdf", "lineHeight": 1.1 }
+    ] },
+    { "type": "text", "font": "display", "text": "{value}", "size": 260, "anchor": "left", "x": 110, "y": 560, "color": "#e3142b", "animate": { "value": [[0.5, 0], [4.5, 300, "linear"]] } },
+    { "type": "rect", "anchor": "left", "x": 110, "y": 960, "w": 1700, "h": 40, "radius": 20, "fill": "#dcd2c6" },
+    { "type": "rect", "anchor": "left", "x": 110, "y": 960, "h": 40, "radius": 20, "fill": "#e3142b", "animate": { "w": [[0.5, 40], [4.5, 1700, "linear"]] } }
+  ] }]
+}

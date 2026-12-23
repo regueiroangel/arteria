@@ -1,0 +1,60 @@
+namespace arteria
+
+/// A flat sheet placed in space: where its x axis, its y axis, its front and its corner go. x goes right, y down, z towards the eye.
+@derive(Copy)
+pub struct Space { ux: f64, uy: f64, uz: f64, vx: f64, vy: f64, vz: f64, nx: f64, ny: f64, nz: f64, tx: f64, ty: f64, tz: f64 }
+
+pub fn Space.id() -> Space { Space { ux: 1.0, uy: 0.0, uz: 0.0, vx: 0.0, vy: 1.0, vz: 0.0, nx: 0.0, ny: 0.0, nz: 1.0, tx: 0.0, ty: 0.0, tz: 0.0 } }
+pub fn Space.move_by(x: f64, y: f64, z: f64) -> Space { let s = Space.id(); s.tx = x; s.ty = y; s.tz = z; s }
+pub fn Space.scale(k: f64) -> Space { let s = Space.id(); s.ux = k; s.vy = k; s.nz = k; s }
+
+fn sin_cos(degrees: f64) -> (f64, f64) { let r = degrees * std.f64.PI / 180.0; (std.f64.sin(r), std.f64.cos(r)) }
+
+/// Turns in the plane, clockwise.
+pub fn Space.turn(d: f64) -> Space { if d == 0.0 { return Space.id() }; let (s, c) = sin_cos(d); let r = Space.id(); r.ux = c; r.uy = s; r.vx = 0.0 - s; r.vy = c; r }
+/// Turns around the horizontal axis: above 0 the top goes away.
+pub fn Space.turn_x(d: f64) -> Space { if d == 0.0 { return Space.id() }; let (s, c) = sin_cos(d); let r = Space.id(); r.vy = c; r.vz = s; r.ny = 0.0 - s; r.nz = c; r }
+/// Turns around the vertical axis: above 0 the right side goes away.
+pub fn Space.turn_y(d: f64) -> Space { if d == 0.0 { return Space.id() }; let (s, c) = sin_cos(d); let r = Space.id(); r.ux = c; r.uz = 0.0 - s; r.nx = s; r.nz = c; r }
+
+pub fn Space.at(m: Space, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (m.ux * x + m.vx * y + m.nx * z + m.tx, m.uy * x + m.vy * y + m.ny * z + m.ty, m.uz * x + m.vz * y + m.nz * z + m.tz)
+}
+fn Space.along(m: Space, x: f64, y: f64, z: f64) -> (f64, f64, f64) { (m.ux * x + m.vx * y + m.nx * z, m.uy * x + m.vy * y + m.ny * z, m.uz * x + m.vz * y + m.nz * z) }
+
+/// `m` after `n`: first `n`, then `m`.
+pub fn Space.on(m: Space, n: Space) -> Space {
+    let u = m.along(n.ux, n.uy, n.uz)
+    let v = m.along(n.vx, n.vy, n.vz)
+    let w = m.along(n.nx, n.ny, n.nz)
+    let t = m.at(n.tx, n.ty, n.tz)
+    Space { ux: u.0, uy: u.1, uz: u.2, vx: v.0, vy: v.1, vz: v.2, nx: w.0, ny: w.1, nz: w.2, tx: t.0, ty: t.1, tz: t.2 }
+}
+
+/// The eye: `far` pixels in front of the frame, looking at `cx, cy`. `then` moves the finished picture.
+@derive(Copy)
+pub struct Lens { far: f64, cx: f64, cy: f64, then: Affine }
+
+pub fn Lens.new(w: f64, h: f64) -> Lens { Lens { far: 2000.0, cx: w / 2.0, cy: h / 2.0, then: Affine.id() } }
+
+/// How the sheet looks through the lens.
+pub fn Lens.see(l: Lens, s: Space) -> Affine {
+    if s.uz == 0.0 && s.vz == 0.0 && s.tz == 0.0 { return l.then.on(Affine.six(s.ux, s.uy, s.vx, s.vy, s.tx, s.ty)) }
+    let q = 1.0 / l.far
+    let m = Affine {
+        a: s.ux - l.cx * s.uz * q, b: s.uy - l.cy * s.uz * q, c: s.vx - l.cx * s.vz * q, d: s.vy - l.cy * s.vz * q,
+        e: s.tx - l.cx * s.tz * q, f: s.ty - l.cy * s.tz * q, g: 0.0 - s.uz * q, h: 0.0 - s.vz * q, i: 1.0 - s.tz * q,
+    }
+    // A sheet that faces the eye is only larger or smaller.
+    if s.uz == 0.0 && s.vz == 0.0 && m.i > NEAR { let k = 1.0 / m.i; return l.then.on(Affine.six(m.a * k, m.b * k, m.c * k, m.d * k, m.e * k, m.f * k)) }
+    l.then.on(m)
+}
+
+/// A point of space on the frame, and how much things are enlarged there; 0 when it is behind the eye.
+pub fn Lens.dot(l: Lens, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let w = 1.0 - z / l.far
+    if w < NEAR { return (0.0, 0.0, 0.0) }
+    let px = l.cx + (x - l.cx) / w
+    let py = l.cy + (y - l.cy) / w
+    (l.then.x(px, py), l.then.y(px, py), l.then.size() / w)
+}

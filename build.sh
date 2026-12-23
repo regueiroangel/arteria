@@ -1,0 +1,3 @@
+#!/bin/bash
+# Builds bin/arteria. Needs Blood 0.0.19 (https://github.com/anomalyco/blood).
+cd "$(dirname "$(readlink -f "$0")")/engine" && . ../env.sh && mkdir -p ../bin && blood build --release -o ../bin/arteria "$@"

@@ -1,0 +1,124 @@
+namespace arteria
+
+/// Draws frame `n` of a 64 x 64 scene.
+fn shot(scenes: str, n: u64) -> Canvas needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let text = "{\"size\": [64, 64], \"fps\": 10, \"scenes\": $scenes}"
+    let sh = try { load(read_scene(text, "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+    let d = Desk.new(64, 64)
+    try { d.draw(sh, n)? } catch { _ => { assert false } }
+    let Desk { cv, .. } = move d
+    cv
+}
+
+fn at(c: Canvas, x: u64, y: u64) -> (u8, u8, u8) { let i = (y * c.w + x) * 4; (c.px[i], c.px[i + 1], c.px[i + 2]) }
+
+test "a rect lands where it says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"layers\": [{\"type\": \"rect\", \"x\": 32, \"y\": 32, \"w\": 20, \"h\": 10, \"fill\": \"#ff8000\"}]}]", 0)
+        assert at(c, 22, 27) == (255, 128, 0)
+        assert at(c, 41, 36) == (255, 128, 0)
+        assert at(c, 21, 27) == (0, 0, 0)
+        assert at(c, 42, 36) == (0, 0, 0)
+        assert at(c, 30, 37) == (0, 0, 0)
+    }
+}
+
+test "opacity mixes and groups pass it on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"background\": \"#ffffff\", \"layers\": [{\"type\": \"group\", \"opacity\": 0.5, \"layers\": [{\"type\": \"rect\", \"w\": 20, \"h\": 20, \"fill\": \"#000000\"}]}]}]", 0)
+        let (r, _, _) = at(c, 32, 32)
+        assert r >= 126 && r <= 129
+    }
+}
+
+test "keyframes move a layer and groups scale around the middle" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = "[{\"duration\": 2, \"layers\": [{\"type\": \"rect\", \"y\": 10, \"w\": 4, \"h\": 4, \"animate\": {\"x\": [[0, 10], [1, 50, \"linear\"]]}}, {\"type\": \"group\", \"scale\": 2, \"layers\": [{\"type\": \"rect\", \"y\": 40, \"w\": 4, \"h\": 4, \"fill\": \"#0000ff\"}]}]}]"
+        let c = shot(s, 5)
+        assert at(c, 30, 10) == (255, 255, 255)
+        assert at(c, 10, 10) == (0, 0, 0)
+        assert at(c, 32, 48) == (0, 0, 255)
+        assert at(c, 32, 53) == (0, 0, 0)
+    }
+}
+
+test "transitions show both scenes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let two = { "[{\"duration\": 1, \"background\": \"#ff0000\"}, {\"duration\": 2, \"background\": \"#0000ff\", \"transition\": {\"type\": \"KIND\", \"duration\": 1, \"ease\": \"linear\"}}]" }
+        let push = shot(two.replace("KIND", "push-left"), 15)
+        assert at(push, 10, 30) == (255, 0, 0)
+        assert at(push, 50, 30) == (0, 0, 255)
+        let fade = shot(two.replace("KIND", "fade"), 15)
+        let (r, _, b) = at(fade, 10, 30)
+        assert r > 120 && r < 135 && b > 120 && b < 135
+        assert at(shot(two.replace("KIND", "fade"), 25), 10, 30) == (0, 0, 255)
+    }
+}
+
+test "text is centred on its capitals" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"layers\": [{\"type\": \"text\", \"text\": \"H\", \"size\": 40}]}]", 0)
+        let top: u64 = 64; let low: u64 = 0; let left: u64 = 64; let right: u64 = 0
+        for y in 0..64u64 { for x in 0..64u64 { if at(c, x, y).0 > 128 { top = std.num.min(top, y); low = std.num.max(low, y); left = std.num.min(left, x); right = std.num.max(right, x) } } }
+        assert top + low >= 62 && top + low <= 64
+        assert left + right >= 61 && left + right <= 65
+        assert low - top > 24 && low - top < 32
+    }
+}
+
+test "maxWidth breaks lines between words" {
+    let f = test_font()
+    let fonts: Vec<Font> = []
+    fonts.push(move f)
+    let w = Words { spans: [Span { text: "HH HH HH", c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size: 10.0, align: 0.0, lead: 1.5, wide: 35.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }
+    let l = lay(w, fonts, ["HH HH HH"], Wear.plain(), [])
+    assert l.lines == 2 && l.words == 3 && l.letters == 6
+    assert l.puts[4].line == 1 && l.puts[4].x == 0.0
+    assert l.w <= 35.0
+    w.wide = 0.0
+    w.most = 40.0
+    let f = lay(w, fonts, ["HH HH HH"], Wear.plain(), [])
+    assert f.lines == 1 && f.w > 39.9 && f.w < 40.1 && f.size < 10.0
+}
+
+test "video colours come back" {
+    let c = Canvas.new(16, 16)
+    c.flood(Clip { x0: 0, y0: 0, x1: 16, y1: 16 }, Rgba { r: 200, g: 60, b: 30, a: 255 })
+    let yuv: Vec<u8> = Vec.filled<u8>(384, 0)
+    c.yuv(mut yuv.view_of_mut())
+    let back: Vec<u8> = []
+    yuv_to_rgba(yuv.view_of(), 16, 16, mut back)
+    for q in [(0u64, 200i64), (1, 60), (2, 30)] { let d = back[q.0].to_i64() - q.1; assert d >= -3 && d <= 3 }
+}
+
+test "advice finds text outside the frame" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = try { load(read_scene("{\"size\": [640, 360], \"scenes\": [{\"duration\": 3, \"layers\": [{\"type\": \"text\", \"text\": \"Too wide for this\", \"size\": 120}, {\"type\": \"text\", \"text\": \"tiny\", \"size\": 6}]}]}", "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+        let a = advice(sh)
+        assert a.len() == 2
+        assert a[0].contains("outside the frame")
+        assert a[1].contains("hard to read")
+    }
+}
+
+test "advice finds text under a picture" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let scene = { "{\"size\": [640, 360], \"scenes\": [{\"duration\": 3, \"layers\": [ONE, TWO]}]}" }
+        let text = { "{\"type\": \"text\", \"text\": \"Hello\", \"size\": 60}" }
+        let card = { "{\"type\": \"rect\", \"x\": 380, \"w\": 80, \"h\": 100}" }
+        let sh = try { load(read_scene(scene.replace("ONE", text).replace("TWO", card), "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+        assert advice(sh)[0].contains("goes under")
+        let ok = try { load(read_scene(scene.replace("ONE", card).replace("TWO", text), "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+        assert advice(ok)[0].contains("half on and half off")
+    }
+}
+
+test "advice leaves alone what says check false" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let wide = { "{\"size\": [640, 360], \"scenes\": [{\"duration\": 3, \"layers\": [{\"type\": \"group\", FLAG\"layers\": [{\"type\": \"text\", \"text\": \"Too wide for this\", \"size\": 120}]}]}]}" }
+        let on = try { load(read_scene(wide.replace("FLAG", ""), "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+        let off = try { load(read_scene(wide.replace("FLAG", "\"check\": false, "), "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+        assert advice(on).len() == 1
+        assert advice(off).len() == 0
+    }
+}

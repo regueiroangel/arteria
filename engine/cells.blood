@@ -1,0 +1,116 @@
+namespace arteria
+
+/// Where particles come from and go.
+pub enum Flow {
+    /// Along a line, over and over.
+    Stream { line: Line }
+    /// Out of a place, once or `rate` a second.
+    Burst { rate: f64 }
+    /// From anywhere to the inside of a text or shape, as "progress" goes from 0 to 1.
+    Form { spots: Vec<f64> }
+}
+
+@derive(Copy, Eq)
+pub enum Grain { Dot, Cell, Glow, Square }
+
+pub struct Cells {
+    n: u64, seed: u64, flow: Flow, grain: Grain, small: f64, large: f64, inks: Vec<Rgba>, slow: f64, fast: f64, life0: f64, life1: f64,
+    angle: f64, arc: f64, gravity: f64, drag: f64, wide: f64, high: f64, depth: f64, swirl: f64, words: Vec<Words>, weight: f64, width: f64,
+}
+
+/// A number from 0 to 1 that depends only on what it is asked with.
+@overflow(wrap)
+pub fn chance(seed: u64, i: u64, k: u64) -> f64 {
+    let z = seed * 0x9E3779B97F4A7C15 + i * 0xBF58476D1CE4E5B9 + k * 0x94D049BB133111EB + 0x632BE59BD9B4E019
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z = z ^ (z >> 31)
+    (z >> 11).to_f64() / 9007199254740992.0
+}
+
+/// One particle at one moment, in the layer's own space. `tip` is how far it leans back and `turn` which way, in degrees.
+@derive(Copy)
+pub struct Cell { x: f64, y: f64, z: f64, r: f64, alpha: f64, c: Rgba, tip: f64, turn: f64 }
+
+fn between(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+
+/// Points spread evenly over what `cv` shows, about `want` of them, measured from `(ox, oy)`, in a random order.
+pub fn scatter(cv: Canvas, want: u64, ox: f64, oy: f64, seed: u64) -> Vec<f64> {
+    let area: u64 = 0
+    for i in 0..cv.w * cv.h { if cv.px[i * 4 + 3] > 127 { area += 1 } }
+    let out: Vec<f64> = []
+    if area == 0 || want == 0 { return out }
+    let step = std.f64.max(1.0, std.f64.sqrt(area.to_f64() / want.to_f64()))
+    let rows = (cv.h.to_f64() / step).to_u64() + 1
+    let cols = (cv.w.to_f64() / step).to_u64() + 1
+    for r in 0..rows { for c in 0..cols {
+        let k = r * cols + c
+        let x = (c.to_f64() + 0.5 + (if r % 2 == 1 { 0.5 } else { 0.0 }) + (chance(seed, k, 40) - 0.5) * 0.5) * step
+        let y = (r.to_f64() + 0.5 + (chance(seed, k, 41) - 0.5) * 0.5) * step
+        if x >= cv.w.to_f64() || y >= cv.h.to_f64() { continue }
+        if cv.px[(y.to_u64() * cv.w + x.to_u64()) * 4 + 3] > 127 { out.push(x - ox); out.push(y - oy) }
+    } }
+    let n = out.len() / 2
+    for i in 0..n {
+        let j = i + (chance(seed, i, 42) * (n - i).to_f64()).to_u64()
+        for q in 0..2u64 { let a = out[i * 2 + q]; out[i * 2 + q] = out[j * 2 + q]; out[j * 2 + q] = a }
+    }
+    out
+}
+
+/// More often near 0 than near its ends, from -1 to 1.
+fn Cells.spread(p: Cells, i: u64, k: u64) -> f64 { chance(p.seed, i, k) + chance(p.seed, i, k + 20) - 1.0 }
+
+/// `t` counts from the layer's start; `go` is its "progress".
+pub fn Cells.at(p: Cells, i: u64, t: f64, go: f64) -> Option<Cell> {
+    let r = between(p.small, p.large, chance(p.seed, i, 1)) / 2.0
+    let c = p.inks[(chance(p.seed, i, 2) * p.inks.len().to_f64()).to_u64()]
+    let pace = between(p.slow, p.fast, chance(p.seed, i, 3))
+    // Flat ones tumble, each at its own pace.
+    let tip = chance(p.seed, i, 15) * 360.0 + t * (chance(p.seed, i, 16) - 0.5) * 220.0
+    let spin = chance(p.seed, i, 17) * 360.0 + t * (chance(p.seed, i, 18) - 0.5) * 80.0
+    match p.flow {
+        .Stream { line } => {
+            let s0 = chance(p.seed, i, 4) + t * pace
+            let s = s0 - std.f64.floor(s0)
+            if s > go { return .None }
+            let (x, y, turn) = line.at(s * line.length())
+            let (sn, cs) = sin_cos(turn)
+            let off = p.spread(i, 5) * p.wide / 2.0
+            let ends = std.f64.min(1.0, std.f64.min(s, std.f64.max(0.0, 1.0 - s)) * 25.0)
+            .Some(Cell { x: x - sn * off, y: y + cs * off, z: p.spread(i, 6) * p.depth / 2.0, r, alpha: ends, c, tip, turn: spin })
+        }
+        .Burst { rate } => {
+            let born = if rate > 0.0 { i.to_f64() / rate } else { 0.0 }
+            let life = between(p.life0, p.life1, chance(p.seed, i, 7))
+            let age = t - born
+            if age < 0.0 || age > life { return .None }
+            let a = (p.angle + (chance(p.seed, i, 8) - 0.5) * p.arc) * std.f64.PI / 180.0
+            let went = if p.drag > 0.0 { (1.0 - std.f64.exp(0.0 - p.drag * age)) / p.drag } else { age }
+            let lift = (chance(p.seed, i, 9) - 0.5) * 2.0
+            let k = age / life
+            .Some(Cell {
+                x: p.spread(i, 5) * p.wide / 2.0 + std.f64.cos(a) * pace * went, y: p.spread(i, 6) * p.high / 2.0 + std.f64.sin(a) * pace * went + p.gravity * age * age / 2.0,
+                z: lift * p.depth * std.f64.min(1.0, went), r: r * std.f64.min(1.0, age * 12.0), alpha: std.f64.min(1.0, (1.0 - k) * 3.0), c, tip, turn: spin,
+            })
+        }
+        .Form { spots } => {
+            let m = spots.len() / 2
+            if m == 0 { return .None }
+            let tx = spots[i % m * 2]
+            let ty = spots[i % m * 2 + 1]
+            // Each one leaves at its own time.
+            let late = chance(p.seed, i, 10) * 0.55
+            let u = std.f64.max(0.0, std.f64.min(1.0, (go - late) / 0.45))
+            let k = if u < 0.5 { 4.0 * u * u * u } else { let q = 2.0 - 2.0 * u; 1.0 - q * q * q / 2.0 }
+            let fx = (chance(p.seed, i, 5) - 0.5) * p.wide
+            let fy = (chance(p.seed, i, 6) - 0.5) * p.high
+            let fz = (chance(p.seed, i, 11) - 0.5) * p.depth
+            let drift = (1.0 - k) * t * pace
+            let dx = tx - fx
+            let dy = ty - fy
+            let bow = std.f64.sin(k * std.f64.PI) * p.swirl * (chance(p.seed, i, 12) - 0.3)
+            .Some(Cell { x: fx + dx * k - dy * bow + drift * p.spread(i, 13), y: fy + dy * k + dx * bow + drift * p.spread(i, 14), z: fz * (1.0 - k), r: r * between(1.6, 1.0, k), alpha: 1.0, c, tip: tip * (1.0 - k), turn: spin })
+        }
+    }
+}

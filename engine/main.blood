@@ -1,0 +1,166 @@
+namespace arteria
+
+const HELP: str = "arteria: motion graphics from one JSON file
+
+  arteria check  scene.json                      find mistakes and texts that are cut, small or too quick
+  arteria frame  scene.json --at 2.5 -o f.png    one frame (or --frame 150)
+  arteria sheet  scene.json -o sheet.png         contact sheet; --at 0,1,2.5 or --count 12 or --every 0.5
+                                                      or --scene ID for one scene; --cols 4 --width 480
+  arteria boxes  scene.json --at 2.5             where every layer is, in pixels
+  arteria render scene.json -o out.mp4           the whole video; --from 2 --to 5 for a part (seconds),
+                                                      --crf 20, --preset medium, --jobs N, --draw-only to time it,
+                                                      --gpu to encode on an NVIDIA card (sooner, larger file),
+                                                      --timings ms.json for how long each frame took to draw
+
+SKILL.md explains the scene file.
+"
+
+/// The command line: words, then options with a value.
+struct Asked { words: Vec<str>, names: Vec<str>, values: Vec<str> }
+
+const FLAGS: [str; 16] = ["--at", "--frame", "-o", "--count", "--every", "--scene", "--cols", "--width", "--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings"]
+
+fn asked_for(a: Vec<str>) -> Asked fails { Broken } {
+    let q = Asked { words: [], names: [], values: [] }
+    let i: u64 = 0
+    while i < a.len() {
+        if a[i].starts_with("-") && a[i].len() > 1 {
+            if !named(FLAGS, a[i]) { fail Broken { why: "unknown option ${a[i]}.${guess(a[i], FLAGS)} Options: ${quoted(FLAGS)}" } }
+            q.names.push(a[i].clone())
+            if a[i] == "--draw-only" || a[i] == "--gpu" { q.values.push("yes"); i += 1; continue }
+            if i + 1 >= a.len() { fail Broken { why: "${a[i]} needs a value" } }
+            q.values.push(a[i + 1].clone())
+            i += 2
+        } else { q.words.push(a[i].clone()); i += 1 }
+    }
+    q
+}
+
+fn Asked.get(q: Asked, name: str) -> Option<str> { for i in 0..q.names.len() { if q.names[i] == name { return .Some(q.values[i].clone()) } }; .None }
+
+fn Asked.num(q: Asked, name: str, other: f64) -> f64 fails { Broken } {
+    let .Some(s) = q.get(name) else { return other }
+    number(s, name)?
+}
+
+fn number(s: str, name: str) -> f64 fails { Broken } {
+    let v = try { std.json.Value.parse(if s.starts_with(".") { "0$s" } else { s.clone() })? } catch { _ => fail Broken { why: "$name: expected a number, got \"$s\"" } }
+    match v.as_f64() { .Some(x) => if x >= 0.0 { x } else { fail Broken { why: "$name: expected a positive number, got $s" } }, .None => fail Broken { why: "$name: expected a number, got \"$s\"" } }
+}
+
+fn frame_at(s: Scene, secs: f64, name: str) -> u64 fails { Broken } {
+    if secs > s.secs + 0.0001 { fail Broken { why: "$name: ${short(secs)} is past the end; the video lasts ${short(s.secs)} seconds" } }
+    std.num.min(s.frames - 1, std.f64.floor(secs * s.fps.to_f64() + 0.5).to_u64())
+}
+
+fn folder(path: str) -> str { let at: Option<u64> = .None; for i in 0..path.len() { if path.byte(i) == 47 { at = .Some(i) } }; match at { .Some(0) => "/", .Some(i) => path[0..i].clone(), .None => "" } }
+
+fn say(s: str) needs { std.sys.Stdio } { let b = std.bytes.of_str("$s\n"); try { std.sys.Stdio.write_out(b.view_of())? } catch { _ => {} } }
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Broken } {
+    let words = std.os.args()
+    for a in words { if a == "--help" || a == "-h" { say(HELP); return 0 } }
+    let q = asked_for(words)?
+    if q.words.len() == 0 || q.words[0] == "help" { say(HELP); return 0 }
+    let what = q.words[0].clone()
+    let known: [str; 5] = ["check", "frame", "sheet", "boxes", "render"]
+    if !named(known, what) { fail Broken { why: "unknown command \"$what\".${guess(what, known)} Run \"arteria help\"" } }
+    if q.words.len() < 2 { fail Broken { why: "$what needs a scene file, like: arteria $what scene.json" } }
+    let file = q.words[1].clone()
+    let text = try { std.sys.Fs.read_text(file)? } catch { _ => fail Broken { why: "cannot read the scene file $file" } }
+    let scene = try { read_scene(text, folder(file), true)? } catch { Wrong { list } => { for e in list { std.sys.Stdio.eprintln("error: $e") }; std.sys.Stdio.eprintln("${list.len()} error${if list.len() == 1 { "" } else { "s" }} in $file"); return 1 } }
+    let jobs = q.num("--jobs", std.tasks.Tasks.width().to_f64())?.to_u64()
+    if jobs == 0 { jobs = 1 }
+    let fps = scene.fps.to_f64()
+    let total = scene.frames
+    let since = std.sys.Clock.now()
+    if what == "check" || what == "boxes" {
+        let n = if what == "boxes" { match q.get("--frame") { .Some(_) => std.num.min(total - 1, q.num("--frame", 0.0)?.to_u64()), .None => frame_at(scene, q.num("--at", 0.0)?, "--at")? } } else { 0 }
+        let tmp = "${file}.tmp"
+        if what == "check" { hear(mut scene)? }
+        let sh = load(move scene, 0, 0, tmp, 1.0)?
+        if what == "boxes" { for l in boxes(sh, n) { say(l) }; return 0 }
+        let list = advice(sh)
+        for a in list { say("warning: $a") }
+        say("ok: ${sh.scene.w}x${sh.scene.h} at ${sh.scene.fps} fps, ${sh.scene.parts.len()} scenes, ${fixed(sh.scene.secs, 2)} s, ${sh.scene.frames} frames, ${list.len()} warnings")
+        return 0
+    }
+    let out = match q.get("-o") { .Some(o) => o, .None => if what == "render" { "out.mp4" } else if what == "sheet" { "sheet.png" } else { "frame.png" } }
+    let tmp = "$out.tmp"
+    if what == "frame" {
+        let n = match q.get("--frame") { .Some(_) => q.num("--frame", 0.0)?.to_u64(), .None => frame_at(scene, q.num("--at", 0.0)?, "--at")? }
+        if n >= total { fail Broken { why: "--frame: the last frame is ${total - 1}" } }
+        let sh = load(move scene, n, n + 1, tmp, 1.0)?
+        let im = still(sh, n)?
+        sh.clean(tmp)
+        save(im, out)?
+        say("$out: frame $n, ${fixed(n.to_f64() / fps, 3)} s")
+        return 0
+    }
+    if what == "sheet" {
+        let at: Vec<u64> = []
+        let from: f64 = 0.0
+        let to = scene.secs
+        if q.get("--scene") is .Some(id) {
+            let ids: Vec<str> = []
+            let hit = false
+            for i in 0..scene.parts.len() { let p = scene.parts[i]; if p.name == id || "$i" == id { from = p.at; to = p.at + p.secs; hit = true }; ids.push(if p.name.len() > 0 { p.name.clone() } else { "$i" }) }
+            if !hit { fail Broken { why: "--scene: no scene \"$id\". Scenes: ${quoted(ids.view_of())}" } }
+        }
+        if q.get("--at") is .Some(list) { for s in list.split(",") { at.push(frame_at(scene, number(s.trim(), "--at")?, "--at")?) } }
+        else if q.get("--every") is .Some(_) {
+            let e = q.num("--every", 1.0)?
+            if e * fps < 1.0 { fail Broken { why: "--every: that is less than one frame" } }
+            let t = from
+            while t < to - 0.0001 && at.len() < 400 { at.push(frame_at(scene, t, "--every")?); t += e }
+        } else {
+            let n = std.num.max(1u64, std.num.min(400u64, q.num("--count", 12.0)?.to_u64()))
+            for i in 0..n { at.push(frame_at(scene, from + (to - from) * (i.to_f64() + 0.5) / n.to_f64(), "--count")?) }
+        }
+        let cols = std.num.max(1u64, std.num.min(at.len(), q.num("--cols", 4.0)?.to_u64()))
+        let wide = std.num.max(32u64, std.num.min(scene.w, q.num("--width", 480.0)?.to_u64()))
+        let lo = total
+        let hi: u64 = 0
+        for n in at { lo = std.num.min(lo, n); hi = std.num.max(hi, n) }
+        // Twice the size of the thumbnail is enough detail, and saves disk.
+        let detail = std.f64.min(1.0, 2.0 * wide.to_f64() / scene.w.to_f64())
+        let sh = load(move scene, lo, hi + 1, tmp, detail)?
+        let im = sheet(sh, at, cols, wide, jobs)?
+        sh.clean(tmp)
+        save(im, out)?
+        say("$out: ${at.len()} frames, ${im.w}x${im.h}")
+        return 0
+    }
+    let from = frame_at(scene, q.num("--from", 0.0)?, "--from")?
+    let to = match q.get("--to") { .Some(_) => std.num.min(total, std.f64.floor(q.num("--to", 0.0)? * fps + 0.5).to_u64()), .None => total }
+    if to <= from { fail Broken { why: "--to must come after --from" } }
+    let only = q.get("--draw-only") is .Some(_)
+    let preset = match q.get("--preset") { .Some(p) => p, .None => "medium" }
+    hear(mut scene)?
+    let sh = load(move scene, from, to, tmp, 1.0)?
+    let j = Job { from, to, jobs, crf: q.num("--crf", 20.0)?.to_u64(), preset, out: out.clone(), draw_only: only, gpu: q.get("--gpu") is .Some(_) }
+    let times = Times { ms: [] }
+    // The clip frames go away whether or not the render works.
+    let bad: Option<str> = try { render(sh, j, mut times)?; Option.None } catch { Broken { why } => .Some(why) }
+    sh.clean(tmp)
+    if bad is .Some(why) { fail Broken { why } }
+    if q.get("--timings") is .Some(to) {
+        let s = "["
+        for i in 0..times.ms.len() { if i > 0 { s.push(",") }; s.push(fixed(times.ms[i], 2)) }
+        s.push("]\n")
+        try { std.sys.Fs.write(to, std.bytes.of_str(s))? } catch { _ => fail Broken { why: "cannot write $to" } }
+    }
+    let secs = (std.sys.Clock.now() - since).to_f64() / 1.0e9
+    let n = to - from
+    say("${if only { "drawn only" } else { out }}: $n frames, ${fixed(n.to_f64() / fps, 2)} s of video in ${fixed(secs, 2)} s (${fixed(n.to_f64() / secs, 0)} frames per second, $jobs threads)")
+    0
+}
+
+fn save(im: image.Image, out: str) needs { std.sys.Fs } fails { Broken } {
+    try { std.sys.Fs.write(out, image.png_encode(im)?)? } catch { _ => fail Broken { why: "cannot write $out: does its folder exist?" } }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    std.sys.Process.ignore_sigpipe()
+    try { provide { std.tasks.PoolTasks } { run()? } } catch { Broken { why } => { std.sys.Stdio.eprintln("error: $why"); 1 } }
+}

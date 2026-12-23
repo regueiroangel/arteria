@@ -1,0 +1,234 @@
+namespace arteria
+
+/// One layer in the middle of a 64 x 64 black scene, drawn at frame `n` of 10 per second.
+fn one(layer: str, n: u64) -> Canvas needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } { shot("[{\"duration\": 2, \"layers\": [$layer]}]", n) }
+fn light(c: Canvas) -> u64 { let s: u64 = 0; for i in 0..c.w * c.h { s += c.px[i * 4].to_u64() + c.px[i * 4 + 1].to_u64() + c.px[i * 4 + 2].to_u64() }; s }
+
+test "a mask keeps what it covers and invert keeps the rest" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"rect\", \"w\": 60, \"h\": 60, \"fill\": \"#ff0000\", \"mask\": {\"type\": \"rect\", \"x\": 16, \"w\": 32, \"h\": 64INV}}" }
+        let a = one(l.replace("INV", ""), 0)
+        assert at(a, 10, 32) == (255, 0, 0)
+        assert at(a, 50, 32) == (0, 0, 0)
+        let b = one(l.replace("INV", ", \"invert\": true"), 0)
+        assert at(b, 10, 32) == (0, 0, 0)
+        assert at(b, 50, 32) == (255, 0, 0)
+    }
+}
+
+test "blend modes mix colours" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"fill\": \"#ff8040\"}, {\"type\": \"rect\", \"w\": 20, \"h\": 20, \"fill\": \"#408080\", \"blend\": \"MODE\"}" }
+        assert at(one(l.replace("MODE", "add"), 0), 32, 32) == (255, 255, 192)
+        assert at(one(l.replace("MODE", "multiply"), 0), 32, 32) == (64, 64, 32)
+        assert at(one(l.replace("MODE", "difference"), 0), 32, 32) == (191, 0, 64)
+        assert at(one(l.replace("MODE", "screen"), 0), 32, 32) == (255, 192, 160)
+    }
+}
+
+test "blur spreads the light without losing it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"rect\", \"w\": 20, \"h\": 20, \"blur\": SIZE}" }
+        let sharp = one(l.replace("SIZE", "0"), 0)
+        let soft = one(l.replace("SIZE", "4"), 0)
+        assert at(soft, 32, 32).0 > 200
+        assert at(soft, 32, 22).0 > 90 && at(soft, 32, 22).0 < 165
+        let a = light(sharp).to_f64()
+        assert std.f64.abs(light(soft).to_f64() - a) < a * 0.03
+    }
+}
+
+test "glow lights up what is around and leaves the layer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"rect\", \"w\": 20, \"h\": 20, \"fill\": \"#ff0000\", \"glow\": {\"strength\": 1, \"radius\": 8, \"color\": \"#0000ff\"}}", 0)
+        assert at(c, 32, 32).0 == 255
+        assert at(c, 32, 18).2 > 40
+        assert at(c, 32, 18).0 == 0
+    }
+}
+
+test "a path is drawn as far as trimEnd says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"path\", \"d\": \"M0 32 H64\", \"stroke\": \"#00ff00\", \"strokeWidth\": 8, \"animate\": {\"trimEnd\": [[0, 0], [1, 1]]}}", 5)
+        assert at(c, 20, 32) == (0, 255, 0)
+        assert at(c, 45, 32) == (0, 0, 0)
+        assert at(c, 20, 40) == (0, 0, 0)
+    }
+}
+
+test "a path turns into another" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"path\", \"d\": \"M10 10 H30 V30 H10 Z\", \"to\": \"M40 40 H60 V60 H40 Z\", \"morph\": AT}" }
+        assert at(one(l.replace("AT", "0"), 0), 20, 20) == (255, 255, 255)
+        assert at(one(l.replace("AT", "0.5"), 0), 35, 35) == (255, 255, 255)
+        assert at(one(l.replace("AT", "1"), 0), 50, 50) == (255, 255, 255)
+        assert at(one(l.replace("AT", "1"), 0), 20, 20) == (0, 0, 0)
+    }
+}
+
+test "what is nearer is larger and the camera goes in" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let near = one("{\"type\": \"rect\", \"w\": 10, \"h\": 10, \"z\": 1000}", 0)
+        assert at(near, 23, 32) == (255, 255, 255)
+        assert at(near, 21, 32) == (0, 0, 0)
+        let cam = shot("[{\"duration\": 1, \"camera\": {\"perspective\": 100, \"z\": 50}, \"layers\": [{\"type\": \"rect\", \"w\": 10, \"h\": 10}]}]", 0)
+        assert at(cam, 23, 32) == (255, 255, 255)
+        assert at(cam, 21, 32) == (0, 0, 0)
+    }
+}
+
+test "a turned sheet narrows and its far side is shorter" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"camera\": {\"perspective\": 100}, \"layers\": [{\"type\": \"rect\", \"w\": 40, \"h\": 40, \"rotateY\": 60}]}]", 0)
+        let left: u64 = 0
+        let right: u64 = 0
+        for y in 0..64u64 { if at(c, 21, y).0 > 128 { left += 1 }; if at(c, 38, y).0 > 128 { right += 1 } }
+        assert at(c, 14, 32) == (0, 0, 0)
+        assert left > right + 5
+        assert right > 20
+    }
+}
+
+test "repeat makes copies, each a step further" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"rect\", \"x\": 8, \"w\": 6, \"h\": 6, \"repeat\": {\"count\": 3, \"x\": 20, \"delay\": 0.5}, \"animate\": {\"opacity\": [[0, 0, \"hold\"], [0.1, 1, \"hold\"]]}}", 7)
+        assert at(c, 8, 32) == (255, 255, 255)
+        assert at(c, 28, 32) == (255, 255, 255)
+        assert at(c, 48, 32) == (0, 0, 0)
+    }
+}
+
+test "motion blur smears what is fast and leaves what is still" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "[{\"duration\": 2, \"motionBlur\": 1, \"layers\": [{\"type\": \"rect\", \"y\": 10, \"w\": 8, \"h\": 8}, {\"type\": \"rect\", \"y\": 40, \"w\": 8, \"h\": 8, \"animate\": {\"x\": [[0, 0], [1, 200, \"linear\"]]}}]}]" }
+        let c = shot(l, 1)
+        assert at(c, 32, 10) == (255, 255, 255)
+        let (v, _, _) = at(c, 30, 40)
+        assert v > 60 && v < 160
+    }
+}
+
+test "letters move one after another" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"text\", \"text\": \"II\", \"size\": 40, \"letters\": {\"stagger\": 1, \"animate\": {\"opacity\": [[0, 0], [0.5, 1]]}}}" }
+        let half = light(one(l, 9))
+        let all = light(one(l, 18))
+        assert half > 0 && std.f64.abs(all.to_f64() - 2.0 * half.to_f64()) < all.to_f64() * 0.02
+    }
+}
+
+test "the variable font gets heavier and wider" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"text\", \"text\": \"H\", \"font\": \"flex\", \"size\": 60, \"weight\": GRAMS, \"width\": WIDE}" }
+        let thin = light(one(l.replace("GRAMS", "100").replace("WIDE", "100"), 0))
+        let mid = light(one(l.replace("GRAMS", "450").replace("WIDE", "100"), 0))
+        let fat = light(one(l.replace("GRAMS", "900").replace("WIDE", "100"), 0))
+        assert thin * 3 < mid * 2 && mid * 10 < fat * 9
+        assert light(one(l.replace("GRAMS", "900").replace("WIDE", "62"), 0)) < fat
+    }
+}
+
+test "text writes the numbers of the frame" {
+    provide { std.sys.Host } {
+        let s = try { read_scene("{\"data\": {\"ms\": [1.5, 2.25, 3]}, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"text\", \"text\": \"f{frame} {data.ms} ms\", \"decimals\": 1}]}]}", "", false)? } catch { _ => { assert false } }
+        if s.parts[0].layers[0].kind is .Words { w } {
+            assert w.told(0.0, 1, 60.0, s.data)[0] == "f1 2.3 ms"
+            assert w.told(0.0, 9, 60.0, s.data)[0] == "f9 3.0 ms"
+        } else { assert false }
+        assert wrong("{\"data\": {\"ms\": [1]}, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"text\", \"text\": \"{data.mss}\"}]}]}")[0].contains("Did you mean \"ms\"?")
+    }
+}
+
+test "particles are the same every time and form a text" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let burst = { "{\"type\": \"particles\", \"burst\": true, \"count\": 50, \"size\": 3, \"speed\": 30}" }
+        assert light(one(burst, 5)) > 0
+        assert one(burst, 5).px == one(burst, 5).px
+        let form = one("{\"type\": \"particles\", \"form\": {\"text\": \"I\", \"size\": 60}, \"count\": 400, \"size\": 2, \"progress\": 1}", 0)
+        assert at(form, 32, 32).0 > 100
+        assert at(form, 5, 32) == (0, 0, 0)
+    }
+}
+
+test "an iris opens from the middle" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"background\": \"#ff0000\"}, {\"duration\": 2, \"background\": \"#0000ff\", \"transition\": {\"type\": \"iris\", \"duration\": 1, \"ease\": \"linear\"}}]", 15)
+        assert at(c, 32, 32) == (0, 0, 255)
+        assert at(c, 2, 2) == (255, 0, 0)
+    }
+}
+
+test "a group that fades does not show its layers through each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"group\", \"opacity\": 0.5, \"layers\": [{\"type\": \"rect\", \"w\": 40, \"h\": 40, \"fill\": \"#ff0000\"}, {\"type\": \"rect\", \"w\": 20, \"h\": 20, \"fill\": \"#0000ff\"}]}", 0)
+        assert at(c, 32, 32).0 == 0
+        assert at(c, 32, 32).2 > 125 && at(c, 32, 32).2 < 130
+    }
+}
+
+test "extrude gives a shape sides" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"camera\": {\"perspective\": 200}, \"layers\": [{\"type\": \"rect\", \"w\": 20, \"h\": 20, \"rotateY\": 45, \"extrude\": {\"depth\": 20, \"color\": \"#ff0000\"}}]}]", 0)
+        let red: u64 = 0
+        for x in 0..64u64 { let (r, g, _) = at(c, x, 32); if r > 60 && g < 20 { red += 1 } }
+        assert red > 8
+    }
+}
+
+test "wrong new fields say what is right" {
+    provide { std.sys.Host } {
+        assert wrong(with_layer("{\"type\": \"path\", \"d\": \"M0 0 X9\"}"))[0].contains("character 6")
+        assert wrong(with_layer("{\"type\": \"path\"}"))[0].contains("a path needs \"d\"")
+        assert wrong(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"blend\": \"scren\"}"))[0].contains("Did you mean \"screen\"?")
+        assert wrong(with_layer("{\"type\": \"particles\"}"))[0].contains("particles need one of")
+        assert wrong(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"follow\": \"M0 0 L9 9\"}"))[0].contains("\"follow\" needs \"progress\"")
+    }
+}
+
+test "a still group stays sharp and only what moves in it is smeared" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "[{\"duration\": 2, \"motionBlur\": 1, \"layers\": [{\"type\": \"group\", \"layers\": [{\"type\": \"rect\", \"y\": 10, \"w\": 8, \"h\": 8}, {\"type\": \"rect\", \"y\": 40, \"w\": 8, \"h\": 8, OFF\"animate\": {\"x\": [[0, 0], [1, 200, \"linear\"]]}}]}]}]" }
+        let c = shot(l.replace("OFF", ""), 1)
+        assert at(c, 32, 10) == (255, 255, 255)
+        assert at(c, 30, 40).0 > 60 && at(c, 30, 40).0 < 160
+        let still = shot(l.replace("OFF", "\"motionBlur\": 0, "), 1)
+        assert at(still, 20, 40) == (255, 255, 255)
+        assert at(still, 30, 40) == (0, 0, 0)
+    }
+}
+
+test "a plot is drawn along its x and carries its tip" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"data\": {\"ms\": [0, 0, 0, 0, 0]}, \"size\": [64, 64], \"fps\": 10, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"path\", \"plot\": {\"data\": \"ms\", \"w\": 60, \"h\": 20, \"min\": 0, \"max\": 1}, \"anchor\": \"bottom-left\", \"x\": 2, \"y\": 40, \"stroke\": \"#00ff00\", \"strokeWidth\": 2, \"tip\": 10, \"trimEnd\": 0.5}]}]}" }
+        let s = try { read_scene(l, "", false)? } catch { _ => { assert false } }
+        let desk = Desk.new(64, 64)
+        let sh = load(move s, 0, 1, "${std.sys.temp_dir()}/arteria-plot", 1.0)?
+        desk.draw(sh, 0)?
+        assert at(desk.cv, 12, 40).1 > 100
+        assert at(desk.cv, 32, 37) == (0, 255, 0)
+        assert at(desk.cv, 50, 40) == (0, 0, 0)
+    }
+}
+
+test "MP4s are made for drawn pictures" {
+    provide { std.sys.Host } {
+        let s = try { read_scene(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1}"), "", false)? } catch { _ => { assert false } }
+        let args = encoder_args(s, Job { from: 0, to: 10, jobs: 1, crf: 20, preset: "medium", out: "o.mp4", draw_only: false, gpu: false })
+        let a = { let q = ""; for x in args { q.push(x); q.push(" ") }; q }
+        let card = encoder_args(s, Job { from: 0, to: 10, jobs: 1, crf: 20, preset: "medium", out: "o.mp4", draw_only: false, gpu: true })
+        assert card.contains("h264_nvenc") && card.contains("26") && !card.contains("libx264")
+        assert a.contains("-tune animation")
+        assert a.contains("-crf 20")
+        assert a.contains("yuv420p")
+    }
+}
+
+test "a clip with no width shows nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"group\", \"clip\": true, \"h\": 64, \"animate\": {\"w\": [[0, 0], [1, 64, \"linear\"]]}, \"layers\": [{\"type\": \"rect\", \"w\": 64, \"h\": 64}]}" }
+        assert light(one(l, 0)) == 0
+        let half = one(l, 5)
+        assert at(half, 20, 32) == (255, 255, 255)
+        assert at(half, 44, 32) == (0, 0, 0)
+    }
+}

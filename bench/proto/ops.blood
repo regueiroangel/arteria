@@ -1,0 +1,167 @@
+namespace proto
+
+// The Pillow operations the trailer uses, on RGBA bytes, with Pillow's own rounding.
+
+/// Gaussian blur as Pillow does it: three passes of an extended box blur.
+pub fn blur_radius(r: f64) -> f64 {
+    let s2 = r * r / 3.0
+    let l = std.f64.floor((std.f64.sqrt(12.0 * s2 + 1.0) - 1.0) / 2.0)
+    let a = (2.0 * l + 1.0) * (l * (l + 1.0) - 3.0 * s2)
+    l + a / (6.0 * (s2 - (l + 1.0) * (l + 1.0)))
+}
+
+@overflow(wrap)
+fn acc_row(mut acc: [u32], add: [u8], sub: [u8]) requires acc.len == add.len && acc.len == sub.len {
+    for i in 0..acc.len { acc[i] = acc[i] + add[i].to_u32() - sub[i].to_u32() }
+}
+
+@overflow(wrap)
+fn out_row(acc: [u32], a: [u8], b: [u8], ww: u32, fw: u32, mut dst: [u8]) requires acc.len == a.len && acc.len == b.len && acc.len == dst.len {
+    for i in 0..acc.len { dst[i] = ((acc[i] * ww + (a[i].to_u32() + b[i].to_u32()) * fw + 8388608) >> 24).to_u8() }
+}
+
+/// One vertical pass, a whole row at a time.
+@overflow(wrap)
+fn blur_cols(src: [u8], mut dst: [u8], w: u64, h: u64, radius: u64, ww: u32, fw: u32) {
+    let p = w * 4
+    let last = h - 1
+    let acc: Vec<u32> = Vec.filled<u32>(p, 0)
+    for i in 0..p { acc[i] = src[i].to_u32() * (radius.to_u32() + 1) }
+    for y in 0..radius {
+        let r = (if y < last { y } else { last }) * p
+        for i in 0..p { acc[i] += src[r + i].to_u32() }
+    }
+    for y in 0..h {
+        let sub = (if y > radius { y - radius - 1 } else { 0 }) * p
+        let add = (if y + radius < last { y + radius } else { last }) * p
+        let far = (if y + radius + 1 < last { y + radius + 1 } else { last }) * p
+        acc_row(mut acc.view_of_mut(), src[add..add + p], src[sub..sub + p])
+        out_row(acc.view_of(), src[sub..sub + p], src[far..far + p], ww, fw, mut dst[y * p..(y + 1) * p])
+    }
+}
+
+/// Turns the picture on its side in 8 x 8 blocks, so the sideways passes can run a whole row at a time too.
+fn transpose(src: [u8], mut dst: Vec<u8>, w: u64, h: u64) {
+    let by: u64 = 0
+    while by < h {
+        let ey = std.num.min(by + 8, h)
+        let bx: u64 = 0
+        while bx < w {
+            let ex = std.num.min(bx + 8, w)
+            for y in by..ey { for x in bx..ex { dst.put_u32_le((x * h + y) * 4, std.bytes.load_u32_le(src, (y * w + x) * 4)) } }
+            bx = ex
+        }
+        by = ey
+    }
+}
+
+pub fn blur(mut im: image.Image, r: f64) {
+    let fr = blur_radius(r)
+    let radius = fr.to_u64()
+    let ww = (16777216.0 / (fr * 2.0 + 1.0)).to_u32()
+    let fw = (16777216 - (radius.to_u32() * 2 + 1) * ww) / 2
+    let w = im.w.to_u64()
+    let h = im.h.to_u64()
+    let tmp: Vec<u8> = Vec.filled<u8>(w * h * 4, 255)
+    transpose(im.pixels.view_of(), mut tmp, w, h)
+    blur_cols(tmp.view_of(), mut im.pixels.view_of_mut(), h, w, radius, ww, fw)
+    blur_cols(im.pixels.view_of(), mut tmp.view_of_mut(), h, w, radius, ww, fw)
+    blur_cols(tmp.view_of(), mut im.pixels.view_of_mut(), h, w, radius, ww, fw)
+    transpose(im.pixels.view_of(), mut tmp, h, w)
+    blur_cols(tmp.view_of(), mut im.pixels.view_of_mut(), w, h, radius, ww, fw)
+    blur_cols(im.pixels.view_of(), mut tmp.view_of_mut(), w, h, radius, ww, fw)
+    blur_cols(tmp.view_of(), mut im.pixels.view_of_mut(), w, h, radius, ww, fw)
+}
+
+/// `Image.blend(a, solid, t)` in place, with C's truncation.
+pub fn blend_solid(mut d: [u8], c: [u8; 4], t: f32) {
+    let lut: [u32; 1024] = [0u32; 1024]
+    for q in 0..3u64 { for i in 0..256u64 { let v = i.to_f32(); lut[q * 256 + i] = (v + t * (c[q].to_f32() - v)).to_u32() } }
+    let i: u64 = 0
+    while i + 4 <= d.len() {
+        d[i] = lut[d[i].to_u64()].to_u8(); d[i + 1] = lut[256 + d[i + 1].to_u64()].to_u8(); d[i + 2] = lut[512 + d[i + 2].to_u64()].to_u8()
+        i += 4
+    }
+}
+
+/// `Image.blend(black, d, t)` in place.
+pub fn darken(mut d: [u8], t: f32) {
+    let lut: [u8; 256] = [0u8; 256]
+    for i in 0..256u64 { lut[i] = (t * i.to_f32()).to_u8() }
+    let i: u64 = 0
+    while i + 4 <= d.len() {
+        d[i] = lut[d[i].to_u64()]; d[i + 1] = lut[d[i + 1].to_u64()]; d[i + 2] = lut[d[i + 2].to_u64()]
+        i += 4
+    }
+}
+
+/// Pillow's alpha_composite over an opaque pixel.
+@inline(always) @overflow(wrap)
+fn over(s: u32, d: u32, a: u32) -> u8 {
+    let t = (s * a + d * (255 - a)) * 128 + 16384
+    ((((t >> 8) + t) >> 8) >> 7).to_u8()
+}
+
+@overflow(wrap)
+pub fn veil(mut d: [u8], c: [u8; 4], a: u32) {
+    let k0 = c[0].to_u32()
+    let k1 = c[1].to_u32()
+    let k2 = c[2].to_u32()
+    for i in 0..d.len / 4 {
+        d[i * 4] = over(k0, d[i * 4].to_u32(), a)
+        d[i * 4 + 1] = over(k1, d[i * 4 + 1].to_u32(), a)
+        d[i * 4 + 2] = over(k2, d[i * 4 + 2].to_u32(), a)
+    }
+}
+
+/// Composites row `s` over row `d`, with its alpha times `mul` (as `int(v * mul)`).
+@overflow(wrap)
+pub fn over_row(mut d: [u8], s: [u8], fade: [u8; 256]) requires d.len == s.len {
+    for i in 0..d.len / 4 {
+        let a = fade[s[i * 4 + 3].to_u64()].to_u32()
+        if a == 0 { continue }
+        for q in 0..3u64 { d[i * 4 + q] = over(s[i * 4 + q].to_u32(), d[i * 4 + q].to_u32(), a) }
+    }
+}
+
+/// A crop scaled with the nearest pixel. A crop that spills past the edge is black there, as in Pillow.
+pub fn nearest(src: image.Image, x0: u64, y0: u64, cw: u64, ch: u64, w: u64, h: u64) -> image.Image {
+    let out: Vec<u8> = Vec.filled<u8>(w * h * 4, 0)
+    let xs: Vec<u64> = Vec.with_capacity<u64>(w)
+    let kx = cw.to_f64() / w.to_f64()
+    let ky = ch.to_f64() / h.to_f64()
+    for x in 0..w { xs.push((x0 + ((x.to_f64() + 0.5) * kx).to_u64()) * 4) }
+    let p = src.w.to_u64() * 4
+    let prev = std.u64.MAX
+    for y in 0..h {
+        let sy = y0 + ((y.to_f64() + 0.5) * ky).to_u64()
+        if sy == prev { out.copy_within(y * w * 4, (y - 1) * w * 4, w * 4); continue }
+        prev = sy
+        if sy >= src.h.to_u64() { continue }
+        let row = src.pixels.view_of()[sy * p..(sy + 1) * p]
+        let d = out.items.slice_mut(y * w * 4, (y + 1) * w * 4)
+        for x in 0..w { if xs[x] < p { for q in 0..4u64 { d[x * 4 + q] = row[xs[x] + q] } } }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move out }
+}
+
+pub fn crop(src: image.Image, x0: u64, y0: u64, cw: u64, ch: u64) -> image.Image {
+    let out: Vec<u8> = Vec.with_capacity<u8>(cw * ch * 4)
+    let p = src.w.to_u64() * 4
+    let b = std.bytes.Bytes.from_vec(move out)
+    for y in 0..ch { let at = (y0 + y) * p + x0 * 4; b.push_bytes(src.pixels.view_of()[at..at + cw * 4]) }
+    image.Image { w: cw.to_u32(), h: ch.to_u32(), pixels: b.into_vec() }
+}
+
+/// `ImageChops.add(d, glow * strength)`.
+@overflow(wrap)
+pub fn add_glow(mut d: [u8], g: [u8], strength: f64) requires d.len == g.len {
+    let half = strength == 0.5
+    let lut: [u8; 256] = [0u8; 256]
+    for i in 0..256u64 { lut[i] = (i.to_f64() * strength).to_u8() }
+    if half {
+        for i in 0..d.len { let s = d[i].to_u32() + (g[i] >> 1).to_u32(); d[i] = (if s > 255 { 255 } else { s }).to_u8() }
+    } else {
+        for i in 0..d.len { let s = d[i].to_u32() + lut[g[i].to_u64()].to_u32(); d[i] = (if s > 255 { 255 } else { s }).to_u8() }
+    }
+}

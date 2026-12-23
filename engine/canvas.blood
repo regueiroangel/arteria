@@ -1,0 +1,420 @@
+namespace arteria
+
+/// Pixels as red, green, blue and opacity, the opacity already multiplied in. `x0, y0, x1, y1` is the part something was drawn on.
+pub struct Canvas { w: u64, h: u64, px: Vec<u8>, x0: u64, y0: u64, x1: u64, y1: u64 }
+
+/// A white one.
+pub fn Canvas.new(w: u64, h: u64) -> Canvas { Canvas { w, h, px: Vec.filled<u8>(w * h * 4, 255), x0: w, y0: h, x1: 0, y1: 0 } }
+/// One with nothing on it.
+pub fn Canvas.clear(w: u64, h: u64) -> Canvas { Canvas { w, h, px: Vec.filled<u8>(w * h * 4, 0), x0: w, y0: h, x1: 0, y1: 0 } }
+
+fn Canvas.touch(mut cv: Canvas, x0: u64, y0: u64, x1: u64, y1: u64) {
+    if x0 < cv.x0 { cv.x0 = x0 }
+    if y0 < cv.y0 { cv.y0 = y0 }
+    if x1 > cv.x1 { cv.x1 = x1 }
+    if y1 > cv.y1 { cv.y1 = y1 }
+}
+
+/// What was drawn on, as a clip.
+pub fn Canvas.touched(cv: Canvas) -> Clip { Clip { x0: cv.x0.to_i64(), y0: cv.y0.to_i64(), x1: std.num.min(cv.x1, cv.w).to_i64(), y1: std.num.min(cv.y1, cv.h).to_i64() } }
+
+/// Empties the part that was drawn on.
+pub fn Canvas.wipe(mut cv: Canvas) {
+    let q = cv.touched()
+    if !q.empty() { for y in q.y0.to_u64()..q.y1.to_u64() { let d = cv.px.items.slice_mut((y * cv.w + q.x0.to_u64()) * 4, (y * cv.w + q.x1.to_u64()) * 4); std.slice.fill(mut d, 0u8) } }
+    cv.x0 = cv.w; cv.y0 = cv.h; cv.x1 = 0; cv.y1 = 0
+}
+
+/// A picture with its opacity already multiplied in, and its half-size copies for drawing it small.
+pub struct Pic { w: u64, h: u64, px: Vec<u8>, solid: bool }
+pub struct Mips { levels: Vec<Pic> }
+
+@overflow(wrap)
+pub fn Pic.from_rgba(w: u64, h: u64, move px: Vec<u8>) -> Pic {
+    let solid = true
+    let d = px.view_of_mut()
+    let i: u64 = 0
+    while i + 3 < d.len() {
+        let a = d[i + 3].to_u32()
+        if a != 255 { solid = false; for k in 0..3u64 { d[i + k] = ((d[i + k].to_u32() * a + 127) / 255).to_u8() } }
+        i += 4
+    }
+    Pic { w, h, px: move px, solid }
+}
+
+@overflow(wrap)
+fn Pic.half(p: Pic) -> Pic {
+    let w = std.num.max(1u64, p.w / 2)
+    let h = std.num.max(1u64, p.h / 2)
+    let out: Vec<u8> = Vec.with_capacity<u8>(w * h * 4)
+    let s = p.px.view_of()
+    let dx: u64 = if p.w > 1 { 4 } else { 0 }
+    let dy: u64 = if p.h > 1 { p.w * 4 } else { 0 }
+    for y in 0..h { for x in 0..w { let a = y * 2 * p.w * 4 + x * 8; let b = std.num.min(a, s.len() - 4 - dx - dy); for k in 0..4u64 { let i = b + k; out.push(((s[i].to_u32() + s[i + dx].to_u32() + s[i + dy].to_u32() + s[i + dx + dy].to_u32() + 2) / 4).to_u8()) } } }
+    Pic { w, h, px: move out, solid: p.solid }
+}
+
+/// `deep` makes the half-size copies too.
+pub fn Mips.of(move p: Pic, deep: bool) -> Mips {
+    let m = Mips { levels: [] }
+    m.levels.push(move p)
+    while deep && m.levels[m.levels.len() - 1].w > 4 && m.levels[m.levels.len() - 1].h > 4 && m.levels.len() < 8 { let q = m.levels[m.levels.len() - 1].half(); m.levels.push(move q) }
+    m
+}
+
+/// What a worker needs besides the canvas, kept between frames.
+pub struct Brush { ras: Raster, cov: Vec<u8>, src: Vec<u8> }
+
+pub fn Brush.new(w: u64) -> Brush { Brush { ras: Raster.new(), cov: Vec.filled<u8>(w + 8, 0), src: Vec.filled<u8>((w + 8) * 4, 0) } }
+
+@overflow(wrap)
+fn mul255(a: u32, b: u32) -> u32 { let x = a * b + 128; (x + (x >> 8)) >> 8 }
+
+@overflow(wrap)
+@inline
+fn spread(s: [u8], at: u64) -> u64 { let p = std.bytes.load_u32_le(s, at).to_u64(); (p & 0x00FF00FF) | (((p >> 8) & 0x00FF00FF) << 32) }
+
+/// Four channels at once, 16 bits each; `k` is 0..256.
+@overflow(wrap)
+@inline
+fn lerp4(a: u64, b: u64, k: u64) -> u64 { ((a * (256 - k) + b * k + 0x0080008000800080) >> 8) & 0x00FF00FF00FF00FF }
+
+@overflow(wrap)
+@inline
+fn pack(v: u64) -> u32 { ((v & 0x00FF00FF) | (((v >> 32) & 0x00FF00FF) << 8)).to_u32() }
+
+/// One colour through a mask. `k` is 0..256.
+@overflow(wrap)
+fn row_solid(mut d: [u8], cov: [u8], c: Rgba, k: u32) requires d.len == cov.len * 4 {
+    let one = c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | 0xFF000000
+    let ink = one.to_u64() & 0x00FF00FF | (((one.to_u64() >> 8) & 0x00FF00FF) << 32)
+    let two = one.to_u64() | (one.to_u64() << 32)
+    let i: u64 = 0
+    while i < cov.len {
+        // Eight at once where the mask is empty or full.
+        if i + 8 <= cov.len {
+            let m = std.bytes.load_u64_le(cov, i)
+            if m == 0 { i += 8; continue }
+            if m == 0xFFFFFFFFFFFFFFFF && k == 256 {
+                std.bytes.store_u64_le_slice(mut d, i * 4, two)
+                std.bytes.store_u64_le_slice(mut d, i * 4 + 8, two)
+                std.bytes.store_u64_le_slice(mut d, i * 4 + 16, two)
+                std.bytes.store_u64_le_slice(mut d, i * 4 + 24, two)
+                i += 8
+                continue
+            }
+        }
+        let a = (cov[i].to_u32() * k) >> 8
+        if a == 255 { std.bytes.store_u32_le_slice(mut d, i * 4, one) } else if a > 0 { std.bytes.store_u32_le_slice(mut d, i * 4, pack(lerp4(spread(d, i * 4), ink, (a + (a >> 7)).to_u64()))) }
+        i += 1
+    }
+}
+
+/// Ready-multiplied colours through a mask.
+@overflow(wrap)
+fn row_src(mut d: [u8], s: [u8], cov: [u8], k: u32) requires d.len == cov.len * 4 && s.len == d.len {
+    for i in 0..cov.len {
+        let a = (cov[i].to_u32() * k) >> 8
+        if a == 0 { continue }
+        let v = spread(s, i * 4)
+        if a != 255 { v = lerp4(0, v, (a + (a >> 7)).to_u64()) }
+        let sa = (v >> 48) & 255
+        if sa == 0 && v == 0 { continue }
+        if sa != 255 { v = v + lerp4(spread(d, i * 4), 0, sa + (sa >> 7)) }
+        std.bytes.store_u32_le_slice(mut d, i * 4, pack(v))
+    }
+}
+
+fn level(alpha: f64) -> u32 { (std.f64.max(0.0, std.f64.min(1.0, alpha)) * 256.0 + 0.5).to_u32() }
+
+/// Fills an outline with one colour.
+pub fn Canvas.solid(mut cv: Canvas, mut b: Brush, o: Outline, m: Affine, clip: Clip, c: Rgba, alpha: f64) {
+    let k = level(alpha * c.a.to_f64() / 255.0)
+    if k == 0 || !b.ras.trace(o, m, clip) { return }
+    cv.touch(b.ras.x.to_u64(), b.ras.y.to_u64(), b.ras.x.to_u64() + b.ras.w, b.ras.y.to_u64() + b.ras.h)
+    for y in 0..b.ras.h {
+        let (lo, hi) = b.ras.row(y, mut b.cov)
+        if hi <= lo { continue }
+        let at = ((b.ras.y.to_u64() + y) * cv.w + b.ras.x.to_u64()) * 4
+        row_solid(mut cv.px.items.slice_mut(at + lo * 4, at + hi * 4), b.cov.view_of()[lo..hi], c, k)
+    }
+}
+
+/// A plain colour over whole pixels.
+@overflow(wrap)
+pub fn Canvas.flood(mut cv: Canvas, q: Clip, c: Rgba) {
+    if q.empty() { return }
+    cv.touch(q.x0.to_u64(), q.y0.to_u64(), q.x1.to_u64(), q.y1.to_u64())
+    let one = c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | 0xFF000000
+    for y in q.y0.to_u64()..q.y1.to_u64() {
+        let d = cv.px.items.slice_mut((y * cv.w + q.x0.to_u64()) * 4, (y * cv.w + q.x1.to_u64()) * 4)
+        let i: u64 = 0
+        while i + 3 < d.len() { std.bytes.store_u32_le_slice(mut d, i, one); i += 4 }
+    }
+}
+
+/// Ordered noise that hides the steps of a gradient: 0..255.
+const BAYER: [u16; 64] = [0, 128, 32, 160, 8, 136, 40, 168, 192, 64, 224, 96, 200, 72, 232, 104, 48, 176, 16, 144, 56, 184, 24, 152, 240, 112, 208, 80, 248, 120, 216, 88, 12, 140, 44, 172, 4, 132, 36, 164, 204, 76, 236, 108, 196, 68, 228, 100, 60, 188, 28, 156, 52, 180, 20, 148, 252, 124, 220, 92, 244, 116, 212, 84]
+
+/// Writes step `t` of a gradient at pixel `i`, with `n` of noise.
+@overflow(wrap)
+@inline
+fn shade(mut d: [u8], i: u64, lut: [u16], t: u64, n: u32) {
+    let a = (lut[t * 4 + 3] >> 8).to_u32()
+    for q in 0..3u64 { let c = std.num.min(255u32, (lut[t * 4 + q].to_u32() + n) >> 8); d[i * 4 + q] = (if a == 255 { c } else { mul255(c, a) }).to_u8() }
+    d[i * 4 + 3] = a.to_u8()
+}
+
+/// Fills an outline, or the whole clip when there is none, with a gradient over a box of `w` by `h`.
+@overflow(wrap)
+pub fn Canvas.gradient(mut cv: Canvas, mut b: Brush, o: Option<Outline>, om: Affine, m: Affine, w: f64, h: f64, clip: Clip, p: Paint, alpha: f64) {
+    let k = level(alpha)
+    if k == 0 || clip.empty() || std.f64.abs(m.det()) < 0.0000001 { return }
+    let (x0, y0, wide, high) = match o {
+        .Some(line) => { if !b.ras.trace(line, om, clip) { return }; (b.ras.x, b.ras.y, b.ras.w, b.ras.h) }
+        .None => (clip.x0, clip.y0, (clip.x1 - clip.x0).to_u64(), (clip.y1 - clip.y0).to_u64())
+    }
+    cv.touch(x0.to_u64(), y0.to_u64(), x0.to_u64() + wide, y0.to_u64() + high)
+    let inv = m.inverse()
+    let deep = m.deep()
+    let turn = p.angle * std.f64.PI / 180.0
+    let ux = std.f64.cos(turn)
+    let uy = std.f64.sin(turn)
+    let reach = std.f64.max(0.001, std.f64.abs(ux) * w + std.f64.abs(uy) * h)
+    let rr = std.f64.max(0.001, p.r * std.f64.max(w, h))
+    for y in 0..high {
+        let lo: u64 = 0
+        let hi = wide
+        if o is .Some(_) { let q = b.ras.row(y, mut b.cov); lo = q.0; hi = q.1 } else { for i in 0..wide { b.cov[i] = 255 } }
+        if hi <= lo { continue }
+        let gy = y0.to_f64() + y.to_f64() + 0.5
+        let bay = ((y0.to_u64() + y) & 7) * 8
+        let gx = x0.to_f64() + lo.to_f64() + 0.5
+        let d = b.src.items.slice_mut(lo * 4, hi * 4)
+        let shift = (x0.to_u64() + lo) & 7
+        if deep {
+            // In perspective every pixel asks where it is.
+            for i in 0..d.len() / 4 {
+                let q = gx + i.to_f64()
+                let u = inv.x(q, gy)
+                let v = inv.y(q, gy)
+                let t = if p.fill == .Radial { std.f64.hypot(u - p.cx * w, v - p.cy * h) / rr } else { ((u - w / 2.0) * ux + (v - h / 2.0) * uy) / reach + 0.5 }
+                shade(mut d, i, p.lut.view_of(), (std.f64.max(0.0, std.f64.min(1.0, t)) * 1023.0).to_u64(), BAYER[bay + ((shift + i) & 7)].to_u32())
+            }
+        } else if p.fill == .Radial {
+            let ax = ((inv.x(gx, gy) - p.cx * w) / rr * 1023.0).to_f32()
+            let ay = ((inv.y(gx, gy) - p.cy * h) / rr * 1023.0).to_f32()
+            let sx = (inv.a / rr * 1023.0).to_f32()
+            let sy = (inv.b / rr * 1023.0).to_f32()
+            for i in 0..d.len() / 4 {
+                let q = i.to_f32()
+                let u = ax + sx * q
+                let v = ay + sy * q
+                shade(mut d, i, p.lut.view_of(), std.f32.min(1023.0, std.f32.sqrt(u * u + v * v)).to_u64(), BAYER[bay + ((shift + i) & 7)].to_u32())
+            }
+        } else {
+            let t = ((inv.x(gx, gy) - w / 2.0) * ux + (inv.y(gx, gy) - h / 2.0) * uy) / reach + 0.5
+            let at = (t * 1023.0 * 65536.0).to_i64()
+            let dt = ((inv.a * ux + inv.b * uy) / reach * 1023.0 * 65536.0).to_i64()
+            for i in 0..d.len() / 4 {
+                shade(mut d, i, p.lut.view_of(), std.num.max(0i64, std.num.min(1023i64, at >> 16)).to_u64(), BAYER[bay + ((shift + i) & 7)].to_u32())
+                at += dt
+            }
+        }
+        let at = ((y0.to_u64() + y) * cv.w + x0.to_u64()) * 4
+        row_src(mut cv.px.items.slice_mut(at + lo * 4, at + hi * 4), b.src.view_of()[lo * 4..hi * 4], b.cov.view_of()[lo..hi], k)
+    }
+}
+
+/// Pixel `i` from four neighbours, `u` and `v` with 16 bits after the point.
+@overflow(wrap)
+@inline
+fn sample(mut d: [u8], i: u64, s: [u8], w: u64, wmax: i64, hmax: i64, u: i64, v: i64) {
+    let ui = u >> 16
+    let vi = v >> 16
+    let fx = ((u >> 8) & 255).to_u64()
+    let fy = ((v >> 8) & 255).to_u64()
+    let x0 = std.num.max(0i64, std.num.min(wmax, ui)).to_u64()
+    let x1 = std.num.max(0i64, std.num.min(wmax, ui + 1)).to_u64()
+    let r0 = std.num.max(0i64, std.num.min(hmax, vi)).to_u64() * w
+    let r1 = std.num.max(0i64, std.num.min(hmax, vi + 1)).to_u64() * w
+    let top = lerp4(spread(s, (r0 + x0) * 4), spread(s, (r0 + x1) * 4), fx)
+    let low = lerp4(spread(s, (r1 + x0) * 4), spread(s, (r1 + x1) * 4), fx)
+    std.bytes.store_u32_le_slice(mut d, i * 4, pack(lerp4(top, low, fy)))
+}
+
+/// Draws a picture through an outline. `m` places the outline, `im` takes the picture's own pixels to the canvas.
+@overflow(wrap)
+pub fn Canvas.picture(mut cv: Canvas, mut b: Brush, o: Outline, m: Affine, im: Affine, clip: Clip, pic: Mips, crisp: bool, alpha: f64) {
+    let k = level(alpha)
+    let deep = im.deep()
+    let size = im.size_at(pic.levels[0].w.to_f64() / 2.0, pic.levels[0].h.to_f64() / 2.0)
+    if k == 0 || size < 0.0000001 || !b.ras.trace(o, m, clip) { return }
+    let lv: u64 = 0
+    let left = size
+    while !crisp && left < 0.71 && lv + 1 < pic.levels.len() { lv += 1; left *= 2.0 }
+    let p = pic.levels[lv]
+    let sx = p.w.to_f64() / pic.levels[0].w.to_f64()
+    let sy = p.h.to_f64() / pic.levels[0].h.to_f64()
+    let inv = Affine.scale(sx, sy).on(im.inverse())
+    let one: f64 = 65536.0
+    let s = p.px.view_of()
+    let wmax = p.w.to_i64() - 1
+    let hmax = p.h.to_i64() - 1
+    let du = (inv.a * one).to_i64()
+    let dv = (inv.b * one).to_i64()
+    let half: f64 = if crisp { 0.0 } else { 0.5 }
+    cv.touch(b.ras.x.to_u64(), b.ras.y.to_u64(), b.ras.x.to_u64() + b.ras.w, b.ras.y.to_u64() + b.ras.h)
+    for y in 0..b.ras.h {
+        let (lo, hi) = b.ras.row(y, mut b.cov)
+        if hi <= lo { continue }
+        let gx = b.ras.x.to_f64() + lo.to_f64() + 0.5
+        let gy = b.ras.y.to_f64() + y.to_f64() + 0.5
+        let u = ((inv.x(gx, gy) - half) * one).to_i64()
+        let v = ((inv.y(gx, gy) - half) * one).to_i64()
+        let d = b.src.items.slice_mut(lo * 4, hi * 4)
+        let n = d.len() / 4
+        if deep {
+            for i in 0..n {
+                let q = gx + i.to_f64()
+                let iw = 1.0 / (inv.g * q + inv.h * gy + inv.i)
+                let pu = ((inv.a * q + inv.c * gy + inv.e) * iw - half) * one
+                let pv = ((inv.b * q + inv.d * gy + inv.f) * iw - half) * one
+                sample(mut d, i, s, p.w, wmax, hmax, std.f64.max(-1.0e9, std.f64.min(1.0e9, pu)).to_i64(), std.f64.max(-1.0e9, std.f64.min(1.0e9, pv)).to_i64())
+            }
+        } else if crisp {
+            for i in 0..n {
+                let ux = std.num.max(0i64, std.num.min(wmax, u >> 16)).to_u64()
+                let vy = std.num.max(0i64, std.num.min(hmax, v >> 16)).to_u64()
+                let a = (vy * p.w + ux) * 4
+                for q in 0..4u64 { d[i * 4 + q] = s[a + q] }
+                u += du
+                v += dv
+            }
+        } else {
+            for i in 0..n {
+                sample(mut d, i, s, p.w, wmax, hmax, u, v)
+                u += du
+                v += dv
+            }
+        }
+        let at = ((b.ras.y.to_u64() + y) * cv.w + b.ras.x.to_u64()) * 4
+        row_src(mut cv.px.items.slice_mut(at + lo * 4, at + hi * 4), b.src.view_of()[lo * 4..hi * 4], b.cov.view_of()[lo..hi], k)
+    }
+}
+
+/// A soft shadow of a rounded box, worked out from the distance to its edge.
+@overflow(wrap)
+pub fn Canvas.shadow(mut cv: Canvas, mut b: Brush, m: Affine, w: f64, h: f64, r: f64, s: Shadow, clip: Clip, alpha: f64) {
+    if std.f64.abs(m.det()) < 0.0000001 || w <= 0.0 || h <= 0.0 { return }
+    let k = level(alpha * s.c.a.to_f64() / 255.0)
+    let soft = std.f64.max(0.5, s.blur)
+    let hw = std.f64.max(1.0, w / 2.0 + s.grow)
+    let hh = std.f64.max(1.0, h / 2.0 + s.grow)
+    let round = std.f64.min(r + soft / 2.0, std.f64.min(hw, hh))
+    let c = m.on(Affine.move_by(w / 2.0 + s.x, h / 2.0 + s.y))
+    let o = Outline.new()
+    o.round_box(0.0 - hw - soft, 0.0 - hh - soft, 2.0 * (hw + soft), 2.0 * (hh + soft), 0.0, 1.0, false)
+    if !b.ras.trace(o, c, clip) { return }
+    cv.touch(b.ras.x.to_u64(), b.ras.y.to_u64(), b.ras.x.to_u64() + b.ras.w, b.ras.y.to_u64() + b.ras.h)
+    let inv = c.inverse()
+    let deep = c.deep()
+    for y in 0..b.ras.h {
+        let (lo, hi) = b.ras.row(y, mut b.cov)
+        if hi <= lo { continue }
+        let gy = b.ras.y.to_f64() + y.to_f64() + 0.5
+        let gx = b.ras.x.to_f64() + lo.to_f64() + 0.5
+        let ax = inv.x(gx, gy).to_f32()
+        let ay = inv.y(gx, gy).to_f32()
+        let sx = inv.a.to_f32()
+        let sy = inv.b.to_f32()
+        let ex = (hw - round).to_f32()
+        let ey = (hh - round).to_f32()
+        let rr = round.to_f32()
+        let q = (0.5 / soft).to_f32()
+        let zero: f32 = 0.0
+        let one: f32 = 1.0
+        let d = b.cov.items.slice_mut(lo, hi)
+        // Along the straight sides of an unturned box every pixel of a row is equally far from the edge.
+        let same: u64 = 0
+        let until: u64 = 0
+        if !deep && inv.b == 0.0 && inv.a > 0.0 {
+            let far = std.f64.abs(ay.to_f64()) - (hh - round)
+            let half = hw - round + std.f64.min(0.0, far)
+            if half > 0.0 {
+                let n = d.len().to_f64()
+                same = std.f64.max(0.0, std.f64.min(n, std.f64.ceil((0.0 - half - ax.to_f64()) / inv.a) + 1.0)).to_u64()
+                until = std.f64.max(0.0, std.f64.min(n, std.f64.floor((half - ax.to_f64()) / inv.a) - 1.0)).to_u64()
+            }
+        }
+        let i: u64 = 0
+        while i < d.len() {
+            if i > same && i < until { let v = d[i - 1]; std.slice.fill(mut d[i..until], v); i = until; continue }
+            let n = i.to_f32()
+            let dx = std.f32.abs(if deep { inv.x(gx + i.to_f64(), gy).to_f32() } else { ax + sx * n }) - ex
+            let dy = std.f32.abs(if deep { inv.y(gx + i.to_f64(), gy).to_f32() } else { ay + sy * n }) - ey
+            let ox = if dx > zero { dx } else { zero }
+            let oy = if dy > zero { dy } else { zero }
+            let most = if dx > dy { dx } else { dy }
+            let dist = std.f32.sqrt(ox * ox + oy * oy) + (if most < zero { most } else { zero }) - rr
+            let t = 0.5 - dist * q
+            let c = if t < zero { zero } else if t > one { one } else { t }
+            d[i] = (c * c * (3.0 - 2.0 * c) * 255.0 + 0.5).to_u8()
+            i += 1
+        }
+        let at = ((b.ras.y.to_u64() + y) * cv.w + b.ras.x.to_u64()) * 4
+        row_solid(mut cv.px.items.slice_mut(at + lo * 4, at + hi * 4), b.cov.view_of()[lo..hi], s.c, k)
+    }
+}
+
+/// Lays `over` on top with `alpha`.
+@overflow(wrap)
+fn lay_over(mut d: [u8], s: [u8], k: u32) requires d.len == s.len { for i in 0..s.len { d[i] = ((d[i].to_u32() * (256 - k) + s[i].to_u32() * k + 128) >> 8).to_u8() } }
+
+pub fn Canvas.mix(mut cv: Canvas, over: Canvas, alpha: f64) { lay_over(mut cv.px.view_of_mut(), over.px.view_of(), level(alpha)) }
+
+/// BT.709, limited range, the three planes one after the other: what the encoder takes.
+@overflow(wrap)
+pub fn Canvas.yuv(cv: Canvas, mut out: [u8]) {
+    let w = cv.w
+    let n = w * cv.h
+    let s = cv.px.view_of()
+    if out.len() != n + n / 2 { return }
+    for i in 0..n { out[i] = ((s[i * 4].to_u32() * 11966 + s[i * 4 + 1].to_u32() * 40254 + s[i * 4 + 2].to_u32() * 4064 + 1081344) >> 16).to_u8() }
+    let cw = w / 2
+    for y in 0..cv.h / 2 {
+        for x in 0..cw {
+            let a = (y * 2 * w + x * 2) * 4
+            let b = a + w * 4
+            let r = (s[a].to_u32() + s[a + 4].to_u32() + s[b].to_u32() + s[b + 4].to_u32()).to_i32()
+            let g = (s[a + 1].to_u32() + s[a + 5].to_u32() + s[b + 1].to_u32() + s[b + 5].to_u32()).to_i32()
+            let u = (s[a + 2].to_u32() + s[a + 6].to_u32() + s[b + 2].to_u32() + s[b + 6].to_u32()).to_i32()
+            out[n + y * cw + x] = ((33685504 + 28784 * u - 6596 * r - 22188 * g) >> 18).to_u8()
+            out[n + n / 4 + y * cw + x] = ((33685504 + 28784 * r - 26145 * g - 2639 * u) >> 18).to_u8()
+        }
+    }
+}
+
+/// The way back, for frames of a video clip.
+@overflow(wrap)
+pub fn yuv_to_rgba(s: [u8], w: u64, h: u64, mut out: Vec<u8>) {
+    let n = w * h
+    let cw = w / 2
+    if s.len() < n + n / 2 { return }
+    if out.len() != n * 4 { out = Vec.filled<u8>(n * 4, 255) }
+    let d = out.view_of_mut()
+    for y in 0..h {
+        let c = (y / 2) * cw
+        for x in 0..w {
+            let l = (s[y * w + x].to_i32() - 16) * 76309
+            let u = s[n + c + x / 2].to_i32() - 128
+            let v = s[n + n / 4 + c + x / 2].to_i32() - 128
+            let i = (y * w + x) * 4
+            d[i] = clamp8((l + 117489 * v + 32768) >> 16)
+            d[i + 1] = clamp8((l - 13975 * u - 34925 * v + 32768) >> 16)
+            d[i + 2] = clamp8((l + 138438 * u + 32768) >> 16)
+        }
+    }
+}
+
+fn clamp8(x: i32) -> u8 { (if x < 0 { 0 } else if x > 255 { 255 } else { x }).to_u8() }

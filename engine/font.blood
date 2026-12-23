@@ -1,0 +1,354 @@
+namespace arteria
+
+pub struct BadFont { why: str }
+
+/// One letter ready to draw: outlines in ems, y down, baseline at 0. `fine` for big letters, `coarse` for small ones.
+pub struct Glyph { ch: u32, gid: u64, adv: f64, fine: Outline, coarse: Outline }
+
+/// A TrueType font, with the letters a scene uses already read.
+pub struct Font { data: Vec<u8>, em: f64, asc: f64, desc: f64, cap: f64, glyf: u64, loca: u64, long: bool, hmtx: u64, metrics: u64, count: u64, cmap: u64, kern: Vec<u64>, glyphs: Vec<Glyph>, digit: f64, masters: Vec<Font> }
+
+fn u8at(d: [u8], at: u64) -> u64 { if at < d.len { d[at].to_u64() } else { 0 } }
+fn u16at(d: [u8], at: u64) -> u64 { u8at(d, at) * 256 + u8at(d, at + 1) }
+fn i16at(d: [u8], at: u64) -> i64 { let v = u16at(d, at).to_i64(); if v >= 32768 { v - 65536 } else { v } }
+fn u32at(d: [u8], at: u64) -> u64 { u16at(d, at) * 65536 + u16at(d, at + 2) }
+
+fn table(d: [u8], tag: [u8; 4]) -> Option<u64> {
+    for i in 0..u16at(d, 4) {
+        let r = 12 + i * 16
+        if u8at(d, r) == tag[0].to_u64() && u8at(d, r + 1) == tag[1].to_u64() && u8at(d, r + 2) == tag[2].to_u64() && u8at(d, r + 3) == tag[3].to_u64() { return .Some(u32at(d, r + 8)) }
+    }
+    .None
+}
+
+fn need(d: [u8], tag: [u8; 4], name: str) -> u64 fails { BadFont } {
+    match table(d, tag) { .Some(x) => x, .None => fail BadFont { why: "the font has no \"$name\" table; use a TrueType .ttf file" } }
+}
+
+/// Reads the tables and the letters in `chars`.
+pub fn Font.read(move data: Vec<u8>, chars: Vec<u32>) -> Font fails { BadFont } { Font.read_in(move data, chars, 3000.0, 300.0)? }
+
+/// `fine` and `coarse` say how finely curves bend; below 0 every curve gets that many pieces, so that two fonts match point by point.
+fn Font.read_in(move data: Vec<u8>, chars: Vec<u32>, fine: f64, coarse: f64) -> Font fails { BadFont } {
+    let d = data.view_of()
+    let magic = u32at(d, 0)
+    if magic == 0x4F54544F { fail BadFont { why: "this is an OpenType font with PostScript outlines (.otf); use a TrueType .ttf file" } }
+    if magic == 0x774F4646 || magic == 0x774F4632 { fail BadFont { why: "this is a web font (.woff); use a TrueType .ttf file" } }
+    if magic != 0x00010000 && magic != 0x74727565 { fail BadFont { why: "this is not a TrueType font" } }
+    let head = need(d, [104, 101, 97, 100], "head")?
+    let hhea = need(d, [104, 104, 101, 97], "hhea")?
+    let maxp = need(d, [109, 97, 120, 112], "maxp")?
+    let glyf = need(d, [103, 108, 121, 102], "glyf")?
+    let loca = need(d, [108, 111, 99, 97], "loca")?
+    let hmtx = need(d, [104, 109, 116, 120], "hmtx")?
+    let cm = need(d, [99, 109, 97, 112], "cmap")?
+    let best: u64 = 0
+    let rank: u64 = 0
+    for i in 0..u16at(d, cm + 2) {
+        let o = cm + u32at(d, cm + 4 + i * 8 + 4)
+        let f = u16at(d, o)
+        let r: u64 = if f == 12 { 2 } else if f == 4 { 1 } else { 0 }
+        if r > rank { rank = r; best = o }
+    }
+    if rank == 0 { fail BadFont { why: "the font has no Unicode character map" } }
+    let em = u16at(d, head + 18).to_f64()
+    if em <= 0.0 { fail BadFont { why: "the font has no size" } }
+    let cap = match table(d, [79, 83, 47, 50]) { .Some(o) => if u16at(d, o) >= 2 { i16at(d, o + 88).to_f64() / em } else { 0.7 }, .None => 0.7 }
+    let asc = i16at(d, hhea + 4).to_f64() / em
+    let desc = i16at(d, hhea + 6).to_f64() / em
+    let metrics = u16at(d, hhea + 34)
+    let count = u16at(d, maxp + 4)
+    let long = u16at(d, head + 50) == 1
+    let kern = match table(d, [71, 80, 79, 83]) { .Some(o) => kern_tables(d, o), .None => [] }
+    let f = Font { data: move data, em, asc, desc, cap, glyf, loca, long, hmtx, metrics, count, cmap: best, kern: move kern, glyphs: [], digit: 0.0, masters: [] }
+    let list = chars.clone()
+    for c in 48u32..58 { list.push(c) }
+    for c in [32u32, 43, 44, 45, 46, 63, 0x2588] { list.push(c) }
+    list.sort()
+    let last: u32 = 0
+    for c in list {
+        if c == last { continue }
+        last = c
+        let gid = f.gid(c)
+        if gid == 0 && c != 63 { continue }
+        let g = Glyph { ch: c, gid, adv: f.advance(gid), fine: Outline.new(), coarse: Outline.new() }
+        f.trace(gid, Affine.scale(1.0 / em, -1.0 / em), 0, fine, mut g.fine)
+        f.trace(gid, Affine.scale(1.0 / em, -1.0 / em), 0, coarse, mut g.coarse)
+        if c >= 48 && c < 58 && g.adv > f.digit { f.digit = g.adv }
+        f.glyphs.push(g)
+    }
+    f
+}
+
+pub fn Font.gid(f: Font, c: u32) -> u64 {
+    let d = f.data.view_of()
+    let t = f.cmap
+    let ch = c.to_u64()
+    if u16at(d, t) == 12 {
+        for i in 0..u32at(d, t + 12) {
+            let g = t + 16 + i * 12
+            if ch >= u32at(d, g) && ch <= u32at(d, g + 4) { return u32at(d, g + 8) + ch - u32at(d, g) }
+        }
+        return 0
+    }
+    let n = u16at(d, t + 6) / 2
+    for i in 0..n {
+        if ch > u16at(d, t + 14 + i * 2) { continue }
+        let start = u16at(d, t + 16 + n * 2 + i * 2)
+        if ch < start { return 0 }
+        let delta = u16at(d, t + 16 + n * 4 + i * 2)
+        let ro = t + 16 + n * 6 + i * 2
+        let off = u16at(d, ro)
+        if off == 0 { return (ch + delta) % 65536 }
+        let g = u16at(d, ro + off + (ch - start) * 2)
+        return if g == 0 { 0 } else { (g + delta) % 65536 }
+    }
+    0
+}
+
+fn Font.advance(f: Font, gid: u64) -> f64 {
+    let i = if gid < f.metrics { gid } else if f.metrics > 0 { f.metrics - 1 } else { return 0.0 }
+    u16at(f.data.view_of(), f.hmtx + i * 4).to_f64() / f.em
+}
+
+/// Adds glyph `gid` through `m`. `fine` is how many pieces an em may bend into.
+fn Font.trace(f: Font, gid: u64, m: Affine, depth: u64, fine: f64, mut o: Outline) {
+    let d = f.data.view_of()
+    if gid >= f.count || depth > 6 { return }
+    let (from, to) = if f.long { (u32at(d, f.loca + gid * 4), u32at(d, f.loca + gid * 4 + 4)) } else { (u16at(d, f.loca + gid * 2) * 2, u16at(d, f.loca + gid * 2 + 2) * 2) }
+    if to <= from { return }
+    let g = f.glyf + from
+    let n = i16at(d, g)
+    if n < 0 {
+        let p = g + 10
+        for _ in 0..64u64 {
+            let flags = u16at(d, p)
+            let sub = u16at(d, p + 2)
+            p += 4
+            let e = 0.0
+            let h = 0.0
+            if flags & 1 != 0 { e = i16at(d, p).to_f64(); h = i16at(d, p + 2).to_f64(); p += 4 } else {
+                let a = u8at(d, p).to_i64()
+                let b = u8at(d, p + 1).to_i64()
+                e = (if a > 127 { a - 256 } else { a }).to_f64()
+                h = (if b > 127 { b - 256 } else { b }).to_f64()
+                p += 2
+            }
+            let q = Affine.six(1.0, 0.0, 0.0, 1.0, e, h)
+            if flags & 8 != 0 { q.a = i16at(d, p).to_f64() / 16384.0; q.d = q.a; p += 2 }
+            else if flags & 64 != 0 { q.a = i16at(d, p).to_f64() / 16384.0; q.d = i16at(d, p + 2).to_f64() / 16384.0; p += 4 }
+            else if flags & 128 != 0 { q.a = i16at(d, p).to_f64() / 16384.0; q.b = i16at(d, p + 2).to_f64() / 16384.0; q.c = i16at(d, p + 4).to_f64() / 16384.0; q.d = i16at(d, p + 6).to_f64() / 16384.0; p += 8 }
+            f.trace(sub, m.on(q), depth + 1, fine, mut o)
+            if flags & 32 == 0 { break }
+        }
+        return
+    }
+    let ends = g + 10
+    let nc = n.to_u64()
+    if nc == 0 { return }
+    let np = u16at(d, ends + nc * 2 - 2) + 1
+    let p = ends + nc * 2
+    p += 2 + u16at(d, p)
+    let flags: Vec<u8> = []
+    while flags.len() < np && p < d.len {
+        let b = d[p]
+        p += 1
+        flags.push(b)
+        if b & 8 != 0 { for _ in 0..u8at(d, p) { flags.push(b) }; p += 1 }
+    }
+    if flags.len() < np { return }
+    let xs: Vec<i64> = []
+    let v: i64 = 0
+    for i in 0..np { let b = flags[i]; if b & 2 != 0 { let q = u8at(d, p).to_i64(); p += 1; v += if b & 16 != 0 { q } else { 0 - q } } else if b & 16 == 0 { v += i16at(d, p); p += 2 }; xs.push(v) }
+    let ys: Vec<i64> = []
+    v = 0
+    for i in 0..np { let b = flags[i]; if b & 4 != 0 { let q = u8at(d, p).to_i64(); p += 1; v += if b & 32 != 0 { q } else { 0 - q } } else if b & 32 == 0 { v += i16at(d, p); p += 2 }; ys.push(v) }
+    let first: u64 = 0
+    for c in 0..nc {
+        let last = u16at(d, ends + c * 2)
+        if last >= np || last < first { return }
+        let k = last - first + 1
+        if k >= 3 { contour(xs[first..=last], ys[first..=last], flags[first..=last], m, fine, mut o) }
+        first = last + 1
+    }
+}
+
+fn contour(xs: [i64], ys: [i64], fl: [u8], m: Affine, fine: f64, mut o: Outline) {
+    let n = xs.len
+    let on: Vec<bool> = []
+    let px: Vec<f64> = []
+    let py: Vec<f64> = []
+    // Two curve points in a row have a corner halfway between them that the file leaves out.
+    for i in 0..n {
+        let j = (i + 1) % n
+        let x = xs[i].to_f64()
+        let y = ys[i].to_f64()
+        px.push(m.x(x, y))
+        py.push(m.y(x, y))
+        on.push(fl[i] & 1 != 0)
+        if fl[i] & 1 == 0 && fl[j] & 1 == 0 {
+            let u = (x + xs[j].to_f64()) / 2.0
+            let w = (y + ys[j].to_f64()) / 2.0
+            px.push(m.x(u, w))
+            py.push(m.y(u, w))
+            on.push(true)
+        }
+    }
+    let k = px.len()
+    let s: u64 = 0
+    while s < k && !on[s] { s += 1 }
+    if s == k { return }
+    let i: u64 = 0
+    while i < k {
+        let a = (s + i) % k
+        let b = (a + 1) % k
+        if on[b] { o.line(px[a], py[a], px[b], py[b]); i += 1 } else {
+            let c = (b + 1) % k
+            let ddx = px[a] - 2.0 * px[b] + px[c]
+            let ddy = py[a] - 2.0 * py[b] + py[c]
+            let bend = std.f64.sqrt(ddx * ddx + ddy * ddy) / 4.0
+            let steps = if fine < 0.0 { (0.0 - fine).to_u64() } else { std.num.max(2u64, std.num.min(24u64, std.f64.ceil(std.f64.sqrt(bend * fine)).to_u64())) }
+            o.quad(px[a], py[a], px[b], py[b], px[c], py[c], steps)
+            i += 2
+        }
+    }
+}
+
+/// Where the pair-kerning subtables are.
+fn kern_tables(d: [u8], gpos: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let feats = gpos + u16at(d, gpos + 6)
+    let looks = gpos + u16at(d, gpos + 8)
+    let seen: Vec<u64> = []
+    for i in 0..u16at(d, feats) {
+        let r = feats + 2 + i * 6
+        if u32at(d, r) != 0x6B65726E { continue }
+        let f = feats + u16at(d, r + 4)
+        for j in 0..u16at(d, f + 2) {
+            let k = u16at(d, f + 4 + j * 2)
+            if seen.contains(k) { continue }
+            seen.push(k)
+            let l = looks + u16at(d, looks + 2 + k * 2)
+            let kind = u16at(d, l)
+            for s in 0..u16at(d, l + 4) {
+                let t = l + u16at(d, l + 6 + s * 2)
+                if kind == 2 { out.push(t) } else if kind == 9 && u16at(d, t + 2) == 2 { out.push(t + u32at(d, t + 4)) }
+            }
+        }
+    }
+    out
+}
+
+fn covered(d: [u8], t: u64, gid: u64) -> Option<u64> {
+    let n = u16at(d, t + 2)
+    if u16at(d, t) == 1 {
+        let lo: u64 = 0
+        let hi = n
+        while lo < hi { let m = (lo + hi) / 2; let v = u16at(d, t + 4 + m * 2); if v == gid { return .Some(m) } else if v < gid { lo = m + 1 } else { hi = m } }
+        return .None
+    }
+    for i in 0..n { let r = t + 4 + i * 6; if gid >= u16at(d, r) && gid <= u16at(d, r + 2) { return .Some(u16at(d, r + 4) + gid - u16at(d, r)) } }
+    .None
+}
+
+fn class_of(d: [u8], t: u64, gid: u64) -> u64 {
+    if u16at(d, t) == 1 {
+        let s = u16at(d, t + 2)
+        return if gid >= s && gid < s + u16at(d, t + 4) { u16at(d, t + 6 + (gid - s) * 2) } else { 0 }
+    }
+    for i in 0..u16at(d, t + 2) { let r = t + 4 + i * 6; if gid >= u16at(d, r) && gid <= u16at(d, r + 2) { return u16at(d, r + 4) } }
+    0
+}
+
+fn bits(x: u64) -> u64 { let n: u64 = 0; let v = x; while v > 0 { n += v & 1; v = v >> 1 }; n }
+
+/// How far apart the pair moves, in ems.
+pub fn Font.pair(f: Font, a: u64, b: u64) -> f64 {
+    let d = f.data.view_of()
+    for t in f.kern {
+        let .Some(ci) = covered(d, t + u16at(d, t + 2), a) else { continue }
+        let v1 = u16at(d, t + 4)
+        let size = (bits(v1) + bits(u16at(d, t + 6))) * 2
+        if v1 & 4 == 0 { continue }
+        let adv = bits(v1 & 3) * 2
+        if u16at(d, t) == 1 {
+            let set = t + u16at(d, t + 10 + ci * 2)
+            for i in 0..u16at(d, set) { let r = set + 2 + i * (2 + size); if u16at(d, r) == b { return i16at(d, r + 2 + adv).to_f64() / f.em } }
+        } else {
+            let c1 = class_of(d, t + u16at(d, t + 8), a)
+            let c2 = class_of(d, t + u16at(d, t + 10), b)
+            let r = t + 16 + (c1 * u16at(d, t + 14) + c2) * size
+            return i16at(d, r + adv).to_f64() / f.em
+        }
+    }
+    0.0
+}
+
+/// The place of `c` in `glyphs`, or of "?" when the font lacks it.
+pub fn Font.slot(f: Font, c: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = f.glyphs.len()
+    while lo < hi { let m = (lo + hi) / 2; let v = f.glyphs[m].ch; if v == c { return m } else if v < c { lo = m + 1 } else { hi = m } }
+    if c == 63 { 0 } else { f.slot(63) }
+}
+
+pub fn Font.has(f: Font, c: u32) -> bool { f.glyphs[f.slot(c)].ch == c }
+
+/// The file of a font that comes with the engine.
+pub fn font_bytes(name: str) -> Vec<u8> fails { BadFont, std.Malformed } {
+    match built_in_font(name) { .Some(s) => std.enc.base64_decode_vec(std.bytes.of_str(s).view_of(), .Standard)?, .None => fail BadFont { why: "no built-in font \"$name\"" } }
+}
+
+/// The variable font that comes with the engine: nine drawings of every letter, three widths by three weights, and everything between them.
+pub fn flex_font(chars: Vec<u32>) -> Font fails { BadFont, std.Malformed } {
+    let all: Vec<Font> = []
+    for w in ["62", "100", "125"] { for g in ["100", "600", "900"] { all.push(Font.read_in(font_bytes("flex-$w-$g")?, chars, -9.0, -4.0)?) } }
+    let f = Font.read_in(font_bytes("flex-100-600")?, chars, -9.0, -4.0)?
+    f.masters = move all
+    f
+}
+
+/// Where a weight is between the drawings, as the font's designer spaced them.
+const WEIGHTS: [f64; 9] = [0.0, 0.1351, 0.3243, 0.5405, 0.7568, 1.0, 1.2174, 1.5435, 2.0]
+
+/// Four drawings and how much of each.
+@derive(Copy)
+pub struct Blendin { at: u64, x: f64, y: f64 }
+
+pub fn blendin(weight: f64, width: f64) -> Blendin {
+    let g = std.f64.max(0.0, std.f64.min(7.9999, weight / 100.0 - 1.0))
+    let i = g.to_u64()
+    let y = WEIGHTS[i] + (WEIGHTS[i + 1] - WEIGHTS[i]) * (g - i.to_f64())
+    if weight >= 900.0 { y = 2.0 }
+    let w = std.f64.max(62.0, std.f64.min(125.0, width))
+    let x = if w < 100.0 { (w - 62.0) / 38.0 } else { 1.0 + (w - 100.0) / 25.0 }
+    let xi = if x >= 1.0 { 1u64 } else { 0u64 }
+    let yi = if y >= 1.0 { 1u64 } else { 0u64 }
+    Blendin { at: xi * 3 + yi, x: x - xi.to_f64(), y: y - yi.to_f64() }
+}
+
+fn Blendin.of(b: Blendin, a: f64, by: f64, c: f64, d: f64) -> f64 { let p = a + (by - a) * b.y; let q = c + (d - c) * b.y; p + (q - p) * b.x }
+
+pub fn Font.adv(f: Font, slot: u64, b: Blendin) -> f64 {
+    if f.masters.len() == 0 { return f.glyphs[slot].adv }
+    let m = f.masters.view_of()
+    b.of(m[b.at].glyphs[slot].adv, m[b.at + 1].glyphs[slot].adv, m[b.at + 3].glyphs[slot].adv, m[b.at + 4].glyphs[slot].adv)
+}
+
+pub fn Font.kerned(f: Font, a: u64, c: u64, b: Blendin) -> f64 {
+    if f.masters.len() == 0 { return f.pair(a, c) }
+    let m = f.masters.view_of()
+    b.of(m[b.at].pair(a, c), m[b.at + 1].pair(a, c), m[b.at + 3].pair(a, c), m[b.at + 4].pair(a, c))
+}
+
+/// The letter as it looks at that weight and width.
+pub fn Font.shape(f: Font, slot: u64, b: Blendin, fine: bool, mut out: Outline) {
+    out.seg.clear()
+    let m = f.masters.view_of()
+    let p = if fine { m[b.at].glyphs[slot].fine.seg.view_of() } else { m[b.at].glyphs[slot].coarse.seg.view_of() }
+    let q = if fine { m[b.at + 1].glyphs[slot].fine.seg.view_of() } else { m[b.at + 1].glyphs[slot].coarse.seg.view_of() }
+    let r = if fine { m[b.at + 3].glyphs[slot].fine.seg.view_of() } else { m[b.at + 3].glyphs[slot].coarse.seg.view_of() }
+    let s = if fine { m[b.at + 4].glyphs[slot].fine.seg.view_of() } else { m[b.at + 4].glyphs[slot].coarse.seg.view_of() }
+    if q.len != p.len || r.len != p.len || s.len != p.len { return }
+    for i in 0..p.len { out.seg.push(b.of(p[i], q[i], r[i], s[i])) }
+}

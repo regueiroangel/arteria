@@ -1,0 +1,36 @@
+namespace arteria
+
+fn test_font() -> Font { let chars: Vec<u32> = [65, 86, 72, 105, 233, 0x4E00]; try { Font.read(font_bytes("sans")?, chars)? } catch { _ => { assert false } } }
+
+test "letters have widths, outlines and kerning" {
+    let f = test_font()
+    let h = f.slot(72)
+    assert f.glyphs[h].adv > 0.6 && f.glyphs[h].adv < 0.85
+    assert f.glyphs[h].coarse.seg.len() == 12 * 4
+    assert f.has(233)
+    assert !f.has(0x4E00)
+    assert f.pair(f.glyphs[f.slot(65)].gid, f.glyphs[f.slot(86)].gid) < -0.02
+    assert f.digit > 0.5
+}
+
+test "a box covers exactly its pixels" {
+    let o = Outline.new()
+    o.round_box(0.0, 0.0, 4.0, 2.0, 0.0, 1.0, false)
+    let r = Raster.new()
+    assert r.trace(o, Affine.move_by(1.5, 1.0), Clip { x0: 0, y0: 0, x1: 10, y1: 10 })
+    let row: Vec<u8> = Vec.filled<u8>(16, 0)
+    let (lo, hi) = r.row(0, mut row)
+    assert r.x == 1 && r.y == 1 && lo == 0 && hi >= 5
+    assert row[0] == 128 && row[1] == 255 && row[3] == 255 && row[4] == 128
+}
+
+test "turning a square keeps its area" {
+    let o = Outline.new()
+    o.round_box(0.0, 0.0, 10.0, 10.0, 0.0, 1.0, false)
+    let r = Raster.new()
+    assert r.trace(o, Affine.move_by(20.0, 20.0).on(Affine.turn(30.0)), Clip { x0: 0, y0: 0, x1: 64, y1: 64 })
+    let sum: u64 = 0
+    for y in 0..r.h { let row: Vec<u8> = Vec.filled<u8>(80, 0); let _ = r.row(y, mut row); for v in row { sum += v.to_u64() } }
+    let area = sum.to_f64() / 255.0
+    assert std.f64.abs(area - 100.0) < 0.6
+}
