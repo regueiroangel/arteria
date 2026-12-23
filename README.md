@@ -28,7 +28,25 @@ Motion graphics for agents: one JSON file in, one MP4 out. No browser, and no GP
 
 ## Install
 
-You need Linux on x86-64, [Blood](https://github.com/anomalyco/blood) 0.0.19, Clang 19 or later, LLD (`ld.lld`) and `ffmpeg`:
+**Windows** (x86-64): download [arteria-windows-x86_64-setup.exe](https://github.com/regueiroangel/arteria/releases/latest/download/arteria-windows-x86_64-setup.exe) and open it, or paste this into PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/regueiroangel/arteria/main/install.ps1 | iex
+```
+
+**Linux** (x86-64) and **macOS** (Apple silicon): paste this into a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/regueiroangel/arteria/main/install.sh | sh
+```
+
+Then run `arteria --help`. Videos need `ffmpeg`: the scripts install it where they can and say how where they cannot. The files themselves are on the [Releases](https://github.com/regueiroangel/arteria/releases/latest) page, with `SHA256SUMS.txt`. The programs are not signed, so Windows SmartScreen may ask you to confirm the first run of the installer.
+
+To uninstall: **Settings → Apps → Installed apps** on Windows, `rm -r ~/.local/share/arteria ~/.local/bin/arteria` elsewhere.
+
+### Build from source
+
+You need Linux or macOS, [Blood](https://github.com/anomalyco/blood) 0.0.19, Clang 19 or later, LLD (`ld.lld`) and `ffmpeg`:
 
 ```sh
 # Blood 0.0.19 into ~/.blood
@@ -39,15 +57,7 @@ cd arteria
 ./build.sh                                          # makes bin/arteria
 ```
 
-### Windows
-
-You need 64-bit Windows 10 or 11 on a CPU with AVX2, `ffmpeg` (`winget install ffmpeg`) and the [Microsoft Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Download `arteria.exe` from the `arteria-windows-x86_64` artifact of the latest [CI run](https://github.com/regueiroangel/arteria/actions/workflows/ci.yml), then:
-
-```powershell
-.\arteria.exe render examples\effects.json -o effects.mp4
-```
-
-To build it yourself: Blood has no Windows release yet, so write the LLVM IR on Linux (or WSL2) and compile it on Windows with [LLVM](https://releases.llvm.org) and Visual Studio Build Tools (C++ desktop workload):
+For Windows, write the LLVM IR on Linux (or WSL2) and compile it on Windows with [LLVM](https://releases.llvm.org) and Visual Studio Build Tools (C++ desktop workload):
 
 ```sh
 . ./env.sh && cd engine && blood pkg fetch && blood build arteria.cli.main --release --target x86_64-pc-windows-msvc --emit ir -o ../ir-win
