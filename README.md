@@ -16,12 +16,12 @@ Motion graphics for agents: one JSON file in, one MP4 out. No browser, and no GP
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-dark.svg">
-  <img src="assets/benchmark-light.svg" alt="Render time for a 5 second 1080p60 scene: Arteria GPU 1.1 s, Arteria CPU 2.0 s, Remotion 8.7 s, MoviePy 31.9 s" width="700">
+  <img src="assets/benchmark-light.svg" alt="Render time for a 5 second 1080p60 scene: Arteria GPU 1.3 s, Arteria CPU 1.7 s, Remotion 8.0 s, MoviePy 30.8 s" width="700">
 </picture>
 
 - **Built for agents.** Read [SKILL.md](SKILL.md), write a JSON scene, run `check` to catch layout errors, inspect a contact sheet, and render.
-- **Fast.** Renders its 42 s 1080p60 launch film in 15.8 s on a laptop CPU (10.6 s with `--gpu`), and a 5 s 1080p60 scene in 2.0 s vs 8.7 s in Remotion and 31.9 s in MoviePy.
-- **Self-contained.** One 3.5 MB binary with embedded fonts, plus `ffmpeg`. No headless browser, no Node.js, no GPU driver dependency.
+- **Fast.** Renders a 5 s 1080p60 scene in 1.7 s on a laptop CPU, vs 8.0 s in Remotion and 30.8 s in MoviePy. One frame of it takes 0.03 s and 20 MB of memory.
+- **Self-contained.** One 3.8 MB binary with embedded fonts, plus `ffmpeg`. No headless browser, no Node.js, no GPU driver dependency.
 - **Self-checking.** `check` validates fields, catches clipped or covered text, and checks clip durations before you spend time rendering.
 
 [Install](#install) · [Usage](#usage) · [What it draws](#what-it-draws) · [Compared](#compared) · [Limits](#limits) · [Documentation](#documentation)
@@ -96,12 +96,13 @@ blood pkg add github:regueiroangel/arteria --path engine --name arteria
 
 ## What it draws
 
-Text (with a variable font whose weight and width can move, letter by letter), rects, SVG paths that draw themselves or turn into each other, line charts from data, pictures, video clips and particles. All of it in space, with a camera, depth of field and extruded shapes. Blur, glow, bloom, grain, blend modes, masks, motion blur, springs, loops, copies and nineteen transitions.
+Text (with a variable font whose weight and width can move, letter by letter), rects, SVG paths that draw themselves or turn into each other, line charts from data, pictures, video clips and particles. Up to two million points of light or ink, and pictures worked out pixel by pixel, from a formula you write in the JSON. All of it in space, with a camera, depth of field and extruded shapes. Blur, glow, bloom, grain, blend modes, masks, motion blur, springs, loops, copies, grids of marks, tracking frames and twenty transitions.
 
 ## Examples & launch film
 
-- [`video/arteria.mp4`](video/arteria.mp4): the 42 s launch film, made with Arteria itself ([storyboard](video/STORYBOARD.md), [`video/arteria.json`](video/arteria.json), rebuilt via `video/make.sh vNN`).
+- [`video/arteria.mp4`](video/arteria.mp4): the 41.6 s launch film, made with Arteria itself ([storyboard](video/STORYBOARD.md); [`video/build_film.py`](video/build_film.py) writes [`video/arteria.json`](video/arteria.json); rebuilt via `video/make.sh vNN`).
 - [`examples/effects.json`](examples/effects.json): one effect in each scene.
+- [`examples/formulas.json`](examples/formulas.json): points and pixels from formulas, cells, tracking frames, glitches.
 - [`examples/tour.json`](examples/tour.json): the basics.
 - [`examples/promo`](examples/promo): made with the first version by an agent that had read only `SKILL.md`.
 - [`examples/tidepool`](examples/tidepool): made with the current version by an agent that had read only `SKILL.md`.
@@ -112,10 +113,10 @@ One 5 s, 1080p60 scene (300 frames, x264 `medium`, `crf 20`), whole command from
 
 | Tool | Fastest | Median |
 | --- | ---: | ---: |
-| **Arteria `--gpu`** | **1.1 s** | 1.3 s |
-| **Arteria (CPU)** | **2.0 s** | 2.4 s |
-| Remotion 4.0.551 | 8.7 s | 9.8 s |
-| MoviePy 2.2.1 | 31.9 s | 35.2 s |
+| **Arteria `--gpu`** | **1.3 s** | 1.5 s |
+| **Arteria (CPU)** | **1.7 s** | 1.9 s |
+| Remotion 4.0.551 | 8.0 s | 8.7 s |
+| MoviePy 2.2.1 | 30.8 s | 40.1 s |
 
 Full numbers, VMAF quality measurements and methodology in [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -145,5 +146,5 @@ Full numbers, VMAF quality measurements and methodology in [BENCHMARKS.md](BENCH
 
 [MIT](LICENSE). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled fonts (Archivo, Inter, JetBrains Mono — SIL OFL) and Blotion (MIT, in `bench/blotion`).
 
-- Sound in [`video/sound/score.py`](video/sound/score.py) is synthesised from scratch, CC0. No samples.
+- Sound in [`video/sound/score.py`](video/sound/score.py) is synthesised from scratch with numpy, CC0. No samples.
 - The game footage in `examples/promo` and `video/media/keys.mp4` belongs to the author of Under the Keycaps.
