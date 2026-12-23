@@ -1,0 +1,206 @@
+namespace arteria
+
+/// What stands in a cell when a picture is turned into a grid of marks: signs from a dot to a full square as it gets brighter, round dots that grow, lit squares, upright bars that get wider, or the plain colour.
+@derive(Copy, Eq)
+pub enum Look { Glyphs, Dots, Squares, Bars, Mosaic }
+
+/// Where the first cells turn.
+@derive(Copy, Eq)
+pub enum First { Random, Left, Right, Top, Bottom, Center, Edges }
+
+/// "cells": the picture as a grid of marks. `much` is how many of its cells have turned, from 0 to 1.
+pub struct Grid { side: Track, much: Track, look: Look, first: First, ground: Rgba, seed: u64 }
+
+/// The marks of one look at one size, from the darkest to the brightest: how much of each pixel they cover.
+pub struct Marks { side: u64, look: Look, px: Vec<u8> }
+
+const STEPS: u64 = 16
+
+pub fn Marks.none() -> Marks { Marks { side: 0, look: .Mosaic, px: [] } }
+
+/// Draws the marks again when the size or the look is another one.
+pub fn Marks.want(mut m: Marks, side: u64, look: Look) {
+    if m.side == side && m.look == look { return }
+    m.side = side
+    m.look = look
+    m.px = Vec.filled<u8>(STEPS * side * side, 0)
+    let s = side.to_f64()
+    let gap = std.f64.max(0.5, s * 0.045) / s
+    let pen = std.f64.max(0.55, s * 0.034) / s
+    for k in 0..STEPS {
+        let v = k.to_f64() / (STEPS - 1).to_f64()
+        for y in 0..side { for x in 0..side {
+            let u = (x.to_f64() + 0.5) / s - 0.5
+            let w = (y.to_f64() + 0.5) / s - 0.5
+            // How far outside the mark this pixel is, in parts of the cell.
+            let box = std.f64.max(std.f64.abs(u), std.f64.abs(w))
+            let up = std.f64.abs(u + w) * 0.7071 - pen
+            let down = std.f64.abs(u - w) * 0.7071 - pen
+            let far = std.f64.hypot(u, w)
+            let full = box - (0.5 - gap)
+            let out = if k == 0 && look != .Mosaic { 1.0 } else { match look {
+                .Mosaic => 0.0 - 1.0
+                .Bars => std.f64.abs(u) - v * (0.5 - gap)
+                .Squares => full + gap
+                .Dots => far - std.f64.sqrt(v) * 0.56
+                .Glyphs => if k == 1 { far - 0.07 } else if k <= 3 { std.f64.max(up, box - 0.34) } else if k <= 5 { std.f64.max(std.f64.min(up, down), box - 0.34) } else if k <= 7 { std.f64.abs(far - 0.29) - pen } else if k <= 9 { std.f64.max(full, 0.0 - std.f64.max(full + 2.0 * pen, 0.0 - std.f64.min(up, down))) } else if k <= 11 { std.f64.max(full, 0.0 - down) } else if k <= 12 { std.f64.max(full, 0.0 - up) } else { std.f64.max(full, 0.09 - far) }
+            } }
+            m.px[(k * side + y) * side + x] = (std.f64.max(0.0, std.f64.min(1.0, 0.5 - out * s)) * 255.0 + 0.5).to_u8()
+        } }
+    }
+}
+
+/// When cell `i, j` of a grid of `cols` by `rows` turns, from 0 to just under 1. They go in patches, not one by one.
+fn turn_at(first: First, i: u64, j: u64, cols: u64, rows: u64, seed: u64) -> f64 {
+    let loose = chance(seed, j / 3 * 4096 + i / 4, 60) * 0.62 + chance(seed, j * 4096 + i, 61) * 0.38
+    let x = (i.to_f64() + 0.5) / std.num.max(1u64, cols).to_f64()
+    let y = (j.to_f64() + 0.5) / std.num.max(1u64, rows).to_f64()
+    let far = std.f64.min(1.0, std.f64.hypot(x - 0.5, (y - 0.5) * 0.7) / 0.62)
+    let way = match first { .Random => return loose * 0.999, .Left => x, .Right => 1.0 - x, .Top => y, .Bottom => 1.0 - y, .Center => far, .Edges => 1.0 - far }
+    (way * 0.7 + loose * 0.3) * 0.999
+}
+
+/// The colour of a part of the picture, its opacity last. Every other row will do.
+@overflow(wrap)
+fn mean(px: [u8], w: u64, x0: u64, y0: u64, x1: u64, y1: u64) -> (u32, u32, u32, u32) {
+    let r: u64 = 0
+    let g: u64 = 0
+    let b: u64 = 0
+    let a: u64 = 0
+    let rows: u64 = 0
+    let skip: u64 = if y1 - y0 > 7 { 2 } else { 1 }
+    let y = y0
+    while y < y1 {
+        let s = px[(y * w + x0) * 4..(y * w + x1) * 4]
+        // Four sums of 16 bits side by side: a row of 256 pixels fits.
+        let v: u64 = 0
+        let i: u64 = 0
+        while i + 3 < s.len { v += spread(s, i); i += 4 }
+        r += v & 0xFFFF; b += (v >> 16) & 0xFFFF; g += (v >> 32) & 0xFFFF; a += v >> 48
+        rows += 1
+        y += skip
+    }
+    let n = std.num.max(1u64, rows * (x1 - x0))
+    ((r / n).to_u32(), (g / n).to_u32(), (b / n).to_u32(), (a / n).to_u32())
+}
+
+/// Which mark a colour gets and in what ink.
+@overflow(wrap)
+fn mark_of(look: Look, c: (u32, u32, u32, u32)) -> (u64, u32) {
+    let most = std.num.max(c.0, std.num.max(c.1, c.2))
+    let (k, up) = match look {
+        .Mosaic => (STEPS - 1, c.3)
+        // A lamp is on or off: half a lamp would blur the edge of a letter.
+        .Squares => (if c.3 < 104 || most < 14 { 0u64 } else { STEPS - 1 }, c.3)
+        .Glyphs => (if most < 7 { 0u64 } else { ((most * 15 + 254) / 255).to_u64() }, most * 255 / (80 + most * 175 / 255))
+        _ => (if most < 7 { 0u64 } else { ((most * 15 + 254) / 255).to_u64() }, most)
+    }
+    let q = std.num.max(1u32, up)
+    let ink = std.num.min(255u32, c.0 * 255 / q) | (std.num.min(255u32, c.1 * 255 / q) << 8) | (std.num.min(255u32, c.2 * 255 / q) << 16) | 0xFF000000
+    (std.num.min(STEPS - 1, k), if look == .Mosaic { pack(lerp4(0, spread_of(ink), (c.3 + (c.3 >> 7)).to_u64())) } else { ink })
+}
+
+@overflow(wrap)
+@inline
+fn spread_of(p: u32) -> u64 { let q = p.to_u64(); (q & 0x00FF00FF) | (((q >> 8) & 0x00FF00FF) << 32) }
+
+/// Writes a mark over what its cell had. `under` is what shows where it covers nothing.
+@overflow(wrap)
+fn Canvas.stamp(mut cv: Canvas, m: Marks, x0: u64, y0: u64, x1: u64, y1: u64, k: u64, ink: u32, under: u32) {
+    let side = m.side
+    let w = cv.w
+    let a = spread_of(under)
+    let b = spread_of(ink)
+    for y in y0..y1 {
+        let cov = m.px.view_of()[(k * side + y % side) * side..(k * side + y % side + 1) * side]
+        let d = cv.px.items.slice_mut((y * w + x0) * 4, (y * w + x1) * 4)
+        for i in 0..x1 - x0 {
+            let c = cov[i].to_u64()
+            std.bytes.store_u32_le_slice(mut d, i * 4, if c == 0 { under } else if c == 255 { ink } else { pack(lerp4(a, b, c + (c >> 7))) })
+        }
+    }
+}
+
+fn ink_of(c: Rgba) -> u32 { c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | (c.a.to_u32() << 24) }
+
+/// Turns the cells of `q` into marks, as many as `much` says. The grid stays where the frame is, whatever moves under it.
+pub fn Canvas.cells(mut cv: Canvas, m: Marks, q: Clip, much: f64, first: First, under: u32, seed: u64) {
+    let side = m.side
+    if q.empty() || much <= 0.0 || side == 0 { return }
+    let (i0, j0) = (q.x0.to_u64() / side, q.y0.to_u64() / side)
+    let (i1, j1) = ((q.x1.to_u64() + side - 1) / side, (q.y1.to_u64() + side - 1) / side)
+    let (w, h) = (cv.w, cv.h)
+    cv.touch(i0 * side, j0 * side, std.num.min(w, i1 * side), std.num.min(h, j1 * side))
+    for j in j0..j1 { for i in i0..i1 {
+        if much < 1.0 && turn_at(first, i - i0, j - j0, i1 - i0, j1 - j0, seed) >= much { continue }
+        let (x0, y0, x1, y1) = (i * side, j * side, std.num.min(w, (i + 1) * side), std.num.min(h, (j + 1) * side))
+        if x1 <= x0 || y1 <= y0 { continue }
+        let (k, ink) = mark_of(m.look, mean(cv.px.view_of(), w, x0, y0, x1, y1))
+        cv.stamp(m, x0, y0, x1, y1, k, ink, under)
+    } }
+}
+
+/// `cv` comes in over `old` cell by cell: each shows a mark of the old picture, then one of the new, then the new picture itself. `go` runs from 0 to 1.
+pub fn Canvas.cells_over(mut cv: Canvas, old: Canvas, m: Marks, go: f64, first: First, under: u32, seed: u64) {
+    let side = m.side
+    if side == 0 { return }
+    let (w, h) = (cv.w, cv.h)
+    let (cols, rows) = ((w + side - 1) / side, (h + side - 1) / side)
+    let wide = 0.5
+    for j in 0..rows { for i in 0..cols {
+        let u = go * (1.0 + wide) - turn_at(first, i, j, cols, rows, seed)
+        if u >= wide { continue }
+        let (x0, y0, x1, y1) = (i * side, j * side, std.num.min(w, (i + 1) * side), std.num.min(h, (j + 1) * side))
+        if u <= 0.0 {
+            for y in y0..y1 { let d = cv.px.items.slice_mut((y * w + x0) * 4, (y * w + x1) * 4); let _ = std.slice.copy_bytes(mut d, old.px.view_of()[(y * w + x0) * 4..(y * w + x1) * 4]) }
+            continue
+        }
+        let (k, ink) = mark_of(m.look, if u < wide / 2.0 { mean(old.px.view_of(), w, x0, y0, x1, y1) } else { mean(cv.px.view_of(), w, x0, y0, x1, y1) })
+        cv.stamp(m, x0, y0, x1, y1, k, ink, under)
+    } }
+}
+
+/// Pushes bands of the picture sideways, up to `far` pixels, as a signal that is lost for a moment. What leaves on one side comes in on the other. `seed` says which bands.
+pub fn Canvas.tear(mut cv: Canvas, far: f64, seed: u64, mut row: Vec<u8>) {
+    let w = cv.w
+    if row.len() < w * 4 { row = Vec.filled<u8>(w * 4, 0) }
+    let y: u64 = 0
+    let n: u64 = 0
+    while y < cv.h {
+        let r = chance(seed, n, 70)
+        let high = std.num.max(2u64, (r * r * r * cv.h.to_f64() * 0.2).to_u64() + 2)
+        let much = chance(seed, n, 71) * 2.0 - 1.0
+        // Some bands stay, or there would be nothing left to hold on to.
+        let by = if chance(seed, n, 72) < 0.4 { 0i64 } else { (much * std.f64.abs(much) * far).to_i64() }
+        if by != 0 {
+            let k = (((by % w.to_i64()) + w.to_i64()) % w.to_i64()).to_u64()
+            for v in y..std.num.min(cv.h, y + high) {
+                let s = row.items.slice_mut(0, w * 4)
+                let _ = std.slice.copy_bytes(mut s, cv.px.view_of()[v * w * 4..(v + 1) * w * 4])
+                let a = cv.px.items.slice_mut((v * w + k) * 4, (v + 1) * w * 4)
+                let _ = std.slice.copy_bytes(mut a, s[0..(w - k) * 4])
+                let b = cv.px.items.slice_mut(v * w * 4, (v * w + k) * 4)
+                let _ = std.slice.copy_bytes(mut b, s[(w - k) * 4..w * 4])
+            }
+        }
+        y += high
+        n += 1
+    }
+}
+
+/// Holds one row of the picture and pulls it over the rest: at `much` 1 all that is left of a line of text is its bars. `at` is where the row is, from 0 to 1.
+pub fn Canvas.smear(mut cv: Canvas, much: f64, at: f64, mut row: Vec<u8>) {
+    let w = cv.w
+    if cv.h == 0 || much <= 0.0 { return }
+    if row.len() < w * 4 { row = Vec.filled<u8>(w * 4, 0) }
+    let mid = std.num.min(cv.h - 1, (std.f64.max(0.0, std.f64.min(1.0, at)) * cv.h.to_f64()).to_u64())
+    let keep = 1.0 - std.f64.min(1.0, much)
+    let top = mid - std.num.min(mid, (mid.to_f64() * keep + 0.5).to_u64())
+    let low = std.num.min(cv.h - 1, mid + ((cv.h - 1 - mid).to_f64() * keep + 0.5).to_u64())
+    for side in 0..2u64 {
+        let from = if side == 0 { top } else { low }
+        let s = row.items.slice_mut(0, w * 4)
+        let _ = std.slice.copy_bytes(mut s, cv.px.view_of()[from * w * 4..(from + 1) * w * 4])
+        for y in (if side == 0 { 0u64 } else { low })..(if side == 0 { top } else { cv.h }) { let d = cv.px.items.slice_mut(y * w * 4, (y + 1) * w * 4); let _ = std.slice.copy_bytes(mut d, s) }
+    }
+}

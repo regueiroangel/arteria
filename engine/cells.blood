@@ -16,6 +16,8 @@ pub enum Grain { Dot, Cell, Glow, Square }
 pub struct Cells {
     n: u64, seed: u64, flow: Flow, grain: Grain, small: f64, large: f64, inks: Vec<Rgba>, slow: f64, fast: f64, life0: f64, life1: f64,
     angle: f64, arc: f64, gravity: f64, drag: f64, wide: f64, high: f64, depth: f64, swirl: f64, words: Vec<Words>, weight: f64, width: f64,
+    /// The step of the grid a form stands on, or 0 when its particles lie anywhere in it.
+    even: f64,
 }
 
 /// A number from 0 to 1 that depends only on what it is asked with.
@@ -54,6 +56,21 @@ pub fn scatter(cv: Canvas, want: u64, ox: f64, oy: f64, seed: u64) -> Vec<f64> {
     for i in 0..n {
         let j = i + (chance(seed, i, 42) * (n - i).to_f64()).to_u64()
         for q in 0..2u64 { let a = out[i * 2 + q]; out[i * 2 + q] = out[j * 2 + q]; out[j * 2 + q] = a }
+    }
+    out
+}
+
+/// The places of a grid of `step` that `cv` covers, measured from `(ox, oy)`, row by row.
+pub fn on_grid(cv: Canvas, step: f64, ox: f64, oy: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let y = oy - std.f64.floor(oy / step) * step
+    while y < cv.h.to_f64() {
+        let x = ox - std.f64.floor(ox / step) * step
+        while x < cv.w.to_f64() {
+            if cv.px[(y.to_u64() * cv.w + x.to_u64()) * 4 + 3] > 127 { out.push(x - ox); out.push(y - oy) }
+            x += step
+        }
+        y += step
     }
     out
 }
@@ -110,7 +127,7 @@ pub fn Cells.at(p: Cells, i: u64, t: f64, go: f64) -> Option<Cell> {
             let dx = tx - fx
             let dy = ty - fy
             let bow = std.f64.sin(k * std.f64.PI) * p.swirl * (chance(p.seed, i, 12) - 0.3)
-            .Some(Cell { x: fx + dx * k - dy * bow + drift * p.spread(i, 13), y: fy + dy * k + dx * bow + drift * p.spread(i, 14), z: fz * (1.0 - k), r: r * between(1.6, 1.0, k), alpha: 1.0, c, tip: tip * (1.0 - k), turn: spin })
+            .Some(Cell { x: fx + dx * k - dy * bow + drift * p.spread(i, 13), y: fy + dy * k + dx * bow + drift * p.spread(i, 14), z: fz * (1.0 - k), r: r * (if p.even > 0.0 { 1.0 } else { between(1.6, 1.0, k) }), alpha: 1.0, c, tip: tip * (1.0 - k), turn: if p.even > 0.0 { spin * (1.0 - k) } else { spin } })
         }
     }
 }

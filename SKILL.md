@@ -1,6 +1,6 @@
 ---
 name: arteria
-description: Make motion graphics videos (kinetic type, charts, 3D titles, particles, product films, screen captures with captions) from one JSON file. Use when someone asks for an animated video, a launch film, an intro, an animated chart or a social clip as an MP4, or for a single frame or contact sheet of one.
+description: Make motion graphics videos (kinetic type, charts, 3D titles, particles, generative art from formulas, product films, screen captures with captions) from one JSON file. Use when someone asks for an animated video, a launch film, an intro, an animated chart or a social clip as an MP4, or for a single frame or contact sheet of one.
 ---
 
 # arteria
@@ -9,7 +9,7 @@ You write one JSON file that describes a video. `arteria` draws it on every CPU 
 
 The program is `bin/arteria` next to this file (build it with `./build.sh` if it is missing). On Windows it is `bin\\arteria.exe` (see Install in the README). It needs `ffmpeg` and `ffprobe` on `PATH`. Fonts are built in.
 
-Examples to copy from: `examples/effects.json` (one effect in each scene), `video/arteria.json` (the launch film: a clean product presentation in one scene), `examples/tidepool/` (14 s for an app, with a phone and a chart, made by an agent that had read only this page), `examples/tour.json` (the basics).
+Examples to copy from: `examples/effects.json` (one effect in each scene), `examples/formulas.json` (points and pixels drawn by a formula, cells, tracking frames, glitches), `video/build_film.py` (the launch film: 26 scenes, most of them a formula, written as a script that makes `video/arteria.json`), `examples/tidepool/` (14 s for an app, with a phone and a chart, made by an agent that had read only this page), `examples/tour.json` (the basics).
 
 ## How to work
 
@@ -86,15 +86,15 @@ For a film somebody will publish, also read "Making a film that is worth watchin
 
 `id`, `duration` (required), `background` (default: the one at the top), `transition`, `layers`, `camera`, `post`, `motionBlur`, `sort`.
 
-The video lasts the sum of the durations. `transition` is how this scene comes in from the one before; it takes place in the first moments of this scene while the one before keeps playing. Write `"fade"` or `{"type": "fade", "duration": 0.5, "ease": "in-out-cubic"}`. Types: `cut`, `fade`, `zoom`, `push-left/right/up/down` (both move), `slide-left/right/up/down` (the new one covers the old), `wipe-left/right/up`, `iris` (a circle opens), `slant-left/right` (a slanted edge), `blinds-left/right`. The direction is always the way the movement goes: `push-up` comes from below, `wipe-left` uncovers from the right edge towards the left. `zoom` brings the new scene in from 1.3 times its size while it fades in; use it between simple pictures.
+The video lasts the sum of the durations. `transition` is how this scene comes in from the one before; it takes place in the first moments of this scene while the one before keeps playing. Write `"fade"` or `{"type": "fade", "duration": 0.5, "ease": "in-out-cubic"}`. Types: `cut`, `fade`, `zoom`, `push-left/right/up/down` (both move), `slide-left/right/up/down` (the new one covers the old), `wipe-left/right/up`, `iris` (a circle opens), `slant-left/right` (a slanted edge), `blinds-left/right`, `cells` (the picture breaks into a grid of marks and comes back as the new one; see Cells). The direction is always the way the movement goes: `push-up` comes from below, `wipe-left` uncovers from the right edge towards the left. `zoom` brings the new scene in from 1.3 times its size while it fades in; use it between simple pictures.
 
-One scene can hold a whole film. That is the way to make things travel from one part to the next, instead of cutting: `video/arteria.json` does it.
+One scene can hold a whole film. That is the way to make things travel from one part to the next, instead of cutting: the liquid that opens `video/arteria.json` turns from a play button into bars, a picture and an app icon inside one scene.
 
 ## Fields every layer has
 
 | Field | Meaning |
 |---|---|
-| `type` | `text`, `rect`, `image`, `video`, `path`, `particles` or `group` |
+| `type` | `text`, `rect`, `image`, `video`, `path`, `particles`, `points`, `pixels` or `group` |
 | `x`, `y`, `anchor` | place. Anchors: `top-left top top-right left center right bottom-left bottom bottom-right` |
 | `scale`, `rotate`, `opacity` | 1, 0 degrees (clockwise) and 1 by default. They work around the anchor |
 | `start`, `end` | when it exists. Default: the whole scene |
@@ -108,13 +108,15 @@ One scene can hold a whole film. That is the way to make things travel from one 
 | `z`, `rotateX`, `rotateY` | space, see below |
 | `follow`, `progress` | `"follow": "M0 0 C..."` moves the layer along an SVG path in frame pixels, `progress` from 0 to 1. `{"path": "M...", "orient": true}` also turns it |
 | `repeat` | copies, see below |
+| `cells` | the layer as a grid of marks, see Cells |
+| `track` | a frame around it that says where it is, see Track |
 | `motionBlur` | its own amount |
 | `check` | `false`: no warnings about this layer and what is in it |
 | `style`, `id`, `note` | |
 
 ### animate
 
-`{"x": [[0, 100], [0.6, 900, "out-expo"], [2, 900]]}`: a list of `[seconds, value, curve]`. The curve shapes the way **to** that key; without one it is `in-out-cubic`. Before the first key and after the last the value stays. Works for `x y z w h scale rotate rotateX rotateY opacity radius blur glow progress`; on texts also `value weight width letterSpacing color extrude`; on rects `color strokeWidth extrude`; on paths `color strokeWidth trimStart trimEnd dashOffset morph extrude`. If a property is in `animate`, its plain value is ignored. (`color` on a rect or path is its fill, or its stroke when it has no fill.)
+`{"x": [[0, 100], [0.6, 900, "out-expo"], [2, 900]]}`: a list of `[seconds, value, curve]`. The curve shapes the way **to** that key; without one it is `in-out-cubic`. Before the first key and after the last the value stays. Works for `x y z w h scale rotate rotateX rotateY opacity radius blur glow progress`; on texts also `value weight width letterSpacing color extrude`; on rects `color strokeWidth extrude`; on paths `color strokeWidth trimStart trimEnd dashOffset morph extrude`; with `cells` also `cells cellSize`. On `points` and `pixels` any other name becomes a value the formula can use. If a property is in `animate`, its plain value is ignored. (`color` on a rect or path is its fill, or its stroke when it has no fill.)
 
 More than a list: `{"keys": [[0, 0], [1, 20]], "loop": "repeat", "wiggle": [6, 0.8]}`. `loop` is `repeat` or `pingpong`; the first key says when the cycle begins, and equal first and last values make it seamless. `wiggle` adds a soft random movement: how far, how many times a second.
 
@@ -176,9 +178,78 @@ To grow a bar from the left, give it `"anchor": "left"` and animate `w`; from th
 
 - `"burst": true`: out of the point `x, y`. `speed` [slow, fast] in pixels a second, `life` in seconds, `angle` and `arc` (-90 is up, 360 is all around), `gravity`, `drag`. With `rate` (a second) it keeps going, like a fountain.
 - `"path": "M-100 540 H2020"`: a stream along a line. `speed` is in lengths of the path a second, `spread` how wide the stream is, `depth` how deep.
-- `"form": {"text": "GO", "font": "flex", "weight": 900, "size": 500}`: scattered over `spread` ([w, h]) at `progress` 0, the text at 1.
+- `"form": {"text": "GO", "font": "flex", "weight": 900, "size": 500}`: scattered over `spread` ([w, h]) at `progress` 0, the text at 1. With `"grid": 14` inside `form` (at least 3) the text is filled with one particle every 14 pixels in straight rows, and `count` is left out.
 
 `shape`: `dot cell glow square`. `swirl` makes them wander. `seed` picks another arrangement; the same file always gives the same picture.
+
+## points
+
+Up to 2,000,000 points of light or ink, each where a formula puts it. This is the layer for flowers, planets, oceans, galaxies, anatomy: anything you can describe with sums. A million of them, with the rest of their scene, take 0.12 to 0.3 s a frame on one core of a laptop.
+
+```json
+{"type": "points", "count": 300000, "colors": ["#2a0008", "#e3142b", "#fff3ea"], "rotateX": -28, "formula": [
+  "x = (r1 - 0.5) * 2600; z = (r2 - 0.5) * 2000",
+  "d = length(x, z)",
+  "y = 150 * cos(d / 60 - t * 9) * exp(-d / 520)",
+  "tone = 0.4 + y / 220; light = 0.5 * smooth(1250, 300, d); size = 2.2"
+]}
+```
+
+- **What the formula starts with**: `i` (number of the point), `u` (the same from 0 to 1), `r1 r2 r3 r4` (random, 0 to 1, its own for ever), `t` (seconds in the scene), `p` (0 to 1 through the layer), `w h` (the frame), and every name of your own under `animate`.
+- **What it sets**: `x y z` (pixels from the layer's place; `y` grows downwards, `z` towards the eye), `size` (pixels across), `light` (how bright, or how dense as ink), `tone` (0 to 1 through `colors`), `turn` (degrees, for letters). Leave out what you do not need.
+- `look`: `light` (adds up and burns to white, for dark grounds) or `ink` (gets denser and keeps its colour, for light ones). `gain` multiplies the light of all of them: the first thing to change when a picture is too dark or burnt out.
+- `hide`: points further than this many pixels behind others do not show, which turns a cloud into a solid thing. 10 to 40 for surfaces; 0, the default, shows everything.
+- **Letters instead of dots**: with `text`, or `file` and `lines`, every point is one letter in a plain `font` such as `mono-bold`; `row` and `col` say which one, `wrap` breaks long lines. `size` is then the size of the letter.
+- `shape` and `shapeBlur`: see pixels.
+- It stands in space like any layer: `rotateX`, `rotateY`, `scale`, the scene's camera and its depth of field.
+
+A surface looks solid when it has light: work out the direction it faces (`nx ny nz`), then `lit = sat(-0.5 * nx - 0.6 * ny + 0.6 * nz)`. Give the edge a little extra with `pow(1 - abs(nz), 3)`.
+
+## pixels
+
+A picture that a formula works out pixel by pixel: liquids, glass, tunnels, patterns, things that melt into each other.
+
+- **It starts with** `x y` (pixels from the middle of the layer, `y` downwards), `t p w h` and your own names from `animate`.
+- **It sets** `r g b` (0 to 1) and `a`, or `tone` (through `colors`), `light` (multiplies the colour) and `a`.
+- `w`, `h`: the box it fills; without them, the whole frame. `every` (1 to 16): one value for so many pixels each way; 2 is a quarter of the work and hard to see in soft pictures. `skip` (such as 16): first looks at the corners of squares of that size and leaves out those where `a` is 0. Use it whenever most of the frame is empty, with nothing thinner than the squares.
+- `shape`: a layer whose edge the formula can ask about. `shape(x, y)` is how many pixels a place is inside it (below 0: outside), `swell(x, y)` how high it stands there when it is blown up like a balloon. `shapeBlur` rounds it. That is how letters become liquid:
+
+```json
+{"type": "pixels", "skip": 16, "shapeBlur": 4, "shape": {"type": "text", "text": "wet", "font": "flex", "weight": 900, "size": 620}, "formula": [
+  "nx = swell(x - 2, y) - swell(x + 2, y); ny = swell(x, y - 2) - swell(x, y + 2)",
+  "l = 1 / length(nx, ny, 4); lit = sat((-0.5 * nx - 0.7 * ny + 2) * l); shine = pow(lit, 40)",
+  "r = 0.35 + 0.55 * lit + shine; g = 0.02 + 0.07 * lit + shine; b = 0.04 + 0.12 * lit + shine",
+  "a = smooth(-1, 1, shape(x, y))"
+]}
+```
+
+To melt two things together, write each as "how far inside am I" and join them with `0 - smin(0 - one, 0 - other, 40)`.
+
+## The formula language
+
+A string, or a list of lines. Every line has one or more assignments with `;` between them. `check` reads it and names the line and the word it does not understand.
+
+- `+ - * / %`, `< <= > >= == !=` (1 or 0), `&& || !`, `a ? b : c`, and `+= -= *= /=`.
+- `sin cos tan atan(y, x) exp log pow sqrt abs sign floor round fract min max mix(a, b, k) clamp(x, lo, hi) sat(x)` (clamp to 0 and 1) `smooth(from, to, x)` (from may be the larger one) `step mod length(x, y[, z])`, `dot` (x, y, z of one arrow, then of the other); `pi` and `tau`. Angles are in radians.
+- `noise(x[, y[, z]])` about -1 to 1, `fbm(x, y, z, 5)` (noise on noise, 1 to 8 layers), `hash(...)` 0 to 1 and always the same for the same numbers, `smin(a, b, k)` and `smax(a, b, k)` (soft minimum and maximum), `ease(x)` (0 to 1 with a soft start and end), `pulse(x, w)` (a bump of height 1 at 0 that is gone at `w`), `tri(x)` (up and down in straight lines, once for every whole number).
+- `for k in 5 { ... }` with `break if x > 4`. A name that is set for the first time inside a loop is gone after it: give it a value before.
+- Functions: `ring(a) = 300 + 20 * sin(a * 9)` or `wave(q, z) { d = length(q, z); return cos(d / 40) }`.
+
+It is fast because it sorts itself out: what depends on neither the time nor the point is worked out once, what depends on the time once a frame, and what each point keeps (`r1`, a place that never moves) once for the whole video. So put the time in as late as you can.
+
+## Cells
+
+`"cells": 24`, or `{"size": 24, "look": "glyphs", "amount": 1, "from": "random", "ground": "#000", "seed": 1}`, on a layer or in `post` for the whole picture: it turns into a grid of marks.
+
+- `look`: `glyphs` (signs from a dot to a full square), `dots`, `squares`, `bars`, `mosaic` (the plain colour). `ground` is what shows between them.
+- Animate `cells` (0 to 1, how many have turned) and `cellSize`. `from` says where it begins: `random left right top bottom center edges`.
+- As a transition: `{"type": "cells", "duration": 0.5, "size": 30, "look": "dots", "from": "center"}`.
+
+## Track
+
+`"track": true`, or an object: a thin frame around the layer with a label that says where it is, like tracking software. It follows the layer through space and stays sharp.
+
+`by` (`all line word char`), `color`, `labelColor`, `dotColor`, `width` (2), `pad` (10), `size` (24, of the label), `label` (`"x: {x}  y: {y}"`; also `{w}` and `{h}`; `""` for none), `shape` (`box corners`), `link` (dashed lines from one to the next and from the last to the first) and `bow` (how far they bend), `start`, `end`, `snap` (seconds it takes to close in), `stagger`, `font`. With `by: "char"` keep the label short: `"{x}"`.
 
 ## repeat
 
@@ -204,7 +275,9 @@ To grow a bar from the left, give it `"anchor": "left"` and animate `w`; from th
 
 ## The finished picture
 
-`"post": {"bloom": 0.5, "bloomRadius": 40, "bloomFrom": 0.55, "vignette": 0.3, "aberration": 4, "grain": 6}`, at the top or per scene. `bloom` and `aberration` can be in its `animate`. Grain makes the MP4 several times larger.
+`"post": {"bloom": 0.5, "bloomRadius": 40, "bloomFrom": 0.55, "vignette": 0.3, "aberration": 4, "grain": 6}`, at the top or per scene. `bloom`, `aberration`, `tear`, `smear`, `cells` and `cellSize` can be in its `animate`. Grain makes the MP4 several times larger.
+
+Two that look like a lost signal, for a few frames on a cut or a loud beat: `tear` pushes bands of the picture sideways, up to so many pixels; `smear` (0 to 1) holds one row, the one at `smearAt` (0 to 1 from the top), and pulls it over the rest. `"animate": {"tear": [[1, 0], [1.05, 160], [1.4, 0, "out-cubic"]]}`.
 
 ## image and video
 
@@ -227,17 +300,18 @@ Video also takes `from` (seconds into the file) and `speed` (2 is twice as fast)
 
 ## Making a film that is worth watching
 
-What was learned from more than twenty rounds of the films in `video/`, each watched by somebody who had never seen it.
+What was learned from more than thirty rounds of the films in `video/`.
 
 1. **Write what it has to explain first**, as a table: time, what is on screen, what it is for. 30 to 45 seconds for a product, 10 to 15 for one thought: what it does, seen working, the name. Take out whatever is only there to impress. Effects are cheap here, so the first version always has too many.
-2. **Find one object that carries the film** and let it travel, instead of cutting between slides. In `video/arteria.json` it is a card: the video itself.
+2. **Find one object that carries the film** and let it travel, instead of cutting between slides. In `video/arteria.json` it is a drop of blood: it opens the film as a play button, runs through an artery, grows into everything the engine can draw, and lands as the name.
 3. **Say plain things.** "The video is a JSON file." works; "Motion, reinvented." does not. One headline at a time, always in the same place.
 4. **Few colours, one meaning each.** A page colour, an ink and one accent that always marks the same thing. One family of type in several weights, and a mono for code.
 5. **Show, then name.** Change a line of the file and, a quarter of a second later, the picture. Examples should look like something a person would publish (a button, a phone, a chart with real numbers), not like a test of the feature.
-6. **Every figure on screen is measured.** Say on what machine, show what it is compared with, and give charts a scale. Let a script write it into the scene (`video/figures.py` does), so it cannot get old. `--timings` gives the milliseconds of each frame of the film itself.
-7. **Put the movements on a beat.** At 120 beats a minute that is every half second. Make the sound with a script (`video/sound/score.py`: numpy only, nothing sampled) in which every event has the same time as in the scene file. When you move one, move the other.
-8. **End with the name, one line that says what it is, and what to do next.** Never a dead link.
-9. **Look at it like a stranger.** `video/review.sh` cuts the MP4 into full frames, a sheet at phone size and 12-frame strips of each cut. Without that script: `ffmpeg -ss 2.9 -i out.mp4 -vf "fps=30,scale=480:-2,tile=4x3" -frames:v 1 strip.png`. Look at the strips: that is where text half way out, blurred digits and lone slivers of colour show. Then give those pictures, without your explanation, to a reviewer who has not seen the film (a new agent will do) and ask for problems that would stop a professional from publishing it. Fix and repeat until several new reviewers in a row find none.
+6. **Every figure on screen is measured.** Say on what machine, show what it is compared with, and give charts a scale. Let a script write it into the scene (`video/build_film.py` does), so it cannot get old. `--timings` gives the milliseconds of each frame of the film itself.
+7. **Put the movements on a beat.** At 150 beats a minute that is every 0.4 s. Make the sound with a script (`video/sound/score.py`: numpy only, nothing sampled) and let the script that writes the scene file also write when things happen (`video/sound/cues.json`), so that moving one moves the other. Leave silence before the loudest moments: it is what makes them loud.
+8. **The first second decides.** Frame 0 already shows the thing and says what it is, and something large changes every 0.2 to 0.4 s until the viewer has the idea. Then let it breathe.
+9. **End with the name, one line that says what it is, and what to do next.** Never a dead link.
+10. **Look at it like a stranger.** `video/review.sh` cuts the MP4 into full frames, a sheet at phone size and 12-frame strips of each cut. Without that script: `ffmpeg -ss 2.9 -i out.mp4 -vf "fps=30,scale=480:-2,tile=4x3" -frames:v 1 strip.png`. Look at the strips: that is where text half way out, blurred digits and lone slivers of colour show. Then give those pictures, without your explanation, to a reviewer who has not seen the film (a new agent will do) and ask for problems that would stop a professional from publishing it. Fix and repeat until several new reviewers in a row find none.
 
 Small things that cost a round each: a counter anchored in its centre shakes when it gets a digit more (anchor it left); a label beside a peak ends up on the next peak when the data changes; a panel that leaves with `out-expo` shows a thin strip for a long time (end it sooner); two bright cards in a row look like one.
 
@@ -247,7 +321,7 @@ Small things that cost a round each: a counter anchored in its centre shakes whe
 
 The default (`--crf 20`, x264 tuned for drawn pictures) is as good as the eye can tell for flat graphics and about a third smaller than `--crf 16`. Flat colours are almost free; grain, large particle fields and full-screen footage are what weighs. Use `--crf 23` for a chat, `--crf 16` for a master that will be cut again.
 
-Drawing costs most in motion blur of large layers (each one is drawn up to 28 times when it moves fast), large blurs and full-screen particles. `--timings` shows which frames are slow.
+Drawing costs most in points by the million, pixels over the full frame with loops in them, motion blur of large layers (each one is drawn up to 28 times when it moves fast), large blurs and full-screen particles. Points and grain also make the MP4 large: the noise in them is real detail. `--timings` shows which frames are slow.
 
 ## What it does not do
 

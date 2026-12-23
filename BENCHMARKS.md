@@ -4,38 +4,46 @@ Laptop with an Intel i7-13620H (16 threads), an RTX 4050 Laptop GPU, 15 GB of me
 
 ## The figures in the film
 
-`video/make.sh vNN measure` measures them on the film itself and `video/figures.py` writes them into it. They are kept in `video/data/numbers.json` and `video/data/ms.json`.
+`video/build_film.py` reads them from `bench/compare/results.json` and `video/data/numbers.json`. None is typed in.
 
 | On screen | Where it comes from |
 |---|---|
-| "10.6 s", with an RTX 4050 laptop GPU | `render --gpu` of the whole film with sound, middle of three (10.6, 10.3, 11.9) |
-| "15.8 s", CPU only, Core i7-13620H | `render`, the same way |
-| "Drawing takes 8.3 s on 16 CPU threads" | `render --draw-only`, middle of three |
-| "2,520 frames", "42 s" | `check` says so: 42 s at 60 fps |
-| "13 ms, typical frame" | Median of `render --draw-only --jobs 1 --timings data/ms.json`: 13.2 ms. The 2,520 frames add up to 44.1 s |
-| "slowest 366 ms, motion blur" | The worst frame of the same run, 365.6 ms. It is a full-screen move, drawn many times over for the blur |
-| The line of the chart | Those 2,520 times, one point each |
-| "2.0 s", "8.7 s", "31.9 s" | The table below, fastest run of each |
-| "3.5 MB" | Size of `bin/arteria`: 3,513,000 bytes. ffmpeg is apart |
+| "1.7 s", "8.0 s", "30.8 s" | The table below, fastest run of each. The bars fill at that speed: the shot is in real time |
+| "3.8 MB" | Size of `bin/arteria`: 3,754,400 bytes. ffmpeg is apart, and the film says so |
+| "798 MB", Remotion and its browser | What it needs on the disk for the same scene: its `node_modules`, 494,742,858 bytes, and the headless Chromium it draws with, 303,480,141 bytes. The two drops have those areas |
+| "Draws 880 frames a second" | The 300 frames of the scene below with `render --draw-only`, start to finish, fastest of ten: 0.34 s. The middle one took 0.52 s, or 580 a second. It is a simple scene and nothing is encoded; with the MP4 it is 180 a second |
+| "1,000,000 points" | `count` of the heart in `video/arteria.json` |
 
-They were measured on v13. v14 changes a few words and the size of a few letters; one later run of each on v14 gave 9.8 s (GPU), 14.8 s (CPU) and 7.4 s (drawing), so the figures on screen are, if anything, on the slow side.
+The film itself is a much heavier scene than the one in the table: most of its shots have half a million points or more. On the same laptop with little else running (one run each unless it says otherwise):
+
+| The film, 48 s, 2,880 frames | |
+|---|---|
+| `render`, with sound | 72.5 s and 76.5 s, two runs |
+| `render --draw-only`, 16 threads | 50.7 s |
+| `render --draw-only --jobs 1` | 373 s |
+| Typical frame, one thread | 99 ms |
+| Slowest frame, one thread | 2.7 s, at 1.28 s: the liquid swallows the camera, with motion blur |
+
+The times of all frames are in `video/data/ms.json`; the row with one thread is their sum. The shots with figures (27.2 to 40 s) were timed again when they became longer, the other frames are from the run before. With other programs on half of the processor the `render` of an earlier cut, 41.6 s long, took 145 s.
 
 ## Against other tools
 
-One scene of five seconds, 300 frames of 1920x1080, made in each tool: a title that comes in word by word, a card with a shadow that travels, a counter and a bar. No motion blur, because not every tool has it. The time is that of the whole command, from start to finished MP4. All encode with x264 `medium`, `crf 20`. Scenes and script in `bench/compare/`; `run.sh TOOL` repeats it.
+One scene of five seconds, 300 frames of 1920x1080, made in each tool: a title that comes in word by word, a card with a shadow that travels, a counter and a bar. No motion blur, because not every tool has it. The time is that of the whole command, from start to finished MP4. All encode with x264 `medium`, `crf 20`. Scenes and script in `bench/compare/`; `run.sh TOOL` repeats it, and the runs are in `results.json`.
 
-| Tool | Fastest | All runs, in order |
-|---|---|---|
-| Arteria | 2.0 s | 2.4, 2.1, 2.5, 2.4, 2.5, 2.4, 2.3, 2.4, 2.5, 2.3, 2.1, 2.0 |
-| Arteria `--gpu` | 1.1 s | 1.5, 1.2, 1.6, 1.3, 1.1 |
-| Remotion 4.0.551 | 8.7 s | 15.9, 36.4, 9.8, 9.5, 31.8, 9.6, 8.7 |
-| Remotion, 16 tabs | 14.9 s | 33.8, 14.9 |
-| MoviePy 2.2.1 | 31.9 s | 36.6, 31.9, 35.2 |
+| Tool | Fastest | Median | All runs, in order |
+|---|---|---|---|
+| Arteria | 1.7 s | 1.9 s | 2.0, 1.7, 1.7, 6.3, 1.8, 1.8, 2.1, 2.1, 1.9 |
+| Arteria `--gpu` | 1.3 s | 1.5 s | 1.5, 1.5, 1.3 |
+| Arteria, drawing only | 0.34 s | 0.52 s | 0.34, 0.57, 0.62, 0.76, 0.43, 0.40, 0.39, 0.49, 0.55, 0.54 |
+| Remotion 4.0.551 | 8.0 s | 8.7 s | 16.9, 8.0, 9.2, 10.4, 8.2, 8.0 |
+| MoviePy 2.2.1 | 30.8 s | 40.1 s | 40.1, 30.8, 45.0 |
 
-- The film shows the fastest run of each, on the CPU. Arteria ran 12 times and MoviePy 3; by medians the order and the rough distance are the same (2.4, 9.8 and 35.2 s). The slow runs of Remotion happened while other programs had used up the memory; leaving them out is to its advantage.
-- Remotion starts a browser and bundles the scene in each command. That is part of the wait, but in a longer film it weighs less, so the factor would be smaller.
+- All were measured on 23 December 2026 while other programs used about half of the processor. That is why the runs differ so much and why the film shows the fastest of each: it is the one that was disturbed least. By medians the order and the rough distance are the same.
+- Arteria ran more often than the others, which gives it a better chance of a quiet moment. No run was left out.
+- Remotion starts a browser and bundles the scene in each command. That is part of the wait, but in a longer film it weighs less, so the factor would be smaller. With 16 tabs it was slower on an earlier day (14.9 s, against 8.7 s without).
 - MoviePy draws with one process. Someone who splits the work by hand gets more out of it.
 - Arteria's scene is a kind of scene it is made for. Remotion can draw anything a browser can.
+- One frame of the scene (`frame scene.json --at 2.5`) takes 0.03 s and 20 MB of memory at most.
 
 ## GPU
 
@@ -91,6 +99,7 @@ What an effect costs on a full HD frame, one thread (`. ./env.sh && cd engine &&
 | Grain | 0.63 ms | 0.63 ms |
 | One sample of motion blur | 0.21 ms | 0.22 ms |
 | Line chart with 2,400 points | 8.89 ms | 9.04 ms |
+| Working out a formula for 102,400 points | 0.78 ms | |
 | Turning the frame into YUV for ffmpeg | 2.42 ms | 2.42 ms |
 | Vignette | 2.33 ms | 2.36 ms |
 

@@ -47,6 +47,7 @@ jobs:
           bin/arteria --help
           bin/arteria check examples/tour.json
           bin/arteria check examples/effects.json
+          bin/arteria sheet examples/formulas.json -o "$RUNNER_TEMP/formulas.png"
           bin/arteria frame examples/tour.json --at 0.5 -o /tmp/tour-frame.png
           bin/arteria render examples/tour.json -o /tmp/tour.mp4
           test -s /tmp/tour-frame.png
@@ -101,7 +102,8 @@ jobs:
           .\bin\arteria.exe frame examples\tour.json --at 0.5 -o "$env:RUNNER_TEMP\tour-frame.png"
           .\bin\arteria.exe render examples\tour.json -o "$env:RUNNER_TEMP\tour.mp4"
           .\bin\arteria.exe render examples\effects.json -o "$env:RUNNER_TEMP\effects.mp4"
-          foreach ($f in 'tour-frame.png', 'tour.mp4', 'effects.mp4') {
+          .\bin\arteria.exe sheet examples\formulas.json -o "$env:RUNNER_TEMP\formulas.png"
+          foreach ($f in 'tour-frame.png', 'tour.mp4', 'effects.mp4', 'formulas.png') {
             if ((Get-Item "$env:RUNNER_TEMP\$f").Length -eq 0) { throw "$f is empty" }
           }
       - name: Package
@@ -124,7 +126,7 @@ jobs:
           $setup = "$env:RUNNER_TEMP\innosetup.exe"
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
           Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$env:RUNNER_TEMP\InnoSetup" -Wait
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.1.0' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.2.0' }
           & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" "/DMyAppVersion=$version" tools\windows\arteria.iss
       - name: Install and run what the installer leaves
         shell: pwsh
@@ -158,6 +160,7 @@ jobs:
           bin/arteria --help
           bin/arteria check examples/tour.json
           bin/arteria check examples/effects.json
+          bin/arteria sheet examples/formulas.json -o "$RUNNER_TEMP/formulas.png"
           bin/arteria render examples/tour.json -o "$RUNNER_TEMP/tour.mp4"
           test -s "$RUNNER_TEMP/tour.mp4"
       - name: Package

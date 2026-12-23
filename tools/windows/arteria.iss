@@ -1,8 +1,8 @@
 ; Windows installer for arteria. It needs no administrator rights.
-; Build with: iscc /DMyAppVersion=0.1.0 tools\windows\arteria.iss
+; Build with: iscc /DMyAppVersion=0.2.0 tools\windows\arteria.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 
 #define MyAppName "arteria"

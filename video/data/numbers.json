@@ -1,1 +1,1 @@
-{"render_s": 15.8, "frames": 2520, "median_ms": 13.2, "slowest_ms": 365.6, "one_core_s": 44.1, "program_mb": 3.5, "draw_s": 8.3, "gpu_s": 10.6, "compare_s": {"arteria": 2.0, "remotion": 8.7, "moviepy": 31.9}}
+{"render_s": 72.5, "draw_s": 50.7, "frames": 2880, "median_ms": 99.3, "slowest_ms": 2746.3, "one_core_s": 373.0, "program_mb": 3.8, "remotion_mb": 798}

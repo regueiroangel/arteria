@@ -1,0 +1,184 @@
+namespace arteria
+
+/// "track": a frame around a layer, or around each piece of a text, with a line that says where it is on the picture. It follows the layer through space and is drawn over the scene, always sharp.
+pub struct Tag {
+    by: By, c: Rgba, ink: Rgba, dot: Rgba, wide: f64, pad: f64, size: f64, said: str, open: bool, link: bool, bow: f64,
+    start: f64, end: f64, snap: f64, gap: f64, font: u64,
+}
+
+/// One frame ready to draw: its corners on the picture from the top left round to the bottom left, and how far it has closed in, from 0 to 1.
+pub struct Held { x: [f64; 4], y: [f64; 4], in_: f64, a: f64, tag: Tag }
+
+/// Keeps the four corners of a box as they are seen through `m`.
+fn Desk.hold(mut d: Desk, tag: Tag, m: Affine, x0: f64, y0: f64, x1: f64, y1: f64, i: u64, t: f64, from: f64, a: f64) {
+    let age = t - std.f64.max(from, tag.start) - i.to_f64() * tag.gap
+    if age < 0.0 || t >= tag.end || a <= 0.02 || x1 <= x0 || y1 <= y0 { return }
+    let u = if tag.snap <= 0.0 { 1.0 } else { unit(age / tag.snap) }
+    let k = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+    d.held.push(Held { x: [m.x(x0, y0), m.x(x1, y0), m.x(x1, y1), m.x(x0, y1)], y: [m.y(x0, y0), m.y(x1, y0), m.y(x1, y1), m.y(x0, y1)], in_: k, a, tag: tag.clone() })
+}
+
+/// Takes the place of a layer, or of each piece of its text, before it is drawn.
+fn Desk.mark(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, a: f64) {
+    let tag = l.tag[0].clone()
+    if t < l.start || t >= l.end { return }
+    let laid = Laid.none()
+    if l.kind is .Words { w } {
+        laid = if l.settled(w) { w.laid.clone() } else { l.set(w, sh.fonts, t, d.frame, sh.scene.fps.to_f64(), sh.scene.data) }
+        if tag.by != .All || w.along.len() > 0 {
+            d.took.clear()
+            let by = if tag.by == .All { By.All } else { tag.by }
+            let none = Clip { x0: 0, y0: 0, x1: 0, y1: 0 }
+            d.measure = true
+            d.words(sh, l, w, laid, t, base, a, none)
+            d.measure = false
+            let got = std.mem.replace(mut d.took, [])
+            // Letters of one word or line share a frame.
+            let i: u64 = 0
+            let n: u64 = 0
+            while i < got.len() {
+                let q = got[i]
+                let j = i + 1
+                let k = q.p.unit(by)
+                let same = Affine.id()
+                let (x0, y0, x1, y1) = (q.x0, q.y0, q.x1, q.y1)
+                let turned = got.len() > i + 1 && by != .Char
+                if turned {
+                    x0 = 1.0e9; y0 = 1.0e9; x1 = -1.0e9; y1 = -1.0e9
+                    j = i
+                    while j < got.len() && got[j].p.unit(by) == k {
+                        let g = got[j]
+                        for c in [(g.x0, g.y0), (g.x1, g.y0), (g.x0, g.y1), (g.x1, g.y1)] { let px = g.m.x(c.0, c.1); let py = g.m.y(c.0, c.1); x0 = std.f64.min(x0, px); y0 = std.f64.min(y0, py); x1 = std.f64.max(x1, px); y1 = std.f64.max(y1, py) }
+                        j += 1
+                    }
+                }
+                let e = if turned { tag.pad } else { tag.pad / std.f64.max(0.01, q.m.size_at(q.x0, q.y0)) }
+                d.hold(tag, if turned { same } else { q.m }, x0 - e, y0 - e, x1 + e, y1 + e, n, t, l.start, a * q.a)
+                n += 1
+                i = j
+            }
+            got.clear()
+            d.took = move got
+            return
+        }
+    }
+    let p = pose(l, t, 0, 1)
+    let (w, h) = l.box(t, sh, laid)
+    let m = d.lens.see(l.place(t, base, w, h, p.dx, p.dy))
+    let x0 = 0.0
+    let y0 = 0.0
+    if l.kind is .Path { shape } { if shape.free { x0 = shape.x; y0 = shape.y } }
+    let e = tag.pad / std.f64.max(0.01, m.size_at(x0 + w / 2.0, y0 + h / 2.0))
+    // What is behind the eye has no place on the picture.
+    if m.g * (x0 + w) + m.h * (y0 + h) + m.i < 0.12 || m.g * x0 + m.h * y0 + m.i < 0.12 { return }
+    d.hold(tag, m, x0 - e, y0 - e, x0 + w + e, y0 + h + e, 0, t, l.start, a * p.alpha)
+}
+
+/// One letter as it lies on the picture, for the frame around it.
+struct Took { p: Put, m: Affine, x0: f64, y0: f64, x1: f64, y1: f64, a: f64 }
+
+fn seg_box(o: Outline) -> (f64, f64, f64, f64) {
+    let q = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
+    for i in 0..o.seg.len() / 2 { let x = o.seg[i * 2]; let y = o.seg[i * 2 + 1]; q = (std.f64.min(q.0, x), std.f64.min(q.1, y), std.f64.max(q.2, x), std.f64.max(q.3, y)) }
+    q
+}
+
+/// Draws the frames that were kept, then forgets them. `t` makes the dashes run.
+fn Desk.show_held(mut d: Desk, sh: Show, t: f64) {
+    if d.held.len() == 0 { return }
+    let all = std.mem.replace(mut d.held, [])
+    let clip = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
+    let id = Affine.id()
+    // First the lines from one to the next, under the frames.
+    let last: Option<u64> = .None
+    let first: Option<u64> = .None
+    let many: u64 = 0
+    for i in 0..all.len() {
+        if !all[i].tag.link || all[i].in_ < 0.3 { continue }
+        many += 1
+        match last { .Some(k) => { d.thread(all[k], all[i], t, 1.0, clip) }, .None => { first = .Some(i) } }
+        last = .Some(i)
+    }
+    // Three or more close the round over the top.
+    if many > 2 { if first is .Some(a) { if last is .Some(b) { d.thread(all[b], all[a], t, -2.2, clip) } } }
+    for h in all {
+        let g = h.tag
+        // It starts wider than it ends and closes in.
+        let cx = (h.x[0] + h.x[1] + h.x[2] + h.x[3]) / 4.0
+        let cy = (h.y[0] + h.y[1] + h.y[2] + h.y[3]) / 4.0
+        let grow = 1.0 + (1.0 - h.in_) * 0.45
+        let x: [f64; 4] = [0.0; 4]
+        let y: [f64; 4] = [0.0; 4]
+        for i in 0..4u64 { x[i] = cx + (h.x[i] - cx) * grow; y[i] = cy + (h.y[i] - cy) * grow }
+        let a = h.a * unit(0.25 + h.in_)
+        let line = Line.new()
+        for i in 0..4u64 {
+            let j = (i + 1) % 4
+            if g.open {
+                let k = 0.26
+                line.start(x[i] + (x[j] - x[i]) * k, y[i] + (y[j] - y[i]) * k); line.to(x[i], y[i])
+                let p = (i + 3) % 4
+                line.to(x[i] + (x[p] - x[i]) * k, y[i] + (y[p] - y[i]) * k)
+            } else { if i == 0 { line.start(x[0], y[0]) } else { line.to(x[i], y[i]) } }
+        }
+        if !g.open { line.to(x[0], y[0]) }
+        let o = Outline.new()
+        line.band(g.wide, g.open, 1.0, 1.0, 1.0, mut o)
+        d.cv.solid(mut d.brush, o, id, clip, g.c, a)
+        if g.dot.a > 0 {
+            let q = Outline.new()
+            let s = g.wide * 2.0 + 1.0
+            for i in 0..4u64 { q.round_box(x[i] - s, y[i] - s, 2.0 * s, 2.0 * s, 0.0, 1.0, false) }
+            d.cv.solid(mut d.brush, q, id, clip, g.dot, a)
+        }
+        if g.said.len() == 0 { continue }
+        let far = std.f64.hypot(x[1] - x[0], y[1] - y[0])
+        if far < 1.0 { continue }
+        let wide = std.f64.hypot(h.x[1] - h.x[0], h.y[1] - h.y[0])
+        let high = std.f64.hypot(h.x[3] - h.x[0], h.y[3] - h.y[0])
+        let say = g.said.replace("{x}", fixed(h.x[0], 0)).replace("{y}", fixed(h.y[0], 0)).replace("{w}", fixed(wide, 0)).replace("{h}", fixed(high, 0))
+        let w = Words { spans: [Span { text: say.clone(), c: g.ink, font: g.font }], size: g.size, align: 0.0, lead: 1.0, wide: 0.0, tabular: true, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }
+        let turn = Affine.six((x[1] - x[0]) / far, (y[1] - y[0]) / far, (y[0] - y[1]) / far, (x[1] - x[0]) / far, x[0], y[0])
+        let f = sh.fonts[g.font]
+        // It counts itself in, letter by letter.
+        let laid = lay(w, sh.fonts, [say], Wear.plain(), [])
+        let show = (h.in_ * laid.letters.to_f64() + 0.5).to_u64()
+        for p in laid.puts { if p.ch < show { if f.masters.len() > 0 { f.shape(p.slot, p.b, false, mut d.shape); d.cv.solid(mut d.brush, d.shape, turn.on(Affine.move_by(p.x, p.y - laid.cap - g.size * 0.42)).on(Affine.scale(laid.size, laid.size)), clip, p.c, a) } else { d.cv.solid(mut d.brush, f.glyphs[p.slot].coarse, turn.on(Affine.move_by(p.x, p.y - laid.cap - g.size * 0.42)).on(Affine.scale(laid.size, laid.size)), clip, p.c, a) } } }
+    }
+    all.clear()
+    d.held = move all
+}
+
+/// A dashed line from the middle of one frame to the middle of the next. `way` says how far it bends and to which side.
+fn Desk.thread(mut d: Desk, a: Held, b: Held, t: f64, way: f64, clip: Clip) {
+    let ax = (a.x[0] + a.x[2]) / 2.0
+    let ay = (a.y[0] + a.y[2]) / 2.0
+    let bx = (b.x[0] + b.x[2]) / 2.0
+    let by = (b.y[0] + b.y[2]) / 2.0
+    let long = std.f64.max(1.0, std.f64.hypot(bx - ax, by - ay))
+    let bend = a.tag.bow * way * (if way < 0.0 { 1.0 } else { std.f64.min(1.6, long / 240.0) })
+    let line = Line.new()
+    line.start(ax, ay)
+    line.cubic(ax + (bx - ax) * 0.3, ay + (by - ay) * 0.3 + bend, ax + (bx - ax) * 0.7, ay + (by - ay) * 0.7 + bend, bx, by)
+    let part = Line.new()
+    let k = std.f64.min(a.in_, b.in_)
+    line.cut(0.0, line.length() * k, mut part)
+    let o = Outline.new()
+    let wide = std.f64.max(1.5, a.tag.wide * 0.9)
+    part.dashes(12.0, 9.0, t * 60.0).band(wide, false, 1.0, 1.0, 1.0, mut o)
+    // An arrow in the middle says which way.
+    if k > 0.6 {
+        let (mx, my, turn) = line.at(line.length() * 0.5)
+        let (s, c) = sin_cos(turn)
+        let head = Line.new()
+        let z = 11.0
+        head.start(mx - c * z + s * z * 0.8, my - s * z - c * z * 0.8); head.to(mx, my); head.to(mx - c * z - s * z * 0.8, my - s * z + c * z * 0.8)
+        head.band(wide, true, 1.0, 1.0, 1.0, mut o)
+    }
+    let q = std.f64.min(a.a, b.a)
+    d.cv.solid(mut d.brush, o, Affine.id(), clip, a.tag.ink, q * 0.75)
+    let dots = Outline.new()
+    disc(mut dots, ax, ay, 6.0, 20)
+    disc(mut dots, bx, by, 6.0, 20)
+    d.cv.solid(mut d.brush, dots, Affine.id(), clip, a.tag.c, q)
+}
