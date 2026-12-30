@@ -9,5 +9,7 @@
 *.py linguist-detectable=false
 *.sh linguist-detectable=false
 *.jsx linguist-detectable=false
+*.iss linguist-detectable=false
+*.ps1 linguist-detectable=false
 engine/fonts.blood linguist-generated
 bench/blotion/** linguist-vendored
