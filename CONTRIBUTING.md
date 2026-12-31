@@ -4,7 +4,7 @@ Bug reports are the most useful contribution: a scene that renders wrong, a layo
 
 ## Setting up
 
-You need Linux on x86-64, [Blood](https://github.com/anomalyco/blood) 0.0.19, Clang 19 or later, LLD (`ld.lld` on `PATH`), and `ffmpeg`.
+You need Linux on x86-64, [Blood](https://github.com/anomalyco/blood) 0.0.28, Clang 19 or later, LLD (`ld.lld` on `PATH`), and `ffmpeg`.
 
 ```sh
 ./build.sh                            # builds bin/arteria
