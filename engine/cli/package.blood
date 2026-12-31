@@ -2,5 +2,5 @@
 Package {
     name: "arteria-cli"
     entry: "arteria.cli.main"
-    deps: [Dep { name: "arteria", source: .Path { path: ".." } }]
+    deps: [Dep { name: "arteria", source: .Path { path: ".." } }, Dep { name: "image", source: .Blood }]
 }
