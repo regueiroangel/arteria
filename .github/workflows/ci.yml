@@ -47,11 +47,28 @@ jobs:
           bin/arteria --help
           bin/arteria check examples/tour.json
           bin/arteria check examples/effects.json
+          bin/arteria check examples/sound.json | tee "$RUNNER_TEMP/sound-check.txt"
+          grep -q " 0 warnings$" "$RUNNER_TEMP/sound-check.txt"
+          bin/arteria check examples/showcase.json | tee "$RUNNER_TEMP/showcase-check.txt"
+          grep -q " 0 warnings$" "$RUNNER_TEMP/showcase-check.txt"
           bin/arteria sheet examples/formulas.json -o "$RUNNER_TEMP/formulas.png"
           bin/arteria frame examples/tour.json --at 0.5 -o /tmp/tour-frame.png
           bin/arteria render examples/tour.json -o /tmp/tour.mp4
+          bin/arteria new --from examples/brief.json -o "$RUNNER_TEMP/brief.json"
+          bin/arteria check "$RUNNER_TEMP/brief.json" | tee "$RUNNER_TEMP/brief-check.txt"
+          grep -q " 0 warnings$" "$RUNNER_TEMP/brief-check.txt"
+          for style in liquid signal editorial kinetic; do
+            bin/arteria new --style "$style" --name "Tidepool" --line "Backups that explain themselves" \
+              --point "bolt: Restores in seconds" --point "lock: Encrypted on your laptop" \
+              --figure "4.2x=faster restores" --figure "1,250=teams onboard" \
+              --link "tidepool.dev" --aspect 16:9 -o "$RUNNER_TEMP/style-$style.json"
+            bin/arteria check "$RUNNER_TEMP/style-$style.json" | tee "$RUNNER_TEMP/style-$style.txt"
+            grep -q " 0 warnings$" "$RUNNER_TEMP/style-$style.txt"
+          done
+          bin/arteria sound examples/sound.json -o "$RUNNER_TEMP/sound.wav"
           test -s /tmp/tour-frame.png
           test -s /tmp/tour.mp4
+          test -s "$RUNNER_TEMP/sound.wav"
       - name: Package
         run: |
           tools/package.sh bin/arteria arteria-linux-x86_64

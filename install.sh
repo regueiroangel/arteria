@@ -29,7 +29,7 @@ main() {
     cp -R "$tmp/$name/." "$home/"
     ln -sf "$home/arteria" "$bin/arteria"
     "$bin/arteria" --help >/dev/null
-    echo "Installed arteria in $home. Try: arteria --help"
+    echo "Installed arteria in $home (with SKILL.md, examples and agent skills in skills/). Try: arteria --help"
     if ! command -v ffmpeg >/dev/null; then
         if [ "$(uname -s)" = Darwin ] && command -v brew >/dev/null; then
             brew install ffmpeg

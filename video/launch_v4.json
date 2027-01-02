@@ -1,0 +1,1326 @@
+{
+  "note": "Arteria launch film v4, 30 s. Slate, ivory and cobalt: a fluted glass window and a sheet of paper. Draw it with: arteria render video/launch_v4.json -o launch_v4.mp4",
+  "size": [1920, 1080],
+  "fps": 60,
+  "background": "slate",
+  "motionBlur": 0.45,
+  "colors": {
+    "slate": "#0b101b",
+    "ink": "#0b101b",
+    "ivory": "#f4f5f7",
+    "cobalt": "#2d6bff",
+    "cobaltdeep": "#1a44b0",
+    "ice": "#bfd6ff",
+    "mist": "#b4c3dc",
+    "steel": "#8fa3c6"
+  },
+  "styles": {
+    "hero": {"font": "flex", "weight": 900, "width": 112, "letterSpacing": -0.03, "anchor": "left"},
+    "name": {"font": "flex", "weight": 900, "width": 108, "letterSpacing": -0.02, "anchor": "left"}
+  },
+  "sound": {
+    "music": "warm",
+    "tempo": 120,
+    "key": "D major",
+    "motif": [0, 7, 4, 12, 11, 7, 4, 2, 0, 7, 4, 14, 12, 11, 7, 4],
+    "drums": 1.15,
+    "bass": 1.05,
+    "lead": 0.95,
+    "fx": 0.8,
+    "reverb": 0.9,
+    "effects": "own"
+  },
+  "scenes": [
+    {
+      "id": "hook",
+      "duration": 4,
+      "note": "0-4 s. The promise: an ivory sheet describes, the cobalt window behind it is the render.",
+      "energy": [[0, 0.55], [1.9, 0.6], [2.1, 1.0], [3.9, 0.8]],
+      "post": {"vignette": 0.08, "grain": 3, "grade": {"contrast": 1.05, "saturation": 1.04, "temperature": -0.02}},
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "Cobalt light behind a fluted glass wall. T is the film's own clock, so the light runs on through the cuts.",
+          "every": 2,
+          "animate": {
+            "T": [[0, 0], [4, 4, "linear"]],
+            "lx": [[0, 560], [1.8, 620, "in-out-sine"], [3.2, 420, "out-cubic"], [4, 400, "linear"]],
+            "ly": [[0, -60], [4, 40, "in-out-sine"]],
+            "gain": [[0, 1], [1.9, 0.95], [2.3, 1.12, "out-expo"], [4, 0.9]],
+            "eq": [[0, 0]]
+          },
+          "formula": [
+            "k = floor(x / 80); u = x / 80 - k - 0.5",
+            "q = (k + 0.5) * 80 - u * 210",
+            "d = length(q - lx, (y - ly) * 0.9) / (620 + 40 * hit * energy)",
+            "beam = (q * 0.55 + y * 0.84 - 130 * sin(T * 0.42) - lx * 0.42) / 250",
+            "v = 0.85 * exp(0 - d * d * 2.4) + 0.42 * exp(0 - beam * beam) * (0.45 + 0.55 * exp(0 - d * d * 0.5))",
+            "bar = 120 + 620 * hash(k + 40, floor(beat)) * (0.35 + 0.65 * hit)",
+            "v = gain * mix(v, 0.1 + 0.3 * v + 0.62 * smooth(0 - 70, 70, y - 540 + bar) * (0.5 + 0.5 * sat((y + 540) / 900)), eq)",
+            "e = abs(u) * 2",
+            "v = v * (1 - 0.5 * pow(e, 6)) + 0.16 * v * pulse(u + 0.3, 0.1)",
+            "c = sat(v * 1.35); ice = 0.8 * pow(sat(v * 0.92), 3)",
+            "r = 0.043 + 0.133 * c + 0.56 * ice",
+            "g = 0.063 + 0.357 * c + 0.4 * ice",
+            "b = 0.106 + 0.894 * c"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Render\nnative.",
+          "style": "hero",
+          "size": 372,
+          "lineHeight": 0.9,
+          "x": 120,
+          "y": 560,
+          "start": 1.9,
+          "color": "ivory",
+          "shadow": {"blur": 60, "x": 0, "y": 20, "color": "#0a2a8ca0"},
+          "animate": {
+            "weight": [[1.9, 420], [2.75, 900, "out-expo"]],
+            "width": [[1.9, 84], [2.85, 112, "out-expo"]],
+            "opacity": [[1.98, 0], [2.16, 1, "out-cubic"]],
+            "x": [[1.9, 250], [2.8, 120, "out-expo"]]
+          },
+          "onBeat": {"scale": 0.012, "minEnergy": 0.6, "power": 1.6},
+          "exit": {"type": "left", "duration": 0.3, "distance": 160, "ease": "in-cubic"},
+          "sound": [{"type": "impact", "at": 0.14, "volume": 0.9}, {"type": "shimmer", "at": 0.3, "volume": 0.45}]
+        },
+        {
+          "type": "rect",
+          "anchor": "top-left",
+          "x": 0,
+          "y": 0,
+          "w": 1200,
+          "h": 1080,
+          "fill": "ivory",
+          "end": 2.36,
+          "animate": {"w": [[0, 1130], [0.7, 1200, "out-expo"], [1.75, 1200], [2.35, 0, "in-expo"]]},
+          "shadow": {"blur": 90, "x": 26, "y": 0, "color": "#061a5cc0"},
+          "check": false
+        },
+        {
+          "type": "group",
+          "clip": true,
+          "w": 1200,
+          "h": 1080,
+          "end": 2.36,
+          "animate": {"w": [[0, 1130], [0.7, 1200, "out-expo"], [1.75, 1200], [2.35, 0, "in-expo"]]},
+          "sound": {"type": "whoosh", "at": 1.72, "duration": 0.6, "volume": 0.7},
+          "layers": [
+            {"type": "rect", "anchor": "top-left", "x": 0, "y": 0, "w": 1200, "h": 1080, "fill": "ivory", "check": false},
+            {
+              "type": "pixels",
+              "note": "The same window, now as slatted light falling across the paper.",
+              "every": 4,
+              "animate": {"T": [[0, 0], [4, 4, "linear"]]},
+              "formula": [
+                "s = (x * 0.82 + y * 0.57) / 150 + T * 0.1",
+                "slat = smooth(0.3, 0.7, tri(s))",
+                "win = smooth(900, 200, abs(x * 0.57 - y * 0.82 - 260 + 30 * sin(T * 0.5)))",
+                "r = 0.17; g = 0.3; b = 0.58",
+                "a = 0.11 * slat * win"
+              ]
+            },
+            {
+              "type": "group",
+              "x": 91.2,
+              "y": 63.0,
+              "pivot": [0, 0],
+              "scale": 0.3,
+              "layers": [
+                {"type": "path", "d": "M198 130 H230 L110 370 H78 Z", "fill": "cobaltdeep"},
+                {"type": "path", "d": "M250 130 H314 L434 370 H368 L348 330 H216 L196 370 H130 Z", "fill": "cobalt"},
+                {"type": "path", "d": "M216 330 H348 L318 270 H246 Z", "fill": "ink"},
+                {"type": "path", "d": "M240 202 L342 258 L240 314 Z", "fill": "ivory"}
+              ]
+            },
+            {"type": "text", "text": "Arteria", "style": "name", "size": 66, "x": 240, "y": 138, "color": "ink"},
+            {
+              "type": "text",
+              "text": "Describe\nthe film.",
+              "style": "hero",
+              "size": 198,
+              "x": 120,
+              "y": 620,
+              "color": "ink",
+              "lineHeight": 0.98,
+              "letters": {
+                "by": "char",
+                "stagger": 0.03,
+                "from": "start",
+                "animate": {"weight": [[0, -420], [0.7, 0, "out-expo"]], "y": [[0, 26], [0.6, 0, "out-expo"]]}
+              },
+              "sound": {"type": "tick", "at": 0.05, "volume": 0.5}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workflow",
+      "duration": 6,
+      "note": "4-10 s. The three commands, exactly as the program runs them, with lines it really prints.",
+      "energy": [[0, 0.5], [2, 0.65], [4.2, 0.9], [5.9, 0.95]],
+      "post": {"vignette": 0.2, "grain": 3, "grade": {"contrast": 1.05, "saturation": 1.04, "temperature": -0.02}},
+      "transition": "cut",
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "Cobalt light behind a fluted glass wall. T is the film's own clock, so the light runs on through the cuts.",
+          "every": 2,
+          "animate": {
+            "T": [[0, 4], [6, 10, "linear"]],
+            "lx": [[0, 400], [6, -250, "in-out-sine"]],
+            "ly": [[0, 40], [6, 120, "in-out-sine"]],
+            "gain": [[0, 0.9], [0.6, 0.72, "out-cubic"], [5.4, 0.8], [6, 1]],
+            "eq": [[0, 0]]
+          },
+          "formula": [
+            "k = floor(x / 80); u = x / 80 - k - 0.5",
+            "q = (k + 0.5) * 80 - u * 210",
+            "d = length(q - lx, (y - ly) * 0.9) / (620 + 40 * hit * energy)",
+            "beam = (q * 0.55 + y * 0.84 - 130 * sin(T * 0.42) - lx * 0.42) / 250",
+            "v = 0.85 * exp(0 - d * d * 2.4) + 0.42 * exp(0 - beam * beam) * (0.45 + 0.55 * exp(0 - d * d * 0.5))",
+            "bar = 120 + 620 * hash(k + 40, floor(beat)) * (0.35 + 0.65 * hit)",
+            "v = gain * mix(v, 0.1 + 0.3 * v + 0.62 * smooth(0 - 70, 70, y - 540 + bar) * (0.5 + 0.5 * sat((y + 540) / 900)), eq)",
+            "e = abs(u) * 2",
+            "v = v * (1 - 0.5 * pow(e, 6)) + 0.16 * v * pulse(u + 0.3, 0.1)",
+            "c = sat(v * 1.35); ice = 0.8 * pow(sat(v * 0.92), 3)",
+            "r = 0.043 + 0.133 * c + 0.56 * ice",
+            "g = 0.063 + 0.357 * c + 0.4 * ice",
+            "b = 0.106 + 0.894 * c"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "New.",
+          "style": "hero",
+          "size": 144,
+          "x": 120,
+          "y": 190,
+          "color": "#f4f5f700",
+          "stroke": "ivory",
+          "strokeWidth": 4,
+          "animate": {
+            "color": [[1.3, "#f4f5f700"], [1.7000000000000002, "#f4f5f7", "out-cubic"]],
+            "strokeWidth": [[1.3, 4], [1.7000000000000002, 0, "out-cubic"]],
+            "y": [[0.0, 250], [0.6, 190, "out-expo"]],
+            "opacity": [[0.0, 0], [0.3, 1, "out-cubic"]]
+          },
+          "exit": {"type": "up", "duration": 0.28, "distance": 80, "ease": "in-cubic"},
+          "sound": {"type": "chime", "at": 1.3, "volume": 0.35, "pitch": 0}
+        },
+        {
+          "type": "text",
+          "text": "Check.",
+          "style": "hero",
+          "size": 144,
+          "x": 574,
+          "y": 190,
+          "color": "#f4f5f700",
+          "stroke": "ivory",
+          "strokeWidth": 4,
+          "animate": {
+            "color": [[2.75, "#f4f5f700"], [3.15, "#f4f5f7", "out-cubic"]],
+            "strokeWidth": [[2.75, 4], [3.15, 0, "out-cubic"]],
+            "y": [[0.04, 250], [0.64, 190, "out-expo"]],
+            "opacity": [[0.04, 0], [0.33999999999999997, 1, "out-cubic"]]
+          },
+          "exit": {"type": "up", "duration": 0.28, "distance": 80, "ease": "in-cubic"},
+          "sound": {"type": "chime", "at": 2.75, "volume": 0.35, "pitch": 4}
+        },
+        {
+          "type": "text",
+          "text": "Render.",
+          "style": "hero",
+          "size": 144,
+          "x": 1184,
+          "y": 190,
+          "color": "#f4f5f700",
+          "stroke": "ivory",
+          "strokeWidth": 4,
+          "animate": {
+            "color": [[4.25, "#f4f5f700"], [4.65, "#f4f5f7", "out-cubic"]],
+            "strokeWidth": [[4.25, 4], [4.65, 0, "out-cubic"]],
+            "y": [[0.08, 250], [0.6799999999999999, 190, "out-expo"]],
+            "opacity": [[0.08, 0], [0.38, 1, "out-cubic"]]
+          },
+          "exit": {"type": "up", "duration": 0.28, "distance": 80, "ease": "in-cubic"},
+          "sound": {"type": "chime", "at": 4.25, "volume": 0.35, "pitch": 7}
+        },
+        {
+          "type": "group",
+          "pivot": [960, 650],
+          "animate": {
+            "y": [[0.08, 420], [0.85, 0, "out-expo"], [5.6, 0], [5.98, 620, "in-cubic"]],
+            "opacity": [[0.08, 0], [0.35, 1, "out-cubic"]],
+            "rotateX": [[0.08, -24], [1, 0, "out-expo"]]
+          },
+          "sound": {"type": "swish", "at": 0.1, "volume": 0.5},
+          "layers": [
+            {
+              "type": "rect",
+              "x": 960,
+              "y": 655,
+              "w": 1680,
+              "h": 650,
+              "radius": 40,
+              "backdropBlur": 30,
+              "fill": "#0a173c94",
+              "stroke": "#dce8ff40",
+              "strokeWidth": 2,
+              "shadow": {"blur": 70, "x": 0, "y": 30, "color": "#03060d99"}
+            },
+            {
+              "type": "text",
+              "text": [
+                {"text": "$ ", "color": "steel"},
+                "arteria ",
+                {"text": "new", "color": "ice"},
+                {"text": " --style kinetic --name Arteria", "color": "ivory"}
+              ],
+              "font": "mono",
+              "size": 52,
+              "color": "ivory",
+              "anchor": "left",
+              "x": 200,
+              "y": 432,
+              "start": 0.3,
+              "motionBlur": 0,
+              "enter": {"type": "type", "duration": 0.7},
+              "sound": {"type": "typing", "at": 0, "duration": 0.7, "volume": 0.5}
+            },
+            {
+              "type": "rect",
+              "x": 216,
+              "y": 508,
+              "w": 22,
+              "h": 22,
+              "radius": 11,
+              "fill": "cobalt",
+              "start": 1.12,
+              "enter": {"type": "pop", "duration": 0.35},
+              "sound": "none"
+            },
+            {
+              "type": "text",
+              "text": "scene.json: kinetic, 2 scenes, 7.5 s",
+              "font": "mono",
+              "size": 46,
+              "color": "mist",
+              "anchor": "left",
+              "x": 262,
+              "y": 508,
+              "start": 1.12,
+              "enter": {"type": "up", "duration": 0.35, "distance": 18, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": [{"text": "$ ", "color": "steel"}, "arteria ", {"text": "check", "color": "ice"}, {"text": " scene.json", "color": "ivory"}],
+              "font": "mono",
+              "size": 52,
+              "color": "ivory",
+              "anchor": "left",
+              "x": 200,
+              "y": 624,
+              "start": 2.0,
+              "motionBlur": 0,
+              "enter": {"type": "type", "duration": 0.5},
+              "sound": {"type": "typing", "at": 0, "duration": 0.5, "volume": 0.5}
+            },
+            {
+              "type": "rect",
+              "x": 216,
+              "y": 700,
+              "w": 22,
+              "h": 22,
+              "radius": 11,
+              "fill": "cobalt",
+              "start": 2.62,
+              "enter": {"type": "pop", "duration": 0.35},
+              "sound": "none"
+            },
+            {
+              "type": "text",
+              "text": "450 frames, 0 warnings",
+              "font": "mono",
+              "size": 46,
+              "color": "mist",
+              "anchor": "left",
+              "x": 262,
+              "y": 700,
+              "start": 2.62,
+              "enter": {"type": "up", "duration": 0.35, "distance": 18, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": [
+                {"text": "$ ", "color": "steel"},
+                "arteria ",
+                {"text": "render", "color": "ice"},
+                {"text": " scene.json -o film.mp4", "color": "ivory"}
+              ],
+              "font": "mono",
+              "size": 52,
+              "color": "ivory",
+              "anchor": "left",
+              "x": 200,
+              "y": 816,
+              "start": 3.25,
+              "motionBlur": 0,
+              "enter": {"type": "type", "duration": 0.75},
+              "sound": {"type": "typing", "at": 0, "duration": 0.75, "volume": 0.5}
+            },
+            {
+              "type": "rect",
+              "x": 216,
+              "y": 892,
+              "w": 22,
+              "h": 22,
+              "radius": 11,
+              "fill": "cobalt",
+              "start": 4.12,
+              "enter": {"type": "pop", "duration": 0.35},
+              "sound": "none"
+            },
+            {
+              "type": "text",
+              "text": "film.mp4: 450 frames, 7.50 s of video",
+              "font": "mono",
+              "size": 46,
+              "color": "mist",
+              "anchor": "left",
+              "x": 262,
+              "y": 892,
+              "start": 4.12,
+              "enter": {"type": "up", "duration": 0.35, "distance": 18, "ease": "out-expo"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys",
+      "duration": 6,
+      "note": "10-16 s. One key at a time at the bottom, and what it does above it.",
+      "energy": [[0, 0.7], [2.8, 0.75], [3.1, 0.92], [4.3, 0.92], [4.5, 1.0], [5.9, 1.0]],
+      "post": {"vignette": 0.2, "grain": 3, "grade": {"contrast": 1.05, "saturation": 1.04, "temperature": -0.02}},
+      "transition": "cut",
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "Cobalt light behind a fluted glass wall. T is the film's own clock, so the light runs on through the cuts.",
+          "every": 2,
+          "animate": {
+            "T": [[0, 10], [6, 16, "linear"]],
+            "lx": [[0, -250], [3, 520, "in-out-sine"], [6, 300, "in-out-sine"]],
+            "ly": [[0, 120], [6, -40, "in-out-sine"]],
+            "gain": [[0, 1], [0.6, 0.9]],
+            "eq": [[2.85, 0], [3.3, 1, "out-cubic"]]
+          },
+          "formula": [
+            "k = floor(x / 80); u = x / 80 - k - 0.5",
+            "q = (k + 0.5) * 80 - u * 210",
+            "d = length(q - lx, (y - ly) * 0.9) / (620 + 40 * hit * energy)",
+            "beam = (q * 0.55 + y * 0.84 - 130 * sin(T * 0.42) - lx * 0.42) / 250",
+            "v = 0.85 * exp(0 - d * d * 2.4) + 0.42 * exp(0 - beam * beam) * (0.45 + 0.55 * exp(0 - d * d * 0.5))",
+            "bar = 120 + 620 * hash(k + 40, floor(beat)) * (0.35 + 0.65 * hit)",
+            "v = gain * mix(v, 0.1 + 0.3 * v + 0.62 * smooth(0 - 70, 70, y - 540 + bar) * (0.5 + 0.5 * sat((y + 540) / 900)), eq)",
+            "e = abs(u) * 2",
+            "v = v * (1 - 0.5 * pow(e, 6)) + 0.16 * v * pulse(u + 0.3, 0.1)",
+            "c = sat(v * 1.35); ice = 0.8 * pow(sat(v * 0.92), 3)",
+            "r = 0.043 + 0.133 * c + 0.56 * ice",
+            "g = 0.063 + 0.357 * c + 0.4 * ice",
+            "b = 0.106 + 0.894 * c"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Motion",
+          "style": "hero",
+          "size": 424,
+          "x": 960,
+          "y": 430,
+          "anchor": "center",
+          "color": "#f4f5f700",
+          "stroke": "ivory",
+          "strokeWidth": 5,
+          "shadow": {"blur": 50, "x": 0, "y": 22, "color": "#0a2a8ca0"},
+          "animate": {
+            "weight": [[0, 160], [0.9, 900, "out-expo"]],
+            "width": [[0, 70], [1.0, 112, "out-expo"]],
+            "color": [[0.75, "#f4f5f700"], [1.2, "#f4f5f7", "out-cubic"]],
+            "strokeWidth": [[0, 5], [0.8, 5], [1.3, 0, "out-cubic"]]
+          },
+          "onBeat": {"scale": 0.05, "minEnergy": 0.95, "power": 1.6},
+          "sound": [{"type": "whoosh", "at": 0, "duration": 0.7, "volume": 0.4}, {"type": "impact", "at": 0.98, "volume": 0.6}]
+        },
+        {
+          "type": "rect",
+          "y": 430,
+          "w": 620,
+          "h": 560,
+          "radius": 56,
+          "backdropBlur": 34,
+          "fill": "#eaf1ff24",
+          "stroke": "#eaf1ff70",
+          "strokeWidth": 2,
+          "shadow": {"blur": 80, "x": 0, "y": 34, "color": "#08206ea0"},
+          "start": 1.3,
+          "end": 3.1,
+          "check": false,
+          "animate": {
+            "x": [[1.3, -360], [2.05, 760, "out-expo"], [2.6, 960, "in-out-sine"], [3.1, 2320, "in-cubic"]],
+            "rotate": [[1.3, -5], [2.1, 0, "out-expo"]]
+          },
+          "sound": {"type": "swish", "at": 0.05, "volume": 0.6}
+        },
+        {
+          "type": "group",
+          "animate": {"y": [[0, 260], [0.6, 0, "out-expo"]]},
+          "layers": [
+            {
+              "type": "rect",
+              "x": 960,
+              "y": 890,
+              "w": 1680,
+              "h": 190,
+              "radius": 32,
+              "fill": "ivory",
+              "shadow": {"blur": 60, "x": 0, "y": 26, "color": "#03060d99"}
+            },
+            {
+              "type": "group",
+              "clip": true,
+              "x": 120,
+              "y": 795,
+              "w": 1680,
+              "h": 190,
+              "radius": 32,
+              "layers": [
+                {
+                  "type": "group",
+                  "x": -120,
+                  "y": -795,
+                  "layers": [
+                    {
+                      "type": "text",
+                      "text": [{"text": "\"stroke\": ", "color": "ink"}, {"text": "\"#F4F5F7\"", "color": "cobalt"}],
+                      "font": "mono-bold",
+                      "size": 84,
+                      "anchor": "left",
+                      "x": 190,
+                      "y": 890,
+                      "start": 0.05,
+                      "end": 1.56,
+                      "enter": {"type": "up", "duration": 0.45, "distance": 150, "ease": "out-expo"},
+                      "exit": {"type": "up", "duration": 0.18, "distance": 150, "ease": "in-cubic"},
+                      "sound": {"type": "click", "at": 0.1, "volume": 0.5}
+                    },
+                    {
+                      "type": "text",
+                      "text": [{"text": "\"backdropBlur\": ", "color": "ink"}, {"text": "34", "color": "cobalt"}],
+                      "font": "mono-bold",
+                      "size": 84,
+                      "anchor": "left",
+                      "x": 190,
+                      "y": 890,
+                      "start": 1.4,
+                      "end": 3.06,
+                      "enter": {"type": "up", "duration": 0.45, "distance": 150, "ease": "out-expo"},
+                      "exit": {"type": "up", "duration": 0.18, "distance": 150, "ease": "in-cubic"},
+                      "sound": {"type": "click", "at": 0.1, "volume": 0.5}
+                    },
+                    {
+                      "type": "text",
+                      "text": [{"text": "\"sound\": ", "color": "ink"}, {"text": "\"warm\"", "color": "cobalt"}],
+                      "font": "mono-bold",
+                      "size": 84,
+                      "anchor": "left",
+                      "x": 190,
+                      "y": 890,
+                      "start": 2.9,
+                      "end": 4.56,
+                      "enter": {"type": "up", "duration": 0.45, "distance": 150, "ease": "out-expo"},
+                      "exit": {"type": "up", "duration": 0.18, "distance": 150, "ease": "in-cubic"},
+                      "sound": {"type": "impact", "at": 0.1, "volume": 0.8}
+                    },
+                    {
+                      "type": "text",
+                      "text": [{"text": "\"onBeat\": ", "color": "ink"}, {"text": "{\"scale\": 0.05}", "color": "cobalt"}],
+                      "font": "mono-bold",
+                      "size": 84,
+                      "anchor": "left",
+                      "x": 190,
+                      "y": 890,
+                      "start": 4.4,
+                      "enter": {"type": "up", "duration": 0.45, "distance": 150, "ease": "out-expo"},
+                      "sound": {"type": "click", "at": 0.1, "volume": 0.5}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "proof",
+      "duration": 4,
+      "note": "16-20 s. The zero of 60 becomes the first of three.",
+      "background": "ivory",
+      "energy": [[0, 0.45], [1.8, 0.6], [2.05, 0.95], [3.9, 0.85]],
+      "post": {"vignette": 0.05, "grain": 3, "grade": {"contrast": 1.03, "saturation": 1.03}},
+      "transition": {"type": "blinds-left", "duration": 0.5, "ease": "in-out-cubic"},
+      "sound": [{"type": "whoosh", "at": 0, "duration": 0.5, "volume": 0.5}],
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "The same window, now as slatted light falling across the paper.",
+          "every": 4,
+          "animate": {"T": [[0, 16], [4, 20, "linear"]]},
+          "formula": [
+            "s = (x * 0.82 + y * 0.57) / 150 + T * 0.1",
+            "slat = smooth(0.3, 0.7, tri(s))",
+            "win = smooth(900, 200, abs(x * 0.57 - y * 0.82 - 260 + 30 * sin(T * 0.5)))",
+            "r = 0.17; g = 0.3; b = 0.58",
+            "a = 0.15 * slat * win"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "6",
+          "style": "hero",
+          "color": "ink",
+          "anchor": "center",
+          "size": 760,
+          "x": 390,
+          "y": 500,
+          "end": 2.4,
+          "animate": {"x": [[0, 390], [1.8, 390], [2.4, -420, "in-cubic"]], "weight": [[0, 500], [0.8, 900, "out-expo"]]},
+          "check": false
+        },
+        {
+          "type": "text",
+          "text": "0",
+          "style": "hero",
+          "color": "cobalt",
+          "anchor": "center",
+          "size": 760,
+          "x": 908,
+          "y": 500,
+          "animate": {
+            "x": [[0, 908], [1.85, 908], [2.55, 380, "in-out-expo"]],
+            "scale": [[1.85, 1], [2.55, 0.7, "in-out-expo"]],
+            "weight": [[0.06, 500], [0.86, 900, "out-expo"]]
+          },
+          "sound": {"type": "impact", "at": 0.25, "volume": 0.7}
+        },
+        {
+          "type": "text",
+          "text": "fps",
+          "style": "hero",
+          "size": 230,
+          "x": 1232,
+          "y": 400,
+          "anchor": "left",
+          "color": "ink",
+          "start": 0.16,
+          "end": 2.3,
+          "enter": {"type": "rise", "by": "char", "stagger": 0.05, "duration": 0.55, "ease": "out-expo"},
+          "exit": {"type": "right", "duration": 0.3, "distance": 120, "ease": "in-cubic"}
+        },
+        {
+          "type": "text",
+          "text": "1080p\nnative CPU",
+          "font": "flex",
+          "weight": 300,
+          "size": 96,
+          "lineHeight": 1.1,
+          "x": 1240,
+          "y": 640,
+          "anchor": "left",
+          "color": "ink",
+          "start": 0.3,
+          "end": 2.25,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.06, "duration": 0.55, "ease": "out-expo"},
+          "exit": {"type": "right", "duration": 0.3, "distance": 120, "ease": "in-cubic"}
+        },
+        {
+          "type": "text",
+          "text": "0",
+          "style": "hero",
+          "color": "cobalt",
+          "anchor": "center",
+          "size": 532,
+          "x": 960,
+          "y": 500,
+          "start": 2.1,
+          "animate": {"x": [[2.1, 420], [2.75, 960, "out-expo"]], "opacity": [[2.1, 0], [2.3, 1]]},
+          "sound": {"type": "tick", "at": 0.3, "volume": 0.7}
+        },
+        {
+          "type": "text",
+          "text": "0",
+          "style": "hero",
+          "color": "cobalt",
+          "anchor": "center",
+          "size": 532,
+          "x": 1540,
+          "y": 500,
+          "start": 2.16,
+          "animate": {"x": [[2.16, 480], [2.9, 1540, "out-expo"]], "opacity": [[2.16, 0], [2.36, 1]]},
+          "sound": {"type": "tick", "at": 0.42, "volume": 0.7, "pitch": 3}
+        },
+        {
+          "type": "text",
+          "text": "browsers",
+          "font": "flex",
+          "weight": 650,
+          "size": 68,
+          "color": "ink",
+          "anchor": "center",
+          "x": 380,
+          "y": 850,
+          "start": 2.45,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+        },
+        {
+          "type": "text",
+          "text": "Node",
+          "font": "flex",
+          "weight": 650,
+          "size": 68,
+          "color": "ink",
+          "anchor": "center",
+          "x": 960,
+          "y": 850,
+          "start": 2.51,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+        },
+        {
+          "type": "text",
+          "text": "GPU required",
+          "font": "flex",
+          "weight": 650,
+          "size": 68,
+          "color": "ink",
+          "anchor": "center",
+          "x": 1540,
+          "y": 850,
+          "start": 2.57,
+          "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+        }
+      ]
+    },
+    {
+      "id": "index",
+      "duration": 6,
+      "note": "20-26 s. What is in the box: one dolly along four panes of frosted glass.",
+      "energy": [[0, 0.7], [2.4, 0.85], [5.5, 1.0]],
+      "post": {"vignette": 0.2, "grain": 3, "grade": {"contrast": 1.05, "saturation": 1.04, "temperature": -0.02}},
+      "transition": {"type": "blinds-left", "duration": 0.5, "ease": "in-out-cubic"},
+      "sound": [{"type": "whoosh", "at": 0, "duration": 0.5, "volume": 0.5}, {"type": "swish", "at": 2.3, "duration": 0.6, "volume": 0.6}],
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "Cobalt light behind a fluted glass wall. T is the film's own clock, so the light runs on through the cuts.",
+          "every": 2,
+          "animate": {
+            "T": [[0, 20], [6, 26, "linear"]],
+            "lx": [[0, 500], [2.2, 350, "in-out-sine"], [3.1, -120, "in-out-cubic"], [5.4, 260, "linear"], [6, 560, "in-out-sine"]],
+            "ly": [[0, -60], [6, -60]],
+            "gain": [[0, 1.05]],
+            "eq": [[0, 0]]
+          },
+          "formula": [
+            "k = floor(x / 80); u = x / 80 - k - 0.5",
+            "q = (k + 0.5) * 80 - u * 210",
+            "d = length(q - lx, (y - ly) * 0.9) / (620 + 40 * hit * energy)",
+            "beam = (q * 0.55 + y * 0.84 - 130 * sin(T * 0.42) - lx * 0.42) / 250",
+            "v = 0.85 * exp(0 - d * d * 2.4) + 0.42 * exp(0 - beam * beam) * (0.45 + 0.55 * exp(0 - d * d * 0.5))",
+            "bar = 120 + 620 * hash(k + 40, floor(beat)) * (0.35 + 0.65 * hit)",
+            "v = gain * mix(v, 0.1 + 0.3 * v + 0.62 * smooth(0 - 70, 70, y - 540 + bar) * (0.5 + 0.5 * sat((y + 540) / 900)), eq)",
+            "e = abs(u) * 2",
+            "v = v * (1 - 0.5 * pow(e, 6)) + 0.16 * v * pulse(u + 0.3, 0.1)",
+            "c = sat(v * 1.35); ice = 0.8 * pow(sat(v * 0.92), 3)",
+            "r = 0.043 + 0.133 * c + 0.56 * ice",
+            "g = 0.063 + 0.357 * c + 0.4 * ice",
+            "b = 0.106 + 0.894 * c"
+          ]
+        },
+        {
+          "type": "group",
+          "animate": {
+            "x": [[0, 140], [0.9, 0, "out-expo"], [2.2, -20, "linear"], [3.1, -1920, "in-out-expo"], [5.5, -1940, "linear"], [6, -3900, "in-cubic"]],
+            "rotateY": [[0, -14], [1, 0, "out-expo"]]
+          },
+          "layers": [
+            {
+              "type": "rect",
+              "x": 525.0,
+              "y": 540,
+              "w": 810,
+              "h": 820,
+              "radius": 44,
+              "backdropBlur": 30,
+              "fill": "#0a173c94",
+              "stroke": "#dce8ff40",
+              "strokeWidth": 2,
+              "shadow": {"blur": 70, "x": 0, "y": 30, "color": "#03060d99"}
+            },
+            {
+              "type": "text",
+              "text": "4",
+              "style": "hero",
+              "size": 230,
+              "x": 190,
+              "y": 268,
+              "start": 0.14,
+              "color": "ivory",
+              "enter": {"type": "rise", "by": "char", "stagger": 0.05, "duration": 0.55, "ease": "out-expo"},
+              "sound": {"type": "tick", "at": 0.05, "volume": 0.5}
+            },
+            {
+              "type": "text",
+              "text": "styles",
+              "font": "flex",
+              "weight": 300,
+              "size": 84,
+              "x": 380,
+              "y": 316,
+              "anchor": "left",
+              "color": "ivory",
+              "start": 0.2,
+              "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "liquid",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 190,
+              "y": 470,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.22,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "signal",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 190,
+              "y": 596,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.28,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "editorial",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 190,
+              "y": 722,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.33999999999999997,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "kinetic",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 190,
+              "y": 848,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.4,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "rect",
+              "x": 1395.0,
+              "y": 540,
+              "w": 810,
+              "h": 820,
+              "radius": 44,
+              "backdropBlur": 30,
+              "fill": "#0a173c94",
+              "stroke": "#dce8ff40",
+              "strokeWidth": 2,
+              "shadow": {"blur": 70, "x": 0, "y": 30, "color": "#03060d99"}
+            },
+            {
+              "type": "text",
+              "text": "4",
+              "style": "hero",
+              "size": 230,
+              "x": 1060,
+              "y": 268,
+              "start": 0.26,
+              "color": "ivory",
+              "enter": {"type": "rise", "by": "char", "stagger": 0.05, "duration": 0.55, "ease": "out-expo"},
+              "sound": {"type": "tick", "at": 0.05, "volume": 0.5}
+            },
+            {
+              "type": "text",
+              "text": "music moods",
+              "font": "flex",
+              "weight": 300,
+              "size": 84,
+              "x": 1250,
+              "y": 316,
+              "anchor": "left",
+              "color": "ivory",
+              "start": 0.32,
+              "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "warm",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 1060,
+              "y": 470,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.3,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "epic",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 1060,
+              "y": 596,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.36,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "club",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 1060,
+              "y": 722,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.42,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "ambient",
+              "font": "flex",
+              "weight": 800,
+              "size": 104,
+              "x": 1060,
+              "y": 848,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 0.48,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "rect",
+              "x": 2660.0,
+              "y": 540,
+              "w": 1240,
+              "h": 820,
+              "radius": 44,
+              "backdropBlur": 30,
+              "fill": "#0a173c94",
+              "stroke": "#dce8ff40",
+              "strokeWidth": 2,
+              "shadow": {"blur": 70, "x": 0, "y": 30, "color": "#03060d99"}
+            },
+            {
+              "type": "text",
+              "text": "8",
+              "style": "hero",
+              "size": 230,
+              "x": 2110,
+              "y": 268,
+              "start": 2.4,
+              "color": "ivory",
+              "enter": {"type": "rise", "by": "char", "stagger": 0.05, "duration": 0.55, "ease": "out-expo"},
+              "sound": {"type": "tick", "at": 0.05, "volume": 0.5}
+            },
+            {
+              "type": "text",
+              "text": "agent skills",
+              "font": "flex",
+              "weight": 300,
+              "size": 84,
+              "x": 2300,
+              "y": 316,
+              "anchor": "left",
+              "color": "ivory",
+              "start": 2.46,
+              "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "cinetic",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2110,
+              "y": 500,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.46,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "launch-video",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2110,
+              "y": 612,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.52,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "video-shotcraft",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2110,
+              "y": 724,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.58,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "motion-craft",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2110,
+              "y": 836,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.64,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "brand-direction",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2660,
+              "y": 500,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.54,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "kinetic-typography",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2660,
+              "y": 612,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.6,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "sound-director",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2660,
+              "y": 724,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.66,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "arteria",
+              "font": "flex",
+              "weight": 700,
+              "size": 62,
+              "x": 2660,
+              "y": 836,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.72,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "rect",
+              "x": 3520.0,
+              "y": 540,
+              "w": 400,
+              "h": 820,
+              "radius": 44,
+              "backdropBlur": 30,
+              "fill": "#0a173c94",
+              "stroke": "#dce8ff40",
+              "strokeWidth": 2,
+              "shadow": {"blur": 70, "x": 0, "y": 30, "color": "#03060d99"}
+            },
+            {
+              "type": "text",
+              "text": "Output",
+              "font": "flex",
+              "weight": 300,
+              "size": 84,
+              "x": 3386,
+              "y": 316,
+              "anchor": "left",
+              "color": "ivory",
+              "start": 2.6,
+              "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "MP4",
+              "font": "flex",
+              "weight": 800,
+              "size": 84,
+              "x": 3386,
+              "y": 500,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.66,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "WebM",
+              "font": "flex",
+              "weight": 800,
+              "size": 84,
+              "x": 3386,
+              "y": 612,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.72,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "PNG",
+              "font": "flex",
+              "weight": 800,
+              "size": 84,
+              "x": 3386,
+              "y": 724,
+              "anchor": "left",
+              "color": "ivory",
+              "letterSpacing": -0.01,
+              "start": 2.7800000000000002,
+              "enter": {"type": "rise", "duration": 0.5, "ease": "out-expo"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "name",
+      "duration": 4,
+      "note": "26-30 s. The sheet comes back, the mark gathers in the window, and the last frame is laid out like the first.",
+      "energy": [[0, 1.0], [1.6, 0.75], [3.9, 0.4]],
+      "post": {"vignette": 0.08, "grain": 3, "grade": {"contrast": 1.05, "saturation": 1.04, "temperature": -0.02}},
+      "transition": "cut",
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "Cobalt light behind a fluted glass wall. T is the film's own clock, so the light runs on through the cuts.",
+          "every": 2,
+          "animate": {
+            "T": [[0, 26], [4, 30, "linear"]],
+            "lx": [[0, 560], [4, 600, "in-out-sine"]],
+            "ly": [[0, -60], [4, -20, "in-out-sine"]],
+            "gain": [[0, 1.05], [1.4, 0.9]],
+            "eq": [[0, 0]]
+          },
+          "formula": [
+            "k = floor(x / 80); u = x / 80 - k - 0.5",
+            "q = (k + 0.5) * 80 - u * 210",
+            "d = length(q - lx, (y - ly) * 0.9) / (620 + 40 * hit * energy)",
+            "beam = (q * 0.55 + y * 0.84 - 130 * sin(T * 0.42) - lx * 0.42) / 250",
+            "v = 0.85 * exp(0 - d * d * 2.4) + 0.42 * exp(0 - beam * beam) * (0.45 + 0.55 * exp(0 - d * d * 0.5))",
+            "bar = 120 + 620 * hash(k + 40, floor(beat)) * (0.35 + 0.65 * hit)",
+            "v = gain * mix(v, 0.1 + 0.3 * v + 0.62 * smooth(0 - 70, 70, y - 540 + bar) * (0.5 + 0.5 * sat((y + 540) / 900)), eq)",
+            "e = abs(u) * 2",
+            "v = v * (1 - 0.5 * pow(e, 6)) + 0.16 * v * pulse(u + 0.3, 0.1)",
+            "c = sat(v * 1.35); ice = 0.8 * pow(sat(v * 0.92), 3)",
+            "r = 0.043 + 0.133 * c + 0.56 * ice",
+            "g = 0.063 + 0.357 * c + 0.4 * ice",
+            "b = 0.106 + 0.894 * c"
+          ]
+        },
+        {
+          "type": "particles",
+          "count": 900,
+          "size": [4, 9],
+          "colors": ["ivory", "ice", "ivory"],
+          "shape": "dot",
+          "x": 1560,
+          "y": 540,
+          "form": {"path": "M-87 -180 H-39 L-219 180 H-267 Z M-9 -180 H87 L267 180 H168 L138 120 H-60 L-90 180 H-189 Z M-24 -72 L129 12 L-24 96 Z"},
+          "spread": [1100, 1100],
+          "swirl": 0.5,
+          "end": 2.0,
+          "animate": {"progress": [[0, 0], [1.35, 1, "out-expo"]], "opacity": [[0, 0], [0.3, 1], [1.5, 1], [2.0, 0]]},
+          "sound": {"type": "shimmer", "at": 0.3, "volume": 0.5}
+        },
+        {
+          "type": "group",
+          "x": 1176.0,
+          "y": 165.0,
+          "pivot": [0, 0],
+          "scale": 1.5,
+          "layers": [
+            {"type": "path", "d": "M198 130 H230 L110 370 H78 Z", "fill": "ice"},
+            {"type": "path", "d": "M250 130 H314 L434 370 H368 L348 330 H216 L196 370 H130 Z", "fill": "ivory"},
+            {"type": "path", "d": "M216 330 H348 L318 270 H246 Z", "fill": "ink"},
+            {"type": "path", "d": "M240 202 L342 258 L240 314 Z", "fill": "cobalt"}
+          ],
+          "animate": {"opacity": [[1.15, 0], [1.6, 1, "out-cubic"]]},
+          "shadow": {"blur": 50, "x": 0, "y": 22, "color": "#0a2a8ca0"},
+          "onBeat": {"scale": 0.015, "minEnergy": 0.5},
+          "sound": {"type": "chime", "at": 1.25, "volume": 0.6}
+        },
+        {
+          "type": "rect",
+          "anchor": "top-left",
+          "x": 0,
+          "y": 0,
+          "w": 1200,
+          "h": 1080,
+          "fill": "ivory",
+          "animate": {"w": [[0, 0], [0.75, 1200, "out-expo"]]},
+          "shadow": {"blur": 90, "x": 26, "y": 0, "color": "#061a5cc0"},
+          "check": false
+        },
+        {
+          "type": "group",
+          "clip": true,
+          "w": 1200,
+          "h": 1080,
+          "animate": {"w": [[0, 0], [0.75, 1200, "out-expo"]]},
+          "sound": {"type": "impact", "at": 0.22, "volume": 0.8},
+          "layers": [
+            {
+              "type": "pixels",
+              "note": "The same window, now as slatted light falling across the paper.",
+              "every": 4,
+              "animate": {"T": [[0, 26], [4, 30, "linear"]]},
+              "formula": [
+                "s = (x * 0.82 + y * 0.57) / 150 + T * 0.1",
+                "slat = smooth(0.3, 0.7, tri(s))",
+                "win = smooth(900, 200, abs(x * 0.57 - y * 0.82 - 260 + 30 * sin(T * 0.5)))",
+                "r = 0.17; g = 0.3; b = 0.58",
+                "a = 0.11 * slat * win"
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Arteria",
+              "style": "hero",
+              "size": 240,
+              "x": 120,
+              "y": 330,
+              "color": "ink",
+              "start": 0.2,
+              "enter": {"type": "rise", "by": "char", "stagger": 0.035, "duration": 0.6, "ease": "out-expo"}
+            },
+            {
+              "type": "text",
+              "text": "Motion design,\nin one JSON.",
+              "font": "flex",
+              "weight": 300,
+              "size": 104,
+              "lineHeight": 1.08,
+              "letterSpacing": -0.015,
+              "x": 124,
+              "y": 590,
+              "anchor": "left",
+              "color": "ink",
+              "start": 0.45,
+              "enter": {"type": "rise", "by": "word", "stagger": 0.06, "duration": 0.6, "ease": "out-expo"}
+            },
+            {
+              "type": "rect",
+              "x": 600,
+              "y": 850,
+              "w": 960,
+              "h": 124,
+              "radius": 62,
+              "fill": "cobalt",
+              "start": 0.85,
+              "enter": {"type": "up", "duration": 0.5, "distance": 70, "ease": "out-expo"},
+              "shadow": {"blur": 40, "x": 0, "y": 16, "color": "#0b101b40"},
+              "sound": "none"
+            },
+            {
+              "type": "text",
+              "text": "github.com/regueiroangel/arteria",
+              "font": "mono-bold",
+              "size": 46,
+              "x": 600,
+              "y": 850,
+              "color": "ivory",
+              "start": 0.92,
+              "enter": {"type": "up", "duration": 0.5, "distance": 70, "ease": "out-expo"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

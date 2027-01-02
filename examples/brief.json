@@ -1,0 +1,20 @@
+{
+  "note": "A short brief for arteria new. Build it with any style: arteria new --from examples/brief.json --style liquid -o tidepool.json",
+  "style": "liquid",
+  "name": "Tidepool",
+  "line": "Backups that explain themselves and restore in seconds",
+  "points": [
+    "bolt: Restores a whole machine in under ten seconds",
+    "lock: Encrypted on your laptop and in the cloud",
+    "chart: Every backup told as one clear picture",
+    "code: Works with the tools your team already uses"
+  ],
+  "figures": [
+    "4.2x=faster restores",
+    "1,250=teams onboard",
+    "99.99%=measured uptime"
+  ],
+  "link": "tidepool.dev",
+  "color": "#2b4bff",
+  "aspect": "16:9"
+}
