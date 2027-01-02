@@ -1,0 +1,174 @@
+namespace arteria
+
+// The style "editorial": warm paper, high-contrast ink, an accent, architectural hairlines, numbered point cards and large stat callouts.
+
+fn Brief.editorial(b: Brief) -> str fails { Broken } {
+    let ruler = Ruler.new(b)?
+    let (fw, fh) = b.size()
+    let w = fw.to_f64()
+    let h = fh.to_f64()
+    let cx = w / 2.0
+    let cy = h / 2.0
+    let wide = w > h
+    let tall = h > w
+    let least = std.f64.min(w, h)
+    let white = Tint { r: 1.0, g: 1.0, b: 1.0 }
+    let c = tint(if b.color.len() > 0 { b.color } else { "#b84a2e" })
+    let paper = Tint { r: 0.965, g: 0.945, b: 0.905 }.to(c, 0.035)
+    let ink = Tint { r: 0.085, g: 0.075, b: 0.07 }.to(c, 0.06)
+    // Keep the accent away from both the paper and the ink.
+    while c.luma() > 0.56 { c = c.to(ink, 0.12) }
+    while c.luma() < 0.24 { c = c.to(white, 0.14) }
+    let card = paper.to(white, 0.35)
+    let muted = ink.to(paper, 0.42)
+    let rule = ink.to(paper, 0.68)
+    let on = if c.luma() > 0.42 { ink.hex() } else { "#fbf6ee" }
+    let has_line = b.line.len() > 0
+    let has_link = b.link.len() > 0
+    let points = b.points.len()
+    let figures = b.figures.len()
+    let scenes: Vec<str> = []
+    let mx = 0.09 * w
+    let my = 0.115 * h
+    let top_rule = "{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(my)}, \"anchor\": \"left\", \"w\": ${num(0.82 * w)}, \"h\": 2, \"fill\": \"rule\"}"
+    let bottom_rule = "{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(h - my)}, \"anchor\": \"left\", \"w\": ${num(0.82 * w)}, \"h\": 2, \"fill\": \"rule\"}"
+    let grade = "\"post\": {\"vignette\": 0.12, \"grade\": {\"contrast\": 1.04, \"saturation\": 1.02, \"temperature\": 0.035}}"
+
+    // ---- open: magazine cover, large name and a line
+    let open_secs = std.f64.max(3.4, 1.4 + std.f64.max(reading(b.name), reading(b.line)))
+    let nm = ruler.name(b.name, 900.0, 0.78 * w, if has_line { 0.36 * h } else { 0.44 * h }, 0.34 * least)
+    let line = ruler.fit(b.line, 500.0, std.f64.min(0.72 * w, 1250.0), 2, 0.072 * least)
+    let gap = 0.055 * least
+    let block = nm.h + (if has_line { gap + line.h } else { 0.0 })
+    let mid = if tall { 0.47 * h } else { 0.48 * h }
+    let top = mid - block / 2.0
+    let ny = top + nm.h / 2.0
+    let ly = top + nm.h + gap + line.h / 2.0
+    let accent_bar = "{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(top - 0.045 * least)}, \"anchor\": \"left\", \"w\": 76, \"h\": 6, \"fill\": \"accent\", \"animate\": {\"w\": [[0.15, 0], [0.85, 76, \"out-expo\"]]}}"
+    scenes.push("""
+    {"id": "open", "duration": ${num(open_secs)}, "background": "paper", $grade, "energy": 0.5, "layers": [
+      $top_rule,
+      $bottom_rule,
+      $accent_bar,
+      {"type": "text", "style": "name", "text": ${js(nm.text)}, "size": ${num(nm.size)}, "width": ${num(nm.width)}, "x": ${num(mx)}, "y": ${num(ny)}, "anchor": "left", "align": "left", "start": 0.12, "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.55}}
+      ${if has_line { ", {\"type\": \"text\", \"style\": \"line\", \"text\": ${js(b.line)}, \"size\": ${num(line.size)}, \"maxWidth\": ${num(line.wide)}, \"x\": ${num(mx)}, \"y\": ${num(ly)}, \"anchor\": \"left\", \"align\": \"left\", \"start\": 0.58, \"enter\": {\"type\": \"rise\", \"by\": \"word\", \"stagger\": 0.03, \"duration\": 0.45}}" } else { "" }}
+    ]}
+    """)
+
+    // ---- points: one numbered editorial card per point, with slide and mask cuts
+    if points > 0 {
+        for i in 0..points {
+            let p = b.points[i]
+            let dur = std.f64.max(2.9, 1.4 + reading(p.text))
+            let turn = if i % 2 == 0 { "{\"type\": \"slide-left\", \"duration\": 0.55}" } else { "{\"type\": \"wipe-up\", \"duration\": 0.55}" }
+            let card_w = 0.84 * w
+            let card_h = if tall { 0.62 * h } else if wide { 0.74 * h } else { 0.74 * h }
+            let card_left = (w - card_w) / 2.0
+            let card_top = cy - card_h / 2.0
+            let pad_x = std.f64.max(42.0, 0.06 * card_w)
+            let pad_y = std.f64.max(40.0, 0.055 * card_h)
+            let num_size = 0.15 * least
+            let num_h = 0.78 * num_size
+            let gap_num = std.f64.max(26.0, 0.05 * card_h)
+            let pt = ruler.fit(p.text, 700.0, card_w - 2.0 * pad_x, 4, 0.11 * least)
+            let marker = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+            let num_x = card_left + pad_x
+            let num_y = card_top + pad_y
+            let text_top = num_y + num_h + gap_num
+            let inner_rule_y = num_y + num_h + gap_num * 0.42
+            let card = "{\"type\": \"rect\", \"x\": ${num(cx)}, \"y\": ${num(cy)}, \"w\": ${num(card_w)}, \"h\": ${num(card_h)}, \"radius\": 4, \"fill\": \"card\", \"stroke\": \"rule\", \"strokeWidth\": 2, \"shadow\": {\"blur\": 26, \"x\": 0, \"y\": 12, \"color\": \"#00000030\"}, \"animate\": {\"scale\": [[0, 0.985], [0.7, 1, \"out-cubic\"]]}}"
+            let accent = "{\"type\": \"rect\", \"x\": ${num(card_left)}, \"y\": ${num(card_top)}, \"anchor\": \"left\", \"w\": ${num(0.16 * card_w)}, \"h\": 6, \"fill\": \"accent\"}"
+            let inner_rule = "{\"type\": \"rect\", \"x\": ${num(card_left + 2.0 * pad_x)}, \"y\": ${num(inner_rule_y)}, \"anchor\": \"left\", \"w\": ${num(card_w - 4.0 * pad_x)}, \"h\": 2, \"fill\": \"rule\"}"
+            scenes.push("""
+            {"id": "point-${i + 1}", "duration": ${num(dur)}, "background": "paper", $grade, "energy": ${num(0.68 + 0.05 * i.to_f64())}, "transition": $turn, "layers": [
+              $top_rule,
+              $bottom_rule,
+              $card,
+              $accent,
+              $inner_rule,
+              {"type": "text", "style": "num", "text": "${marker}", "size": ${num(num_size)}, "x": ${num(num_x)}, "y": ${num(num_y)}, "anchor": "top-left", "align": "left", "start": 0.32, "enter": {"type": "fade", "duration": 0.3}},
+              {"type": "text", "style": "point", "text": ${js(p.text)}, "size": ${num(pt.size)}, "maxWidth": ${num(pt.wide)}, "x": ${num(num_x)}, "y": ${num(text_top)}, "anchor": "top-left", "align": "left", "start": 0.36, "enter": {"type": "rise", "by": "word", "stagger": 0.035, "duration": 0.5}}
+            ]}
+            """)
+        }
+    }
+
+    // ---- figures: big typographic stat callouts in stacked editorial rows
+    if figures > 0 {
+        let n = figures.to_f64()
+        let layers: Vec<str> = []
+        let rules: Vec<str> = []
+        let rows_top = 0.14 * h
+        let rows_h = 0.72 * h
+        let row_h = rows_h / n
+        let num_size = std.f64.min(0.58 * row_h, 0.30 * least)
+        let label_size = 0.05 * least
+        for i in 1..figures {
+            let y = rows_top + row_h * i.to_f64()
+            rules.push("{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(y)}, \"anchor\": \"left\", \"w\": ${num(0.82 * w)}, \"h\": 2, \"fill\": \"rule\"}")
+        }
+        for i in 0..figures {
+            let f = b.figures[i]
+            let q = f.count()
+            let row_cy = rows_top + row_h * (i.to_f64() + 0.5)
+            let shown = f.shown()
+            let size = std.f64.min(num_size, (0.34 * w) / (0.72 * shown))
+            let t0 = 0.45 + 0.12 * i.to_f64()
+            let t1 = t0 + 1.05
+            let said = if q.counts { "\"text\": ${js("${q.before}{value}${q.after}")}, \"decimals\": ${q.decimals}, ${if q.comma { "\"thousands\": \",\", " } else { "" }}\"animate\": {\"value\": [[${num(t0)}, 0], [${num(t1)}, ${num(q.n)}, \"out-cubic\"]]}" } else { "\"text\": ${js(f.value)}" }
+            layers.push("{\"type\": \"text\", \"style\": \"figure\", $said, \"size\": ${num(size)}, \"x\": ${num(mx)}, \"y\": ${num(row_cy)}, \"anchor\": \"left\", \"align\": \"left\", \"start\": ${num(t0)}, \"enter\": {\"type\": \"fade\", \"duration\": 0.3}}")
+            if f.label.len() > 0 {
+                let lw = 0.42 * w
+                let lab = ruler.fit(f.label, 500.0, lw, 2, label_size)
+                layers.push("{\"type\": \"text\", \"style\": \"label\", \"text\": ${js(f.label)}, \"size\": ${num(lab.size)}, \"maxWidth\": ${num(lab.wide)}, \"x\": ${num(0.48 * w)}, \"y\": ${num(row_cy)}, \"anchor\": \"left\", \"align\": \"left\", \"start\": ${num(t0 + 0.16)}, \"enter\": {\"type\": \"up\", \"distance\": 24, \"duration\": 0.35}}")
+            }
+        }
+        let all = rules.clone()
+        for l in layers { all.push(l.clone()) }
+        scenes.push("{\"id\": \"figures\", \"duration\": 4.2, \"background\": \"paper\", $grade, \"energy\": 0.82, \"transition\": {\"type\": \"wipe-up\", \"duration\": 0.55}, \"layers\": [\n${std.text.join(all, ",\n")}\n]}")
+    }
+
+    // ---- end: the name again, the line, and the link as an underlined call to action
+    let end_secs = std.f64.max(4.0, std.f64.max(if has_line { 1.5 + reading(b.line) * 1.05 + 0.3 } else { 0.0 }, if has_link { 1.7 + reading(b.link) * 1.05 + 0.3 } else { 0.0 }))
+    let nm_end = ruler.name(b.name, 900.0, 0.80 * w, if has_line || has_link { 0.34 * h } else { 0.46 * h }, 0.34 * least)
+    let line_end = ruler.fit(b.line, 500.0, std.f64.min(0.70 * w, 1250.0), 2, 0.068 * least)
+    let link = ruler.fit(b.link, 750.0, std.f64.min(0.80 * w, 1250.0), 1, 0.06 * least)
+    let gap1 = 0.065 * least
+    let gap2 = 0.045 * least
+    let block = nm_end.h + (if has_line { gap1 + line_end.h } else { 0.0 }) + (if has_link { gap2 + link.h } else { 0.0 })
+    let mid = if tall { 0.47 * h } else { 0.50 * h }
+    let top = mid - block / 2.0
+    let ny = top + nm_end.h / 2.0
+    let ly = top + nm_end.h + gap1 + line_end.h / 2.0
+    let by = top + nm_end.h + (if has_line { gap1 + line_end.h + gap2 } else { gap2 }) + link.h / 2.0
+    let underline_w = link.w + 26.0
+    let underline_x = cx - underline_w / 2.0
+    let underline_y = by + 0.44 * link.size
+    let underline = "{\"type\": \"rect\", \"x\": ${num(underline_x)}, \"y\": ${num(underline_y)}, \"anchor\": \"left\", \"w\": ${num(underline_w)}, \"h\": 4, \"fill\": \"accent\", \"start\": 1.15, \"animate\": {\"w\": [[1.15, 0], [1.7, ${num(underline_w)}, \"out-expo\"]]}}"
+    let accent_square = "{\"type\": \"rect\", \"x\": ${num(cx - 28.0)}, \"y\": ${num(top - 0.05 * least)}, \"w\": 56, \"h\": 6, \"fill\": \"accent\"}"
+    scenes.push("""
+    {"id": "end", "duration": ${num(end_secs)}, "background": "paper", $grade, "energy": 1, "transition": {"type": "slide-up", "duration": 0.55}, "layers": [
+      $top_rule,
+      $bottom_rule,
+      $accent_square,
+      {"type": "text", "style": "name", "text": ${js(nm_end.text)}, "size": ${num(nm_end.size)}, "width": ${num(nm_end.width)}, "x": ${num(cx)}, "y": ${num(ny)}, "align": "center", "start": 0.12, "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.5}}
+      ${if has_line { ", {\"type\": \"text\", \"style\": \"line\", \"text\": ${js(b.line)}, \"size\": ${num(line_end.size)}, \"maxWidth\": ${num(line_end.wide)}, \"x\": ${num(cx)}, \"y\": ${num(ly)}, \"align\": \"center\", \"start\": 0.55, \"enter\": {\"type\": \"rise\", \"by\": \"word\", \"stagger\": 0.03, \"duration\": 0.45}}" } else { "" }}
+      ${if has_link { ", $underline, {\"type\": \"text\", \"style\": \"link\", \"text\": ${js(b.link)}, \"size\": ${num(link.size)}, \"maxWidth\": ${num(link.wide)}, \"x\": ${num(cx)}, \"y\": ${num(by)}, \"align\": \"center\", \"start\": 1.25, \"enter\": {\"type\": \"up\", \"distance\": 30, \"duration\": 0.4}}" } else { "" }}
+    ]}
+    """)
+
+    let made = std.text.join(scenes, ",\n")
+    """
+    {"note": "Made with: arteria new --style ${b.style}. An ordinary scene file: change anything.", "size": [${fw}, ${fh}], "fps": 60,
+     "colors": {"paper": "${paper.hex()}", "card": "${card.hex()}", "ink": "${ink.hex()}", "muted": "${muted.hex()}", "rule": "${rule.hex()}", "accent": "${c.hex()}", "onaccent": "$on"},
+     "styles": {
+       "name": {"font": "flex", "weight": 900, "width": 88, "color": "ink", "lineHeight": 0.96, "letterSpacing": -0.02, "shadow": {"blur": 16, "x": 0, "y": 8, "color": "#00000030"}},
+       "line": {"font": "flex", "weight": 500, "color": "muted", "lineHeight": 1.15},
+       "point": {"font": "flex", "weight": 700, "color": "ink", "lineHeight": 1.14, "shadow": {"blur": 8, "x": 0, "y": 3, "color": "#00000018"}},
+       "num": {"font": "display", "color": "accent"},
+       "figure": {"font": "display", "color": "ink"},
+       "label": {"font": "flex", "weight": 500, "color": "muted", "lineHeight": 1.15},
+       "link": {"font": "flex", "weight": 750, "color": "ink", "lineHeight": 1.1}},
+     "background": "paper", "sound": {"music": "ambient", "tempo": 84, "key": "D minor", "motif": [0, 2, 5, 7, 5, 2], "drums": 0.6, "bass": 0.85, "lead": 0.9, "fx": 0.85, "reverb": 1.1}, "scenes": [$made]}
+    """
+}

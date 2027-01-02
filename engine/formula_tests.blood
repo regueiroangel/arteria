@@ -68,6 +68,100 @@ test "noise is smooth, bounded and always the same" {
     assert(about(sum / 250.0, 0.5, 0.08))
 }
 
+
+test "powers are fast and exact" {
+    assert(about(sums("o = pow(-2, 5)", 1)[0], -32.0, 0.0))
+    assert(about(sums("o = pow(-2, 4)", 1)[0], 16.0, 0.0))
+    assert(about(sums("o = pow(0, 0)", 1)[0], 1.0, 0.0))
+    assert(about(sums("o = pow(2, -3)", 1)[0], 0.125, 0.0))
+    assert(about(sums("o = pow(-2, -3)", 1)[0], -0.125, 0.0))
+    assert(about(sums("o = pow(2, 64)", 1)[0], std.f64.pow(2.0, 64.0), std.f64.pow(2.0, 64.0).abs() * 1.0e-6))
+    // Runtime powers (the exponent is not a literal) also take negative bases and zero.
+    assert(about(sums("o = pow(-2, t)", 1)[0], 4.0, 0.0))
+    assert(about(sums("o = pow(-2, t + 1)", 1)[0], -8.0, 0.0))
+    assert(about(sums("o = pow(-2, t - 2)", 1)[0], 1.0, 0.0))
+    let v = sums("o = pow(0.5 + u * 0.01, 40)", 40)
+    let w = sums("o = pow(0.5 + u * 0.01, -10)", 40)
+    for i in 0..40u64 {
+        let x = 0.5 + i.to_f64() / 8.0 * 0.01
+        let e = std.f64.exp(40.0 * std.f64.ln(x))
+        let n = std.f64.exp(-10.0 * std.f64.ln(x))
+        assert(about(v[i] / e, 1.0, 0.0001))
+        assert(about(w[i] / n, 1.0, 0.0001))
+    }
+}
+
+test "guards keep zero divisors finite" {
+    let s = sums("o = smooth(1, 1, u * 2)", 12)
+    for i in 0..12u64 { assert(s[i] == if i >= 4 { 1.0 } else { 0.0 }) }
+    assert(sums("o = smin(1, 2, 0)", 1)[0] == 1.0)
+    assert(sums("o = smin(2, 1, 0)", 1)[0] == 1.0)
+    assert(sums("o = smin(2, 1, -1)", 1)[0] == 1.0)
+    assert(sums("o = smin(2, 1, t - 2)", 1)[0] == 1.0)
+    assert(sums("o = pulse(0.5, 0)", 1)[0] == 0.0)
+    assert(sums("o = pulse(0, 0)", 1)[0] == 0.0)
+    assert(sums("o = pulse(0.5, -1)", 1)[0] == 0.0)
+    assert(sums("o = pulse(u, t - 2)", 4)[3] == 0.0)
+    assert(sums("o = pulse(u, t - 2)", 4)[0] == 0.0)
+    assert(about(sums("o = pulse(0, 1)", 1)[0], 1.0, 0.0001))
+    assert(about(sums("o = pulse(0, t - 1)", 1)[0], 1.0, 0.0001))
+}
+
+test "constant expressions collapse to one number" {
+    assert(about(sums("o = 2 * 3.14159 + 1 / 16", 1)[0], 2.0 * 3.14159 + 0.0625, 0.00001))
+    let f = try { Formula.read("o = 2 * 3.14159 + 1 / 16", ["t"], ["u"], ["o"], true)? } catch { _ => { assert false; Formula.none() } }
+    assert(f.slow.len() == 1)
+    assert(f.once.len() == 0 && f.each.len() == 0)
+    let g = try { Formula.read("o = -1 + 2 ^ 3", ["t"], ["u"], ["o"], true)? } catch { _ => { assert false; Formula.none() } }
+    assert(g.slow.len() == 1)
+}
+
+test "new math functions agree with the usual ones" {
+    assert(sums("o = ceil(1.2)", 1)[0] == 2.0)
+    assert(sums("o = ceil(-1.2)", 1)[0] == -1.0)
+    assert(about(sums("o = ceil(u * 2 - 1.5)", 16)[7], 1.0, 0.0001))
+    let h = sums("o = hypot(u - 3, 4 - u)", 20)
+    for i in 0..20u64 { assert(about(h[i], std.f64.hypot(i.to_f64() / 8.0 - 3.0, 4.0 - i.to_f64() / 8.0), 0.0001)) }
+    assert(about(sums("o = remap(0.5, 0, 1, 10, 20)", 1)[0], 15.0, 0.0))
+    assert(about(sums("o = remap(2, 1, 3, -1, 5)", 1)[0], 2.0, 0.0))
+    let r = sums("o = remap(0.7, 2, 2, 10, 20)", 1)
+    assert(!std.f64.is_nan(r[0]) && r[0] == 10.0)
+    let rv = sums("o = remap(u, t - 2, t - 2, 10, 20)", 4)
+    assert(!std.f64.is_nan(rv[3]) && rv[3] == 10.0)
+    assert(sums("o = saturate(-2)", 1)[0] == 0.0)
+    assert(sums("o = saturate(0.25)", 1)[0] == 0.25)
+    assert(sums("o = saturate(3)", 1)[0] == 1.0)
+    assert(sums("o = step(0.5, 0.5)", 1)[0] == 1.0)
+    assert(sums("o = step(0.5, 0.4)", 1)[0] == 0.0)
+    let sm = sums("o = smoothstep(0, 1, u * 2)", 12)
+    let sy = sums("o = smooth(0, 1, u * 2)", 12)
+    for i in 0..12u64 { assert(about(sm[i], sy[i], 0.00001)) }
+    assert(sums("o = smoothstep(1, 1, 0)", 1)[0] == 0.0)
+    assert(sums("o = smoothstep(1, 1, 1)", 1)[0] == 1.0)
+}
+
+test "asin and acos clamp and stay finite" {
+    let a = sums("o = asin(u / 8 - 1)", 129)
+    let c = sums("o = acos(u / 8 - 1)", 129)
+    for i in 0..129u64 {
+        let x = i.to_f64() / 64.0 - 1.0
+        assert(about(a[i], std.f64.asin(x), 0.0005))
+        assert(about(c[i], std.f64.acos(x), 0.0005))
+    }
+    assert(about(sums("o = asin(1.01)", 1)[0], std.f64.PI / 2.0, 0.0005))
+    assert(about(sums("o = acos(-1.01)", 1)[0], std.f64.PI, 0.0005))
+    assert(about(sums("o = asin(-0.5)", 1)[0], std.f64.asin(-0.5), 0.0005))
+}
+
+test "frame dimensions do not make a formula move" {
+    let still = try { Formula.read("r = x / w; g = y / h; a = 1", PIXEL_TIMED, PIXEL_OWN, PIXEL_WANTED, false)? } catch { _ => { assert false; Formula.none() } }
+    assert(still.still)
+    let timed = try { Formula.read("r = t / w; a = 1", PIXEL_TIMED, PIXEL_OWN, PIXEL_WANTED, false)? } catch { _ => { assert false; Formula.none() } }
+    assert(!timed.still)
+    let moved = try { Formula.read("r = p; a = 1", PIXEL_TIMED, PIXEL_OWN, PIXEL_WANTED, false)? } catch { _ => { assert false; Formula.none() } }
+    assert(!moved.still)
+}
+
 fn why(text: str) -> str { try { let _ = Formula.read(text, ["t"], ["u"], ["o"], true)?; "" } catch { BadFormula { line, why } => "line $line: $why" } }
 
 test "a mistake says where and what" {
@@ -76,4 +170,38 @@ test "a mistake says where and what" {
     assert(why("o = (1 + 2").contains("\")\" is missing"))
     assert(why("o = mix(1, 2)").contains("takes 3 numbers, not 2"))
     assert(why("o = 1 +").contains("the line ends where"))
+}
+
+/// The answer "o" of a formula of points at one moment, for the first of them.
+fn at_beat(text: str, vals: [f64]) -> f64 {
+    let f = try { Formula.read(text, POINT_TIMED, POINT_OWN, ["o"], false)? } catch { _ => { assert false; Formula.none() } }
+    let r: Vec<f32> = []
+    f.start(mut r, vals, false)
+    run(f.each.view_of(), mut r.view_of_mut(), BLOCK, Field.none())
+    r[(f.output("o") ?? (0u64, true)).0].to_f64()
+}
+
+test "a formula hears the music" {
+    let now: [f64; 8] = [2.0, 0.5, 64.0, 32.0, 6.25, 1.5625, 0.75, 0.5]
+    assert(about(at_beat("o = beat", now), 6.25, 0.0001))
+    assert(about(at_beat("o = bar", now), 1.5625, 0.0001))
+    assert(about(at_beat("o = hit", now), 0.75, 0.0001))
+    assert(about(at_beat("o = energy", now), 0.5, 0.0001))
+    // The names that were there keep their places.
+    assert(about(at_beat("o = t + p * 10 + w * 100 + h * 10000", now), 326407.0, 0.5))
+    // A name the file sets itself wins.
+    assert(about(at_beat("bar = 3; o = bar + 1", now), 4.0, 0.0001))
+}
+
+test "what hears the music moves" {
+    for n in ["beat", "bar", "hit", "energy"] {
+        let f = try { Formula.read("k = 1 + $n; r = x / w * k; a = 1", PIXEL_TIMED, PIXEL_OWN, PIXEL_WANTED, false)? } catch { _ => { assert false; Formula.none() } }
+        assert(!f.still)
+        let q = try { Formula.read("x = u * w; y = $n", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
+        assert(!q.still)
+    }
+    let own = try { Formula.read("hit = x / w; r = hit; a = 1", PIXEL_TIMED, PIXEL_OWN, PIXEL_WANTED, false)? } catch { _ => { assert false; Formula.none() } }
+    assert(own.still)
+    let points = try { Formula.read("x = u * w; y = r1 * h", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
+    assert(points.still)
 }

@@ -2,15 +2,23 @@ namespace arteria.cli
 
 const HELP: str = "arteria: motion graphics from one JSON file
 
+  arteria new --style liquid --name Tidepool     a whole video, with music, from a few words: writes a scene file
+          --line \"Backups that explain themselves\" --point \"Restores in seconds\" --figure \"4.2x=smaller\"
+          --link tidepool.dev --color \"#2b4bff\" --aspect 16:9 -o tidepool.json
+                                                      --style liquid, signal, editorial or kinetic; --aspect 16:9, 9:16 or 1:1
+                                                      --point up to 4 times, --figure up to 3; --from brief.json
+                                                      reads the same from a file; \"arteria new\" lists the styles
   arteria check  scene.json                      find mistakes and texts that are cut, small or too quick
   arteria frame  scene.json --at 2.5 -o f.png    one frame (or --frame 150)
   arteria sheet  scene.json -o sheet.png         contact sheet; --at 0,1,2.5 or --count 12 or --every 0.5
                                                       or --scene ID for one scene; --cols 4 --width 480
   arteria boxes  scene.json --at 2.5             where every layer is, in pixels
   arteria render scene.json -o out.mp4           the whole video; --from 2 --to 5 for a part (seconds),
+                                                      --format mp4, webm or png (default mp4; webm inferred from .webm),
                                                       --crf 20, --preset medium, --jobs N, --draw-only to time it,
                                                       --gpu to encode on an NVIDIA card (sooner, larger file),
                                                       --timings ms.json for how long each frame took to draw
+  arteria sound  scene.json -o sound.wav         only its sound, with a list of what is heard when and how loud it is
 
 SKILL.md explains the scene file.
 "
@@ -18,7 +26,30 @@ SKILL.md explains the scene file.
 /// The command line: words, then options with a value.
 struct Asked { words: Vec<str>, names: Vec<str>, values: Vec<str> }
 
-const FLAGS: [str; 16] = ["--at", "--frame", "-o", "--count", "--every", "--scene", "--cols", "--width", "--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings"]
+const FLAGS: [str; 25] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect", "--at", "--frame", "-o", "--count", "--every", "--scene", "--cols", "--width", "--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings", "--format"]
+
+const NEW_FLAGS: [str; 10] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect", "--from", "-o"]
+const NEW_ONLY: [str; 8] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect"]
+
+fn allowed_flag(what: str, flag: str) -> bool {
+    if what == "new" { return arteria.named(NEW_FLAGS, flag) }
+    if what == "check" { return false }
+    if what == "frame" { return arteria.named(["--at", "--frame", "-o"], flag) }
+    if what == "sheet" { return arteria.named(["--at", "--every", "--scene", "--cols", "--width", "--count", "-o", "--jobs"], flag) }
+    if what == "boxes" { return arteria.named(["--at", "--frame"], flag) }
+    if what == "render" { return arteria.named(["--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings", "--format", "-o"], flag) }
+    if what == "sound" { return arteria.named(["-o"], flag) }
+    false
+}
+
+fn check_flags(what: str, q: Asked) fails { arteria.Broken } {
+    for name in q.names {
+        if !allowed_flag(what, name) {
+            let why = if arteria.named(NEW_ONLY, name) { "$name is only for \"new\", not for \"$what\"" } else { "$name is not an option for \"$what\"" }
+            fail arteria.Broken { why: "$why. Run \"arteria help\"" }
+        }
+    }
+}
 
 fn asked_for(a: Vec<str>) -> Asked fails { arteria.Broken } {
     let q = Asked { words: [], names: [], values: [] }
@@ -50,14 +81,28 @@ fn frame_at(s: arteria.Scene, secs: f64, name: str) -> u64 fails { arteria.Broke
 
 fn say(s: str) needs { std.sys.Stdio } { let b = std.bytes.of_str("$s\n"); try { std.sys.Stdio.write_out(b.view_of())? } catch { _ => {} } }
 
+/// The format of a render: --format when given, webm when the output ends in .webm, mp4 otherwise. Other commands take no format.
+pub fn render_format(what: str, asked: Option<str>, out: str, gpu: bool) -> str fails { arteria.Broken } {
+    if what != "render" {
+        if asked is .Some(_) { fail arteria.Broken { why: "--format is only for \"render\", not for \"$what\". Run \"arteria help\"" } }
+        return ""
+    }
+    let fmt = match asked { .Some(f) => f.trim().clone(), .None => if out.ends_with(".webm") { "webm".clone() } else { "mp4".clone() } }
+    let problem = arteria.format_problem(fmt, gpu)
+    if problem.len() > 0 { fail arteria.Broken { why: problem } }
+    fmt
+}
+
 fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { arteria.Broken } {
     let words = std.os.args()
     for a in words { if a == "--help" || a == "-h" { say(HELP); return 0 } }
     let q = asked_for(words)?
     if q.words.len() == 0 || q.words[0] == "help" { say(HELP); return 0 }
     let what = q.words[0].clone()
-    let known: [str; 5] = ["check", "frame", "sheet", "boxes", "render"]
+    let known: [str; 7] = ["new", "check", "frame", "sheet", "boxes", "render", "sound"]
     if !arteria.named(known, what) { fail arteria.Broken { why: "unknown command \"$what\".${arteria.guess(what, known)} Run \"arteria help\"" } }
+    check_flags(what, q)?
+    if what == "new" { return make(q)? }
     if q.words.len() < 2 { fail arteria.Broken { why: "$what needs a scene file, like: arteria $what scene.json" } }
     let file = q.words[1].clone()
     let text = try { std.sys.Fs.read_text(file)? } catch { _ => fail arteria.Broken { why: "cannot read the scene file $file" } }
@@ -75,10 +120,22 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
         if what == "boxes" { for l in arteria.boxes(sh, n) { say(l) }; return 0 }
         let list = arteria.advice(sh)
         for a in list { say("warning: $a") }
+        if sh.scene.score.on { say("sound: ${sh.scene.score.about(sh.scene.secs)}") }
         say("ok: ${sh.scene.w}x${sh.scene.h} at ${sh.scene.fps} fps, ${sh.scene.parts.len()} scenes, ${arteria.fixed(sh.scene.secs, 2)} s, ${sh.scene.frames} frames, ${list.len()} warnings")
         return 0
     }
+    if what == "sound" {
+        if !scene.score.on { fail arteria.Broken { why: "nothing to hear: write \"sound\": \"warm\" at the top of $file, or \"sound\": \"pop\" on a layer" } }
+        let to = q.get("-o") ?? "sound.wav"
+        let m = scene.score.mix(scene.secs)
+        try { std.sys.Fs.write(to, m.wave.file())? } catch { _ => fail arteria.Broken { why: "cannot write $to: does its folder exist?" } }
+        for c in scene.score.cues { say("${arteria.fixed(c.at, 2)}  ${c.kind}${if c.own { "" } else { " (by itself)" }}  ${c.path}") }
+        say("$to: ${scene.score.about(scene.secs)}")
+        say("${arteria.fixed(scene.secs, 2)} s, ${arteria.fixed(m.lufs, 1)} LUFS, peak ${arteria.fixed(arteria.decibels(m.peak), 1)} dB, made in ${arteria.fixed((std.sys.Clock.now() - since).to_f64() / 1.0e9, 2)} s")
+        return 0
+    }
     let out = match q.get("-o") { .Some(o) => o, .None => if what == "render" { "out.mp4" } else if what == "sheet" { "sheet.png" } else { "frame.png" } }
+    let format = render_format(what, q.get("--format"), out.clone(), q.get("--gpu") is .Some(_))?
     let tmp = "$out.tmp"
     if what == "frame" {
         let n = match q.get("--frame") { .Some(_) => q.num("--frame", 0.0)?.to_u64(), .None => frame_at(scene, q.num("--at", 0.0)?, "--at")? }
@@ -131,7 +188,8 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
     let preset = match q.get("--preset") { .Some(p) => p, .None => "medium" }
     arteria.hear(mut scene)?
     let sh = arteria.load(move scene, from, to, tmp, 1.0)?
-    let j = arteria.Job { from, to, jobs, crf: q.num("--crf", 20.0)?.to_u64(), preset, out: out.clone(), draw_only: only, gpu: q.get("--gpu") is .Some(_) }
+    if !only { arteria.score(mut sh.scene, tmp)? }
+    let j = arteria.Job { from, to, jobs, crf: q.num("--crf", 20.0)?.to_u64(), preset, out: out.clone(), draw_only: only, gpu: q.get("--gpu") is .Some(_), format: format.clone() }
     let times = arteria.Times { ms: [] }
     // The clip frames go away whether or not the arteria.render works.
     let bad: Option<str> = try { arteria.render(sh, j, mut times)?; Option.None } catch { arteria.Broken { why } => .Some(why) }
@@ -145,9 +203,53 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
     }
     let secs = (std.sys.Clock.now() - since).to_f64() / 1.0e9
     let n = to - from
-    say("${if only { "drawn only" } else { out }}: $n frames, ${arteria.fixed(n.to_f64() / fps, 2)} s of video in ${arteria.fixed(secs, 2)} s (${arteria.fixed(n.to_f64() / secs, 0)} frames per second, $jobs threads)")
+    let shown = if format == "png" && !only { arteria.png_pattern(out) } else { out }
+    say("${if only { "drawn only" } else { shown }}: $n frames, ${arteria.fixed(n.to_f64() / fps, 2)} s of video in ${arteria.fixed(secs, 2)} s (${arteria.fixed(n.to_f64() / secs, 0)} frames per second, $jobs threads)")
     0
 }
+
+/// `arteria new`: a brief in, a scene file out.
+fn make(q: Asked) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { arteria.Broken } {
+    if q.words.len() > 1 { fail arteria.Broken { why: "new: unexpected word \"${q.words[1]}\". Use options like --name \"Tidepool\" --line \"What it does\", or --from brief.json. Run \"arteria new\" for help" } }
+    if q.names.len() == 0 { say(arteria.styles_help()); return 0 }
+    let b = arteria.Brief.new()
+    let from = "the options"
+    if q.get("--from") is .Some(file) {
+        let text = try { std.sys.Fs.read_text(file)? } catch { _ => fail arteria.Broken { why: "cannot read the brief $file" } }
+        b = try { arteria.read_brief(text)? } catch { arteria.Wrong { list } => return refuse(list, file) }
+        from = file
+    }
+    let points = false
+    let figures = false
+    for i in 0..q.names.len() {
+        let v = q.values[i].clone()
+        match q.names[i] {
+            "--style" => { b.style = v.trim() }
+            "--name" => { b.name = arteria.tidied(v) }
+            "--line" => { b.line = arteria.tidied(v) }
+            "--link" => { b.link = arteria.tidied(v) }
+            "--color" => { b.color = v.trim() }
+            "--aspect" => { b.aspect = v.trim() }
+            "--point" => { if !points { b.points = []; points = true }; b.points.push(arteria.point_from(v)) }
+            "--figure" => { if !figures { b.figures = []; figures = true }; match arteria.figure_from(v) { .Some(f) => b.figures.push(move f), .None => fail arteria.Broken { why: "--figure: expected a value and what it is, like \"4.2x=smaller\", got \"$v\"" } } }
+            "--from" => {}
+            "-o" => {}
+            _ => fail arteria.Broken { why: "${q.names[i]} is not for \"new\"" }
+        }
+    }
+    let bad = b.settle()
+    if bad.len() > 0 { return refuse(bad, from) }
+    let text = b.scene()?
+    let to = q.get("-o") ?? "scene.json"
+    // What a style writes goes through the same reader as any other scene.
+    let sh = try { arteria.read_scene(text, "", false)? } catch { arteria.Wrong { list } => return refuse(list, "the scene of the style \"${b.style}\"; please report it with your brief") }
+    try { std.sys.Fs.write(to, std.bytes.of_str(text))? } catch { _ => fail arteria.Broken { why: "cannot write $to: does its folder exist?" } }
+    say("$to: ${b.style}, ${sh.parts.len()} scenes, ${arteria.fixed(sh.secs, 1)} s, ${sh.score.about(sh.secs)}")
+    say("next: arteria check $to && arteria render $to -o ${if to.ends_with(".json") { to.replace(".json", ".mp4") } else { "out.mp4" }}")
+    0
+}
+
+fn refuse(list: Vec<str>, from: str) -> u8 needs { std.sys.Stdio } { for e in list { std.sys.Stdio.eprintln("error: $e") }; std.sys.Stdio.eprintln("${list.len()} error${if list.len() == 1 { "" } else { "s" }} in $from"); 1 }
 
 fn save(im: image.Image, out: str) needs { std.sys.Fs } fails { arteria.Broken } {
     try { std.sys.Fs.write(out, image.png_encode(im)?)? } catch { _ => fail arteria.Broken { why: "cannot write $out: does its folder exist?" } }

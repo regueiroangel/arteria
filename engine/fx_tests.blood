@@ -232,3 +232,121 @@ test "a clip with no width shows nothing" {
         assert at(half, 44, 32) == (0, 0, 0)
     }
 }
+
+test "text, path and group layers cast shadows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let text = one("{\"type\": \"text\", \"text\": \"H\", \"size\": 36, \"color\": \"#ffffff\", \"shadow\": {\"blur\": 2, \"x\": 0, \"y\": 18, \"color\": \"#ff0000\"}}", 0)
+        let red: u64 = 0
+        let white: u64 = 0
+        for y in 0..64u64 { for x in 0..64u64 { let q = at(text, x, y); if q.0 > 100 && q.1 < 40 && q.2 < 40 { red += 1 }; if q.0 > 200 && q.1 > 200 && q.2 > 200 { white += 1 } } }
+        assert red > 20 && white > 20
+        let path = one("{\"type\": \"path\", \"d\": \"M16 24 H48\", \"stroke\": \"#ffffff\", \"strokeWidth\": 8, \"shadow\": {\"blur\": 2, \"x\": 0, \"y\": 18, \"color\": \"#ff0000\"}}", 0)
+        assert at(path, 32, 24) == (255, 255, 255)
+        let p = at(path, 32, 42)
+        assert p.0 > 100 && p.1 < 60 && p.2 < 60
+        let grp = one("{\"type\": \"group\", \"shadow\": {\"blur\": 2, \"x\": 18, \"y\": 0, \"color\": \"#ff0000\"}, \"layers\": [{\"type\": \"rect\", \"anchor\": \"top-left\", \"x\": 18, \"y\": 26, \"w\": 12, \"h\": 12, \"fill\": \"#ffffff\"}]}", 0)
+        assert at(grp, 24, 32) == (255, 255, 255)
+        let g = at(grp, 42, 32)
+        assert g.0 > 100 && g.1 < 60 && g.2 < 60
+        let grown = one("{\"type\": \"path\", \"d\": \"M16 24 H48\", \"stroke\": \"#ffffff\", \"strokeWidth\": 4, \"shadow\": {\"blur\": 0, \"grow\": 8, \"y\": 0, \"color\": \"#ff0000\"}}", 0)
+        assert at(grown, 32, 18).0 > 100 && at(grown, 32, 18).1 < 60
+    }
+}
+
+test "post grade changes colours and animates" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let base = shot("[{\"duration\": 1, \"background\": \"#806040\", \"layers\": []}]", 0)
+        let same = shot("[{\"duration\": 1, \"background\": \"#806040\", \"post\": {\"grade\": {}}, \"layers\": []}]", 0)
+        assert same.px == base.px
+        let b = at(base, 32, 32)
+        let s = { "[{\"duration\": 1, \"background\": \"#806040\", \"post\": {\"grade\": GRADE}, \"layers\": []}]" }
+        let brighter = shot(s.replace("GRADE", "{\"exposure\": 1}"), 0)
+        assert at(brighter, 32, 32).0 > b.0
+        let darker = shot(s.replace("GRADE", "{\"exposure\": -1}"), 0)
+        assert at(darker, 32, 32).0 < b.0
+        let grey = shot(s.replace("GRADE", "{\"saturation\": 0}"), 0)
+        let q = at(grey, 32, 32)
+        assert std.f64.abs(q.0.to_f64() - q.1.to_f64()) <= 2.0 && std.f64.abs(q.1.to_f64() - q.2.to_f64()) <= 2.0
+        let warm = shot(s.replace("GRADE", "{\"temperature\": 1}"), 0)
+        assert at(warm, 32, 32).0 > b.0 && at(warm, 32, 32).2 < b.2
+        let tinted = shot(s.replace("GRADE", "{\"tint\": 1}"), 0)
+        assert at(tinted, 32, 32).1 < b.1
+        let gamma = shot(s.replace("GRADE", "{\"gamma\": 2}"), 0)
+        assert at(gamma, 32, 32).0 > b.0
+        let contrast = shot(s.replace("GRADE", "{\"contrast\": 2}"), 0)
+        let c = at(contrast, 32, 32)
+        assert (c.0.to_f64() - c.2.to_f64()) > (b.0.to_f64() - b.2.to_f64())
+        let anim = { "[{\"duration\": 2, \"background\": \"#806040\", \"post\": {\"animate\": {\"exposure\": [[0, 0], [2, 2, \"linear\"]]}}, \"layers\": []}]" }
+        assert at(shot(anim, 10), 32, 32).0 > at(shot(anim, 0), 32, 32).0
+    }
+}
+
+test "a conic gradient turns around its centre" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let stops = "[[0, \"#ff0000\"], [0.25, \"#00ff00\"], [0.5, \"#0000ff\"], [0.75, \"#ffff00\"], [1, \"#ff0000\"]]"
+        let c = one("{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"fill\": {\"type\": \"conic\", \"stops\": $stops}}", 0)
+        let right = at(c, 48, 32)
+        assert right.0 > 180 && right.1 < 80 && right.2 < 80
+        let down = at(c, 32, 48)
+        assert down.1 > 180 && down.0 < 80 && down.2 < 80
+        let left = at(c, 20, 32)
+        assert left.2 > 180 && left.0 < 80
+        let up = at(c, 32, 20)
+        assert up.0 > 180 && up.1 > 180 && up.2 < 80
+        let turned = one("{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"fill\": {\"type\": \"conic\", \"angle\": 90, \"stops\": $stops}}", 0)
+        let r2 = at(turned, 48, 32)
+        assert r2.0 > 180 && r2.1 > 180
+    }
+}
+
+test "new blend modes mix colours with premultiplied alpha" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let l = { "{\"type\": \"rect\", \"w\": 64, \"h\": 64, \"fill\": \"#ff8040\"}, {\"type\": \"rect\", \"w\": 20, \"h\": 20, \"fill\": \"#408080\", \"blend\": \"MODE\"}" }
+        assert at(one(l.replace("MODE", "overlay"), 0), 32, 32) == (255, 129, 64)
+        assert at(one(l.replace("MODE", "lighten"), 0), 32, 32) == (255, 128, 128)
+        assert at(one(l.replace("MODE", "darken"), 0), 32, 32) == (64, 128, 64)
+        assert at(one(l.replace("MODE", "soft-light"), 0), 32, 32) == (255, 128, 64)
+        assert mix_px(64, 255, 128, 128, .Lighten) == 160
+        assert mix_px(64, 255, 128, 128, .Darken) == 64
+    }
+}
+
+test "particles form a path" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let form = one("{\"type\": \"particles\", \"form\": {\"path\": \"M8 32 H56\"}, \"count\": 300, \"size\": 2, \"progress\": 1}", 0)
+        assert at(form, 32, 32).0 > 100
+        assert at(form, 20, 32).0 > 100 || at(form, 12, 32).0 > 100
+        assert at(form, 32, 10) == (0, 0, 0)
+    }
+}
+
+test "particles form a picture" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let path = "${std.sys.temp_dir()}/arteria-form-${std.sys.Clock.now()}.png"
+        defer { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+        let px = Vec.filled<u8>(16 * 16 * 4, 255)
+        std.sys.Fs.write(path, image.png_encode(image.Image { w: 16, h: 16, pixels: move px })?)?
+        let text = "{\"size\": [64, 64], \"fps\": 10, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"particles\", \"form\": {\"src\": \"$path\"}, \"count\": 300, \"size\": 2, \"progress\": 1}]}]}"
+        let s = try { read_scene(text, "", false)? } catch { _ => { assert false } }
+        let sh = try { load(move s, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+        let d = Desk.new(64, 64)
+        try { d.draw(sh, 0)? } catch { _ => { assert false } }
+        assert at(d.cv, 32, 32).0 > 100
+        assert at(d.cv, 4, 4) == (0, 0, 0)
+    }
+}
+
+
+test "grade keeps premultiplied alpha" {
+    let c = Canvas.clear(2, 1)
+    c.px[4] = 128
+    c.px[7] = 128
+    c.grade(0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    assert c.px[0] == 0 && c.px[3] == 0
+    assert c.px[7] == 128
+    assert c.px[4] > 24 && c.px[4] < 30 && c.px[5] > 24 && c.px[5] < 30 && c.px[6] > 24 && c.px[6] < 30
+    let d = Canvas.clear(1, 1)
+    d.px[0] = 255; d.px[3] = 255
+    d.grade(0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    assert d.px[0] > 50 && d.px[0] < 60 && d.px[3] == 255
+}

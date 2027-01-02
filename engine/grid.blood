@@ -130,9 +130,10 @@ pub fn Canvas.cells(mut cv: Canvas, m: Marks, q: Clip, much: f64, first: First, 
     let (i0, j0) = (q.x0.to_u64() / side, q.y0.to_u64() / side)
     let (i1, j1) = ((q.x1.to_u64() + side - 1) / side, (q.y1.to_u64() + side - 1) / side)
     let (w, h) = (cv.w, cv.h)
+    let (cols, rows) = ((w + side - 1) / side, (h + side - 1) / side)
     cv.touch(i0 * side, j0 * side, std.num.min(w, i1 * side), std.num.min(h, j1 * side))
     for j in j0..j1 { for i in i0..i1 {
-        if much < 1.0 && turn_at(first, i - i0, j - j0, i1 - i0, j1 - j0, seed) >= much { continue }
+        if much < 1.0 && turn_at(first, i, j, cols, rows, seed) >= much { continue }
         let (x0, y0, x1, y1) = (i * side, j * side, std.num.min(w, (i + 1) * side), std.num.min(h, (j + 1) * side))
         if x1 <= x0 || y1 <= y0 { continue }
         let (k, ink) = mark_of(m.look, mean(cv.px.view_of(), w, x0, y0, x1, y1))

@@ -1,0 +1,152 @@
+namespace arteria
+
+// Styles: from a brief to a scene file. What comes out is an ordinary scene, with every size worked out for the words it was given, so that it can be read, changed and rendered like any other.
+
+pub const STYLES: [str; 4] = ["liquid", "signal", "editorial", "kinetic"]
+
+pub fn styles_help() -> str {
+    let names = icon_names()
+    """
+    A style makes a whole video, with its music, out of a few words.
+
+      liquid      a light page and one glossy drop that becomes each shape and glass. Calm, warm music.
+      signal      a dark terminal of sharp type, scanline waves and telemetry cards. Fast, club music.
+      editorial   warm paper, big magazine type, hairlines and numbered point cards. Warm music.
+      kinetic     a dark stage and huge kinetic type that snaps on the beat. Bold colour flips and epic music.
+
+    --name is all it needs. --style, --name, --line, --point, --figure, --link, --color and --aspect are all optional except --name.
+    Limits: --name $MOST_NAME letters; --line $MOST_LINE; --point $MOST_POINT (up to $MOST_POINTS points); --figure "value=label" with a value of $MOST_VALUE and a label of $MOST_LABEL (up to $MOST_FIGURES figures); --link $MOST_LINK. --color is a hex colour like "#2b4bff".
+    --aspect is "16:9" (1920 x 1080, the default), "9:16" (1080 x 1920) or "1:1" (1080 x 1080).
+    A point gets a shape that goes with its words. To choose it: --point "lock: Encrypted on your laptop". Shapes: ${std.text.join(names, ", ")}.
+    The same as a file, for --from: {"style": "liquid", "name": "...", "line": "...", "points": ["...", {"text": "...", "icon": "bolt"}], "figures": [{"value": "4.2x", "label": "smaller"}], "link": "...", "color": "#2b4bff", "aspect": "16:9"}
+    The scene file it writes is an ordinary one: change what you like, then check and render it.
+    """
+}
+
+/// Measures words in the variable font, exactly as they will be drawn.
+struct Ruler { fonts: Vec<Font> }
+fn Ruler.new(b: Brief) -> Ruler fails { Broken } {
+    let chars: Vec<u32> = []
+    let all = "${b.name} ${b.line} ${b.link} 0123456789.,"
+    for p in b.points { all.push(p.text) }
+    for f in b.figures { all.push(f.value); all.push(f.label) }
+    for u in code_points(all) { if !chars.contains(u) { chars.push(u) } }
+    try { Ruler { fonts: [flex_font(chars)?] } } catch { _ => fail Broken { why: "the built-in font cannot be read" } }
+}
+/// A text as it stands on the page: its size, how wide its lines may be, and the box it takes.
+struct Stand { text: str, size: f64, width: f64, wide: f64, w: f64, h: f64, lines: u64 }
+
+fn Ruler.set(r: Ruler, text: str, size: f64, weight: f64, width: f64, wide: f64, lead: f64) -> Laid {
+    let w = Words { spans: [Span { text: text.clone(), c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size, align: 0.0, lead, wide, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: true, laid: Laid.none() }
+    lay(w, r.fonts, [text.clone()], Wear { weight, width, space: 0.0, t: 0.0 }, [])
+}
+
+/// The largest size, up to `most`, at which a text fits in `lines` lines of `wide` pixels. With more than one line they come out about as long as each other.
+fn Ruler.fit(r: Ruler, text: str, weight: f64, wide: f64, lines: u64, most: f64) -> Stand {
+    let size = most
+    let l = r.set(text, size, weight, 100.0, wide, 1.1)
+    while size > 12.0 && (l.lines > lines || l.w > wide) { size -= 2.0; l = r.set(text, size, weight, 100.0, wide, 1.1) }
+    let slim = wide
+    if l.lines > 1 { while slim > wide * 0.4 { let q = r.set(text, size, weight, 100.0, slim - 20.0, 1.1); if q.lines > l.lines || q.w > slim - 20.0 { break }; slim -= 20.0; l = q } }
+    Stand { text: text.clone(), size, width: 100.0, wide: std.f64.min(wide, slim + 4.0), w: l.w, h: l.h, lines: l.lines }
+}
+
+fn from_words(words: Vec<str>, a: u64, b: u64) -> str { let s = ""; for i in a..b { if i > a { s.push(" ") }; s.push(words[i]) }; s }
+
+/// A name as large as it can be: in one line or in several, with the letters narrower when it is long.
+fn Ruler.name(r: Ruler, name: str, weight: f64, wide: f64, high: f64, most: f64) -> Stand {
+    let best = Stand { text: name.clone(), size: 0.0, width: 100.0, wide, w: 0.0, h: 0.0, lines: 1 }
+    let score = 0.0
+    let ways: Vec<str> = [name.clone()]
+    let words: Vec<str> = []
+    for w in name.split(" ") { words.push(w.clone()) }
+    let n = words.len()
+    for i in 1..n { ways.push("${from_words(words, 0, i)}\n${from_words(words, i, n)}"); for j in i + 1..n { ways.push("${from_words(words, 0, i)}\n${from_words(words, i, j)}\n${from_words(words, j, n)}") } }
+    for t in ways { for width in [100.0f64, 88.0, 76.0, 62.0] {
+        let l = r.set(t, 100.0, weight, width, 0.0, 0.98)
+        let size = std.f64.floor(std.f64.min(most, 100.0 * std.f64.min(wide / l.w, high / l.h)))
+        // Taller letters are worth it, but not if they get thin.
+        let now = size * std.f64.pow(width / 100.0, 0.55)
+        if now > score + 0.5 { score = now; best = Stand { text: t.clone(), size, width, wide, w: l.w * size / 100.0, h: l.h * size / 100.0, lines: l.lines } }
+    } }
+    best
+}
+
+/// How long a text has to stand to be read, in seconds, in steps of a tenth.
+fn reading(s: str) -> f64 { let n: u64 = 0; for u in code_points(s) { if u != 32 { n += 1 } }; std.f64.ceil((0.45 + n.to_f64() / 17.0) * 10.0) / 10.0 }
+
+// ---- colours
+
+struct Tint { r: f64, g: f64, b: f64 }
+fn tint(s: str) -> Tint { match color(s) { .Some(c) => Tint { r: c.r.to_f64() / 255.0, g: c.g.to_f64() / 255.0, b: c.b.to_f64() / 255.0 }, .None => Tint { r: 0.0, g: 0.0, b: 0.0 } } }
+fn Tint.to(a: Tint, b: Tint, k: f64) -> Tint { Tint { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k } }
+fn Tint.pow(a: Tint, e: f64, k: f64) -> Tint { Tint { r: std.f64.pow(a.r, e) * k, g: std.f64.pow(a.g, e) * k, b: std.f64.pow(a.b, e) * k } }
+fn Tint.luma(a: Tint) -> f64 { 0.299 * a.r + 0.587 * a.g + 0.114 * a.b }
+fn Tint.hex(a: Tint) -> str { let s = "#"; for v in [a.r, a.g, a.b] { let k = std.f64.floor(std.f64.max(0.0, std.f64.min(1.0, v)) * 255.0 + 0.5).to_u64(); for q in [k / 16, k % 16] { s.push_scalar(if q < 10 { (48 + q).to_u32() } else { (87 + q).to_u32() }) } }; s }
+
+// ---- writing the file
+
+/// A text as JSON writes it.
+fn js(s: str) -> str { std.json.Value.Str { value: s.clone() }.encode() }
+/// A number with three decimals at most, and none that say nothing.
+fn num(x: f64) -> str { let s = fixed(x, 3); while s.ends_with("0") { s = cut(s, 0, s.len() - 1) }; if s.ends_with(".") { s = cut(s, 0, s.len() - 1) }; if s == "-0" { "0" } else { s } }
+
+/// JSON for people: what fits in a line stays in one, the rest opens up.
+pub fn tidy(v: std.json.Value, deep: u64) -> str {
+    let flat = one_line(v)
+    if deep > 0 && letters_of(flat) + deep * 2 <= 150 { return flat }
+    let pad = ""
+    for _ in 0..deep + 1 { pad.push("  ") }
+    let back = cut(pad, 2, pad.len())
+    match v {
+        .List { items } => { if items.len() == 0 { return "[]" }; let s = "[\n"; for i in 0..items.len() { s.push(pad); s.push(tidy(items[i], deep + 1)); s.push(if i + 1 < items.len() { ",\n" } else { "\n" }) }; s.push(back); s.push("]"); s },
+        .Object { keys, values } => {
+            if keys.len() == 0 { return "{}" }
+            let s = "{\n"
+            let line = ""
+            // Short fields share a line; a long one gets its own.
+            for i in 0..keys.len() {
+                let one = one_line(values[i])
+                let end = if i + 1 < keys.len() { "," } else { "" }
+                if letters_of(one) + deep * 2 + 20 > 150 {
+                    if line.len() > 0 { s.push("$pad$line\n"); line = "" }
+                    s.push("$pad${js(keys[i])}: ${tidy(values[i], deep + 1)}$end\n")
+                } else {
+                    let q = "${js(keys[i])}: $one$end"
+                    if line.len() > 0 && (deep == 0 || letters_of(line) + letters_of(q) + deep * 2 > 140) { s.push("$pad$line\n"); line = "" }
+                    if line.len() > 0 { line.push(" ") }
+                    line.push(q)
+                }
+            }
+            if line.len() > 0 { s.push("$pad$line\n") }
+            s.push(back); s.push("}"); s
+        },
+        _ => flat,
+    }
+}
+fn one_line(v: std.json.Value) -> str {
+    match v {
+        .List { items } => { let s = "["; for i in 0..items.len() { if i > 0 { s.push(", ") }; s.push(one_line(items[i])) }; s.push("]"); s },
+        .Object { keys, values } => { let s = "{"; for i in 0..keys.len() { if i > 0 { s.push(", ") }; s.push(js(keys[i])); s.push(": "); s.push(one_line(values[i])) }; s.push("}"); s },
+        _ => v.encode(),
+    }
+}
+
+/// Writes the scene file of a brief that `settle` found nothing wrong with.
+pub fn Brief.scene(b: Brief) -> str fails { Broken } {
+    let raw = match b.style {
+        "liquid" => b.liquid()?,
+        "signal" => b.signal()?,
+        "editorial" => b.editorial()?,
+        "kinetic" => b.kinetic()?,
+        "" => fail Broken { why: "no style chosen. Choose one of ${quoted(STYLES)}, like \"--style liquid\"" },
+        other => fail Broken { why: "unknown style \"$other\".${guess(other, STYLES)} Styles: ${quoted(STYLES)}" },
+    }
+    let v = try { std.json.Value.parse(raw)? } catch { std.json.Bad { at, .. } => fail Broken { why: "the style \"${b.style}\" wrote a file that is not JSON, at byte $at. Please report it with your brief" } }
+    let made = "Made with: arteria new --style ${b.style}."
+    let note = match v.get_view("note") { .Some(q) => match q.as_str() { .Some(s) => s, .None => "" }, .None => "" }
+    if !note.starts_with(made) { fail Broken { why: "the style \"${b.style}\" wrote a scene without its \"$made\" note. Please report it with your brief" } }
+    let s = tidy(v, 0)
+    s.push("\n")
+    s
+}

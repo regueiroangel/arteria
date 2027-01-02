@@ -1,0 +1,195 @@
+namespace arteria
+
+// What a style is made of: a name, a line, some points, some figures and a link. Read from a small JSON file or from the command line, and checked, so that nothing a style draws can fall out of the frame.
+
+pub struct Point { text: str, icon: str }
+pub struct Figure { value: str, label: str }
+pub struct Brief { style: str, name: str, line: str, points: Vec<Point>, figures: Vec<Figure>, link: str, color: str, aspect: str }
+pub fn Brief.new() -> Brief { Brief { style: "", name: "", line: "", points: [], figures: [], link: "", color: "", aspect: "16:9" } }
+
+pub const ASPECTS: [str; 3] = ["16:9", "9:16", "1:1"]
+
+/// The even width and height of a brief's frame.
+pub fn Brief.size(b: Brief) -> (u64, u64) {
+    match b.aspect { "9:16" => (1080, 1920), "1:1" => (1080, 1080), _ => (1920, 1080) }
+}
+
+/// How many letters fit in each part, and how many points and figures a style shows.
+const MOST_NAME: u64 = 32
+const MOST_LINE: u64 = 80
+const MOST_POINT: u64 = 64
+const MOST_VALUE: u64 = 10
+const MOST_LABEL: u64 = 28
+const MOST_LINK: u64 = 48
+const MOST_POINTS: u64 = 4
+const MOST_FIGURES: u64 = 3
+
+/// A shape for a point, drawn in a square of 100. `wide` is its width for a height of 1, `words` how the words begin that call for it, in English and Spanish.
+struct Icon { name: str, wide: f64, words: str, d: str }
+const ICONS: [Icon; 28] = [
+    Icon { name: "bolt", wide: 0.796, words: "fast quick speed second instant lightning millisecond veloz rápid rapid segundo instan", d: "M62 1L12 58H42L30 99L90 40H58L72 1Z" },
+    Icon { name: "heart", wide: 1.070, words: "love free open community care gratis libre abiert comunidad amor", d: "M50 92C20 70 4 52 4 32C4 16 16 6 29 6C38 6 46 11 50 19C54 11 62 6 71 6C84 6 96 16 96 32C96 52 80 70 50 92Z" },
+    Icon { name: "star", wide: 1.043, words: "best quality favorite favourite award beautiful mejor calidad bonit", d: "M50 3L64 35L98 38L72 61L80 95L50 77L20 95L28 61L2 38L36 35Z" },
+    Icon { name: "check", wide: 1.197, words: "test check valid correct done simple easy prueba verific fácil", d: "M8 54L24 38L41 55L77 16L93 32L41 87Z" },
+    Icon { name: "play", wide: 0.777, words: "video play film watch vídeo pelícu mira", d: "M20 12C20 5 27 2 33 5L88 43C93 47 93 53 88 57L33 95C27 98 20 95 20 88Z" },
+    Icon { name: "lock", wide: 0.800, words: "encrypt private privat secur password secret cifra segur contraseña", d: "M14 46H22V34A28 28 0 0 1 78 34V46H86V96H14ZM38 46H62V34A12 12 0 0 0 38 34Z" },
+    Icon { name: "shield", wide: 0.842, words: "protect safe guard trust shield prote confia compliance audit", d: "M50 3L90 17V48C90 72 74 89 50 98C26 89 10 72 10 48V17Z" },
+    Icon { name: "cloud", wide: 1.443, words: "cloud server deploy host online offline nube servidor desplieg", d: "M26 84A22 22 0 0 1 20 41A30 30 0 0 1 77 36A24 24 0 0 1 76 84Z" },
+    Icon { name: "search", wide: 1.000, words: "search find look discover query busca encuentra explor", d: "M4 42A38 38 0 1 1 80 42A38 38 0 1 1 4 42ZM21 42A21 21 0 1 0 63 42A21 21 0 1 0 21 42ZM64 76L76 64L98 86L86 98Z" },
+    Icon { name: "clock", wide: 1.000, words: "time hour schedule day week minute tiempo hora horario agenda minuto", d: "M3 50A47 47 0 1 1 97 50A47 47 0 1 1 3 50ZM43 20V54L66 77L76 67L57 49V20Z" },
+    Icon { name: "chat", wide: 1.057, words: "chat message talk ask answer reply support mensaje habla pregunta respond conversa", d: "M20 8H80A16 16 0 0 1 96 24V56A16 16 0 0 1 80 72H52L28 95V72H20A16 16 0 0 1 4 56V24A16 16 0 0 1 20 8Z" },
+    Icon { name: "code", wide: 1.333, words: "code json api sdk library script código codigo typescript rust python html", d: "M34 14L46 26L24 50L46 74L34 86L2 50ZM66 14L98 50L66 86L54 74L76 50L54 26Z" },
+    Icon { name: "up", wide: 0.957, words: "grow scale up more upload crece sube aumenta escala", d: "M50 4L94 48L78 64L62 48V96H38V48L22 64L6 48Z" },
+    Icon { name: "box", wide: 1.081, words: "package archive store ship paquete product producto", d: "M10 20H90V44H10ZM16 52H84V94H16Z" },
+    Icon { name: "file", wide: 0.702, words: "file document pdf note report fichero archivo documento informe page", d: "M18 3H60L84 27V97H18Z" },
+    Icon { name: "chart", wide: 0.978, words: "chart metric data analytic measure number dato métric gráfic", d: "M6 58H30V96H6ZM38 34H62V96H38ZM70 6H94V96H70Z" },
+    Icon { name: "plus", wide: 1.000, words: "add extend plugin combine integrat añad amplia", d: "M36 4H64V36H96V64H64V96H36V64H4V36H36Z" },
+    Icon { name: "drop", wide: 0.750, words: "water liquid fluid agua design color", d: "M50 2C66 28 86 46 86 64A36 34 0 0 1 14 64C14 46 34 28 50 2Z" },
+    Icon { name: "spark", wide: 1.000, words: "ai ia magic smart generat automat intelig agent", d: "M50 0C56 28 72 44 100 50C72 56 56 72 50 100C44 72 28 56 0 50C28 44 44 28 50 0Z" },
+    Icon { name: "person", wide: 0.903, words: "user people person usuari gente equipo team human", d: "M27 26A23 23 0 1 1 73 26A23 23 0 1 1 27 26ZM8 96C8 70 26 56 50 56C74 56 92 70 92 96Z" },
+    Icon { name: "globe", wide: 1.000, words: "world language global web country mundo idioma internet anywhere browser", d: "M2 50A48 48 0 1 1 98 50A48 48 0 1 1 2 50ZM44 12V44H16C18 28 28 16 44 12ZM56 12C72 16 82 28 84 44H56ZM16 56H44V88C28 84 18 72 16 56ZM56 56H84C82 72 72 84 56 88Z" },
+    Icon { name: "key", wide: 1.846, words: "key access login token clave acceso account cuenta", d: "M2 50A26 26 0 1 1 54 50A26 26 0 1 1 2 50ZM18 50A10 10 0 1 0 38 50A10 10 0 1 0 18 50ZM50 41H98V74H82V59H70V70H56V59H50Z" },
+    Icon { name: "note", wide: 0.823, words: "music sound audio song música sonido canción", d: "M34 10L92 2V72A17 14 0 1 1 78 59V24L48 29V82A17 14 0 1 1 34 69Z" },
+    Icon { name: "leaf", wide: 0.936, words: "green energy light small nature verde liger pequeñ", d: "M94 6C96 58 76 92 34 88L18 98L8 88L18 74C4 34 40 8 94 6Z" },
+    Icon { name: "link", wide: 2.091, words: "link connect sync share enlac conecta sincron compart", d: "M4 50A22 22 0 0 1 26 28H46V42H28A8 8 0 0 0 28 58H46V72H26A22 22 0 0 1 4 50ZM96 50A22 22 0 0 0 74 28H54V42H72A8 8 0 0 1 72 58H54V72H74A22 22 0 0 0 96 50ZM32 44H68V56H32Z" },
+    Icon { name: "terminal", wide: 1.167, words: "command terminal cli shell install comando instala binary binario", d: "M8 14H92V86H8ZM22 30V42L36 51L22 60V72L50 51ZM52 62V72H78V62Z" },
+    Icon { name: "target", wide: 1.000, words: "goal precise exact focus objetivo precis", d: "M3 50A47 47 0 1 1 97 50A47 47 0 1 1 3 50ZM20 50A30 30 0 1 0 80 50A30 30 0 1 0 20 50ZM35 50A15 15 0 1 1 65 50A15 15 0 1 1 35 50Z" },
+    Icon { name: "undo", wide: 1.011, words: "restore undo revert back recover rollback restaur deshac recuper volver", d: "M4 36L36 6V24H58A35 35 0 0 1 58 94H22V74H58A15 15 0 0 0 58 44H36V64Z" },
+]
+
+pub fn icon_names() -> Vec<str> { let v: Vec<str> = []; for i in ICONS { v.push(i.name.clone()) }; v }
+fn icon_called(name: str) -> Option<u64> { for i in 0..ICONS.len { if ICONS[i].name == name { return .Some(i) } }; .None }
+
+/// Reads a brief from JSON. Everything that is wrong with its form comes at once.
+pub fn read_brief(text: str) -> Brief fails { Wrong } {
+    let v = try { std.json.Value.parse(text)? } catch { std.json.Bad { at, field, expected, found } => { let b = std.json.Bad { at, field, expected, found }; let raw = std.bytes.of_str(text); fail Wrong { list: ["not valid JSON: ${b.format_in(raw.view_of())}"] } } }
+    let bad: Vec<str> = []
+    let b = Brief.new()
+    let .Object { keys, .. } = v else { fail Wrong { list: ["expected an object like {\"name\": \"Tidepool\", \"line\": \"Backups that explain themselves\"}"] } }
+    strays(keys, "", ["style", "name", "line", "points", "figures", "link", "color", "aspect", "note"], mut bad)
+    b.style = said_in(v, "style", "", mut bad).trim()
+    b.name = said_in(v, "name", "", mut bad)
+    b.line = said_in(v, "line", "", mut bad)
+    b.link = said_in(v, "link", "", mut bad)
+    b.color = said_in(v, "color", "", mut bad).trim()
+    b.aspect = said_in(v, "aspect", "", mut bad).trim()
+    if v.get_view("points") is .Some(l) { if l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(p) {
+        if p.as_str() is .Some(s) { b.points.push(point_from(s)) } else if p is .Object { keys, .. } {
+            strays(keys, "points[$i].", ["text", "icon", "note"], mut bad)
+            let q = p.to_owned()
+            b.points.push(Point { text: said_in(q, "text", "points[$i].", mut bad), icon: said_in(q, "icon", "points[$i].", mut bad) })
+        } else { bad.push("points[$i]: expected a sentence, or {\"text\": \"Restores in seconds\", \"icon\": \"bolt\"}, got ${shown(p)}") }
+    } } } else { bad.push("points: expected a list of sentences, got ${shown(l)}") } }
+    if v.get_view("figures") is .Some(l) { if l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(p) {
+        if p.as_str() is .Some(s) { match figure_from(s) { .Some(f) => b.figures.push(move f), .None => bad.push("figures[$i]: expected \"4.2x=smaller\" or {\"value\": \"4.2x\", \"label\": \"smaller\"}, got \"$s\"") } } else if p is .Object { keys, .. } {
+            strays(keys, "figures[$i].", ["value", "label", "note"], mut bad)
+            let q = p.to_owned()
+            let figure = Figure { value: "", label: said_in(q, "label", "figures[$i].", mut bad) }
+            figure.value = match q.get_view("value") { .Some(x) => match x.as_f64() { .Some(n) => short(n), .None => said_in(q, "value", "figures[$i].", mut bad) }, .None => "" }
+            b.figures.push(move figure)
+        } else { bad.push("figures[$i]: expected {\"value\": \"4.2x\", \"label\": \"smaller\"}, got ${shown(p)}") }
+    } } } else { bad.push("figures: expected a list like [{\"value\": \"4.2x\", \"label\": \"smaller\"}], got ${shown(l)}") } }
+    if bad.len() > 0 { fail Wrong { list: move bad } }
+    b
+}
+fn strays(keys: buf<str>, path: str, known: [str], mut bad: Vec<str>) { for i in 0..keys.len() { if !named(known, keys[i]) && !keys[i].starts_with("//") { bad.push("$path${keys[i]}: unknown field.${guess(keys[i], known)} Fields here: ${quoted(known)}") } } }
+fn said_in(v: std.json.Value, key: str, path: str, mut bad: Vec<str>) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    match x.as_str() { .Some(s) => tidied(s), .None => { bad.push("$path$key: expected a text, got ${shown(x)}"); "" } }
+}
+
+/// Without spaces at its ends, or more than one between words, or line breaks.
+pub fn tidied(s: str) -> str { let out = ""; for w in s.replace("\r", " ").replace("\n", " ").replace("\t", " ").split(" ") { if w.len() > 0 { if out.len() > 0 { out.push(" ") }; out.push(w) } }; out }
+
+/// "bolt: Restores in seconds" asks for a shape by name; without one the words choose it.
+pub fn point_from(s: str) -> Point {
+    let q = tidied(s)
+    if place(q, ":") is .Some(i) { let a = cut(q, 0, i); if icon_called(a) is .Some(_) { return Point { text: tidied(cut(q, i + 1, q.len())), icon: a } } }
+    Point { text: q, icon: "" }
+}
+/// "4.2x=smaller"
+pub fn figure_from(s: str) -> Option<Figure> { let .Some(i) = place(s, "=") else { return .None }; .Some(Figure { value: tidied(cut(s, 0, i)), label: tidied(cut(s, i + 1, s.len())) }) }
+
+fn cut(s: str, a: u64, b: u64) -> str { s[a..b].clone() }
+fn place(s: str, what: str) -> Option<u64> { try { .Some(s.find(what)?) } catch { _ => .None } }
+/// In small letters, also those with an accent.
+fn small(s: str) -> str { let out = ""; for u in code_points(s) { out.push_scalar(if (u >= 65 && u <= 90) || (u >= 0xC0 && u <= 0xDE && u != 0xD7) { u + 32 } else { u }) }; out }
+fn letters_of(s: str) -> u64 { code_points(s).len() }
+
+/// What keeps a brief from becoming a good video, field by field. Also chooses shapes for the points that name none.
+pub fn Brief.settle(mut b: Brief) -> Vec<str> {
+    let bad: Vec<str> = []
+    b.style = b.style.trim()
+    b.color = b.color.trim()
+    b.aspect = b.aspect.trim()
+    if b.style.len() == 0 { b.style = STYLES[0].clone() }
+    if !named(STYLES, b.style) { bad.push("style: expected one of ${quoted(STYLES)}, got \"${b.style}\".${guess(b.style, STYLES)}") }
+    if b.aspect.len() == 0 { b.aspect = "16:9".clone() }
+    if !named(ASPECTS, b.aspect) { bad.push("aspect: expected one of ${quoted(ASPECTS)}, got \"${b.aspect}\".${guess(b.aspect, ASPECTS)}") }
+    if b.name.len() == 0 { bad.push("name: missing: the name of what the video is about") }
+    let long = too_long(b.name, "name", MOST_NAME); if long.len() > 0 { bad.push(move long) }
+    let long = too_long(b.line, "line", MOST_LINE); if long.len() > 0 { bad.push(move long) }
+    let long = too_long(b.link, "link", MOST_LINK); if long.len() > 0 { bad.push(move long) }
+    if b.color.len() > 0 && color(b.color) is .None { bad.push("color: expected a colour like \"#2b4bff\", got \"${b.color}\"") }
+    if b.points.len() > MOST_POINTS { bad.push("points: there are ${b.points.len()}, and at most $MOST_POINTS fit: keep the ones a stranger would remember") }
+    if b.figures.len() > MOST_FIGURES { bad.push("figures: there are ${b.figures.len()}, and at most $MOST_FIGURES fit") }
+    for i in 0..b.points.len() {
+        if b.points[i].text.len() == 0 { bad.push("points[$i].text: missing") }
+        let long = too_long(b.points[i].text, "points[$i].text", MOST_POINT); if long.len() > 0 { bad.push(move long) }
+        if b.points[i].icon.len() > 0 && icon_called(b.points[i].icon) is .None { let names = icon_names(); bad.push("points[$i].icon: expected one of ${quoted(names.view_of())}, got \"${b.points[i].icon}\".${guess(b.points[i].icon, names.view_of())}") }
+    }
+    for i in 0..b.figures.len() {
+        if b.figures[i].value.len() == 0 { bad.push("figures[$i].value: missing") }
+        let long = too_long(b.figures[i].value, "figures[$i].value", MOST_VALUE); if long.len() > 0 { bad.push(move long) }
+        let long = too_long(b.figures[i].label, "figures[$i].label", MOST_LABEL); if long.len() > 0 { bad.push(move long) }
+    }
+    if bad.len() > 0 { return bad }
+    for i in 0..b.points.len() { if b.points[i].icon.len() == 0 { b.points[i].icon = b.icon_for(i) } }
+    bad
+}
+fn too_long(s: str, path: str, most: u64) -> str { let n = letters_of(s); if n > most { "$path: $n letters, and at most $most fit: shorten \"$s\"" } else { "" } }
+
+/// The shape whose words come first in a point, and that no other point has.
+fn Brief.icon_for(b: Brief, i: u64) -> str {
+    let words: Vec<str> = []
+    let clean = small(b.points[i].text)
+    for p in [",", ".", ":", ";", "!", "?", "(", ")", "-", "/", "'", "\""] { clean = clean.replace(p, " ") }
+    for w in clean.split(" ") { if w.len() > 0 { words.push(w.clone()) } }
+    for w in words { for k in ICONS { if b.has_icon(k.name) { continue }; for s in k.words.split(" ") { if w == s || (s.len() > 3 && w.starts_with(s)) { return k.name.clone() } } } }
+    for s in ["spark", "star", "check", "heart", "bolt"] { if !b.has_icon(s) { return s.clone() } }
+    "spark"
+}
+fn Brief.has_icon(b: Brief, name: str) -> bool { for p in b.points { if p.icon == name { return true } }; false }
+
+/// A figure taken apart, so that it can count up: what stands before the number, the number, what comes after. `counts` is false for what is no single number, such as "24/7".
+struct Count { before: str, n: f64, after: str, decimals: u64, comma: bool, counts: bool }
+fn Figure.count(f: Figure) -> Count {
+    let none = Count { before: f.value.clone(), n: 0.0, after: "", decimals: 0, comma: false, counts: false }
+    let s = f.value.clone()
+    let a: u64 = 0
+    while a < s.len() && !(s.byte(a) >= 48 && s.byte(a) < 58) { a += 1 }
+    if a == s.len() || (a > 0 && s.byte(a - 1) == 45) { return none }
+    let e = a
+    while e < s.len() && ((s.byte(e) >= 48 && s.byte(e) < 58) || ((s.byte(e) == 44 || s.byte(e) == 46) && e + 1 < s.len() && s.byte(e + 1) >= 48 && s.byte(e + 1) < 58)) { e += 1 }
+    for i in e..s.len() { if s.byte(i) >= 48 && s.byte(i) < 58 { return none } }
+    let num = cut(s, a, e)
+    let whole = num.clone()
+    let decimals: u64 = 0
+    if place(num, ".") is .Some(i) { whole = cut(num, 0, i); decimals = num.len() - i - 1; if cut(num, i + 1, num.len()).contains(".") || cut(num, i + 1, num.len()).contains(",") { return none } }
+    let comma = whole.contains(",")
+    // Commas have to part it in threes, or it is something else.
+    if comma { let parts = whole.split(","); let first = true; for p in parts { if (!first && p.len() != 3) || p.len() == 0 || p.len() > 3 { return none }; first = false } }
+    if num.len() > 1 && num.byte(0) == 48 && num.byte(1) != 46 { return none }
+    let n = try { number(num.replace(",", ""), "value")? } catch { _ => { return none } }
+    if n == 0.0 || decimals > 3 || s.contains("{") { return none }
+    Count { before: cut(s, 0, a), n, after: cut(s, e, s.len()), decimals, comma, counts: true }
+}
+
+/// How many letters and marks a figure needs when it is shown at its final value.
+fn Figure.shown(f: Figure) -> f64 {
+    let q = f.count()
+    if !q.counts { return std.f64.max(1.0, letters_of(f.value).to_f64()) }
+    let n = fixed(q.n, q.decimals)
+    let commas = if q.comma { (n.len() - 1) / 3 } else { 0 }
+    std.f64.max(1.0, (letters_of(q.before) + letters_of(q.after) + n.len() + commas).to_f64())
+}

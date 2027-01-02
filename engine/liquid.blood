@@ -1,0 +1,328 @@
+namespace arteria
+
+// The style "liquid": a light page and one glossy drop. It is the name, it becomes a shape for each point, it fills a glass for each figure, and it is the name again.
+
+
+/// The light on a wet surface. `high(p, q)` is how high it stands and `edge(p, q)` how far inside it a place is; both come before. `milk` is the pale one.
+fn wet(c: Tint, milk: bool, shadow: bool) -> str {
+    let white = Tint { r: 1.0, g: 1.0, b: 1.0 }
+    let top = if milk { Tint { r: 0.99, g: 0.985, b: 0.975 } } else { c.to(white, 0.05) }
+    let low = if milk { Tint { r: 0.82, g: 0.81, b: 0.82 }.to(c, 0.26) } else { c.pow(1.10, 0.93) }
+    let dark = if milk { c.pow(1.0, 0.45) } else { c.pow(1.0, 0.36) }
+    let own = if milk { white } else { c }
+    let dim: f64 = if milk { 0.75 } else { 0.66 }
+    let s = """
+    "in_ = edge(x, y); h = high(x, y); nx = h - high(x + 3, y); ny = h - high(x, y + 3); l = 1 / length(nx, ny, 3); nx *= l; ny *= l; nz = 3 * l",
+    "ry = 2 * nz * ny; rz = 2 * nz * nz - 1; up = atan(0 - ry, rz); aside = atan(2 * nz * nx, rz)",
+    "lamp = smooth(0.46, 0.56, up) * smooth(1.8, 1.62, up) * smooth(0.74, 0.64, abs(2 * nz * nx + 0.12))",
+    "strip = smooth(1.06, 1.14, aside) * smooth(1.52, 1.44, aside) * smooth(0.72, 0.5, abs(ry + 0.05))",
+    "paper = smooth(0.7, 1.8, atan(max(ry, 0), rz)) * smooth(0, 0.6, ry) * 0.6; shine = lamp * 0.95 + strip * 0.6 + 0.12 * pow(1 - nz, 4)",
+    "deep = 1 - exp(0 - h / 60); lit = ${num(dim)} + ${num(1.0 - dim)} * sat(0.35 * nz - 0.75 * ny - 0.35 * nx)",
+    "r = mix(${num(top.r)}, ${num(low.r)}, deep) * lit + shine * ${num(0.9 + 0.1 * own.r)} + paper * ${num(0.1 + 0.5 * own.r)}",
+    "g = mix(${num(top.g)}, ${num(low.g)}, deep) * lit + shine * ${num(0.9 + 0.1 * own.g)} + paper * ${num(0.1 + 0.5 * own.g)}",
+    "b = mix(${num(top.b)}, ${num(low.b)}, deep) * lit + shine * ${num(0.9 + 0.1 * own.b)} + paper * ${num(0.1 + 0.5 * own.b)}",
+    """
+    if !shadow { s.push("\"a = sat(in_ * 0.8 + 0.5)\""); return s }
+    s.push("""
+    "inside = sat(in_ * 0.8 + 0.5); shade = 0.42 * max(exp(min(edge(x - 10, y - 24), 0) / 26) - 0.05, 0)",
+    "r = mix(${num(dark.r)}, r, inside); g = mix(${num(dark.g)}, g, inside); b = mix(${num(dark.b)}, b, inside)",
+    "a = max(inside, shade)"
+    """)
+    s
+}
+
+/// Drops that float over and under the name: `n` of them, `above` and `below` its middle by so much. Each is a ball, so the light on it needs no second look.
+fn beads(c: Tint, n: u64, above: f64, below: f64, y: str, more: str) -> str {
+    """
+    {"type": "pixels", "skip": 16, "check": false, "formula": [
+      "m = 0 - 999; far = m; nx = 0; ny = 0",
+      "for k in $n { s = bead * (14 + 34 * hash(k, 2)) + 0.01; u = x - fly * (w * 0.9 * ((k + 0.5) / $n - 0.5) + 80 * (hash(k, 1) - 0.5)) - 16 * sin(t + k); v = y - fly * (k % 2 < 1 ? ${num(0.0 - above)} - 60 * hash(k, 3) : ${num(below)} + 30 * hash(k, 3)) - 14 * cos(t * 1.3 + k * 2); d = s - length(u, v); nx = d > m ? u / s : nx; ny = d > m ? v / s : ny; m = max(m, d); far = max(far, s - length(u - 8, v - 20) - 60 * smooth(12, 2, s)) }",
+      ${ball_light(c)}
+    ], "animate": {"y": $y, $more}}
+    """
+}
+/// Drops thrown out of the middle of a shape while it forms, over in a second.
+fn thrown(c: Tint, seed: u64, start: str, x: str, y: str, out: str) -> str {
+    """
+    {"type": "pixels", "skip": 16, "w": 1240, "h": 1240, "x": $x, "y": $y, "start": $start, "check": false, "formula": [
+      "m = 0 - 999; far = m; nx = 0; ny = 0",
+      "for k in 9 { o = k / 9 * tau + 0.7 * hash(k, $seed); s = 38 * (0.35 + 0.65 * hash(k, ${seed + 6})) * sat(4 * out) * sat(1.25 * (1 - out)) + 0.01; u = x - 560 * out * cos(o); v = y - 520 * out * sin(o) - 90 * out * out; d = s - length(u, v); nx = d > m ? u / s : nx; ny = d > m ? v / s : ny; m = max(m, d); far = max(far, s - length(u - 8, v - 20) - 60 * smooth(12, 2, s)) }",
+      ${ball_light(c)}
+    ], "animate": {"out": $out}}
+    """
+}
+/// The light on a ball: `nx`, `ny` say where on it, `m` how far inside.
+fn ball_light(c: Tint) -> str {
+    let low = c.pow(1.10, 0.80)
+    """
+    "q = nx * nx + ny * ny; nz = sqrt(max(1 - q, 0.0001)); up = atan(0 - 2 * nz * ny, 2 * nz * nz - 1); rx = 2 * nz * nx",
+    "lamp = smooth(0.46, 0.56, up) * smooth(1.8, 1.62, up) * smooth(0.74, 0.64, abs(rx + 0.12)); rim = pow(1 - nz, 3)",
+    "lit = 0.62 + 0.38 * sat(0.35 * nz - 0.75 * ny - 0.35 * nx); shine = lamp * 0.95 + 0.25 * rim",
+    "r = ${num(low.r)} * lit + shine + ${num(c.r * 0.5)} * rim; g = ${num(low.g)} * lit + shine + ${num(c.g * 0.5)} * rim; b = ${num(low.b)} * lit + shine + ${num(c.b * 0.5)} * rim",
+    "inside = sat(m * 0.9 + 0.5); shade = 0.36 * max(exp(min(far, 0) / 20) - 0.05, 0); r *= inside; g *= inside; b = mix(${num(c.b * 0.2)}, b, inside); a = max(inside, shade)"
+    """
+}
+
+fn Brief.liquid(b: Brief) -> str fails { Broken } {
+    let ruler = Ruler.new(b)?
+    let (fw, fh) = b.size()
+    let w = fw.to_f64()
+    let h = fh.to_f64()
+    let cx = w / 2.0
+    let cy = h / 2.0
+    let wide = w > h
+    let tall = h > w
+    let least = std.f64.min(w, h)
+    let c = tint(if b.color.len() > 0 { b.color } else { "#2b4bff" })
+    let white = Tint { r: 1.0, g: 1.0, b: 1.0 }
+    // A colour as light as the page, or as dark as the ink, would not be seen on them.
+    while c.luma() > 0.78 { c = c.pow(1.0, 0.94) }
+    if c.luma() < 0.06 { c = c.to(white, 0.09) }
+    let page = Tint { r: 0.965, g: 0.957, b: 0.945 }.to(c, 0.045)
+    let ink = Tint { r: 0.05, g: 0.045, b: 0.055 }.to(c, 0.05)
+    let on = if c.luma() > 0.56 { "ink" } else { "#ffffff" }
+    let has_line = b.line.len() > 0
+    let has_link = b.link.len() > 0
+    let points = b.points.len()
+    let figures = b.figures.len()
+    let scenes: Vec<str> = []
+    // Nothing leaves before it can be read.
+    let opens = std.f64.max(3.6, 1.35 + reading(b.line))
+
+    // ---- the name, from so near that it is only shapes and light
+    let gap_line = 0.14 * least
+    let nm_high = if has_line { 0.46 * h } else { 0.56 * h }
+    let nm = ruler.name(b.name, 900.0, 0.86 * w, nm_high, 0.42 * least)
+    let line = ruler.fit(b.line, 700.0, 0.84 * w, 2, 0.10 * least)
+    let word = "{\"type\": \"text\", \"text\": ${js(nm.text)}, \"font\": \"flex\", \"weight\": 900, \"width\": ${num(nm.width)}, \"size\": ${num(nm.size)}, \"lineHeight\": 0.98, \"align\": \"center\"}"
+    let soft = num(std.f64.max(1.5, std.f64.min(4.0, nm.size / 100.0)))
+    let mid = 0.49 * h
+    let block = nm.h + (if has_line { gap_line + line.h } else { 0.0 })
+    let ny = mid - block / 2.0 + nm.h / 2.0
+    let ly = mid + block / 2.0 - line.h / 2.0
+    let near = std.f64.max(2.2, std.f64.min(5.0, 1330.0 / nm.size))
+    let out = opens - 0.5
+    let far = nm.h / 2.0 + 105.0
+    let under = if has_line { ly + line.h / 2.0 + 0.10 * least - ny } else { far + 20.0 }
+    let first_y = if wide { 0.426 * h } else { 0.44 * h }
+    let wobble = "\"wx = 2.5 * sin(y / 61 + t * 1.7) + 2 * sin((x + y) / 97 - t); wy = 2.5 * sin(x / 73 - t * 1.4) + 2 * sin((x - y) / 109 + t * 1.2)\""
+    let moves = "[[0, ${num(cy)}], [1.1, ${num(ny)}, \"out-expo\"], [${num(out)}, ${num(ny)}, \"hold\"], [${num(opens)}, ${num(first_y)}, \"in-out-cubic\"]]"
+    let sounds = "[{\"type\": \"drop\", \"at\": 0.95}, {\"type\": \"swish\", \"at\": ${num(out + 0.2)}}]"
+    scenes.push("""
+    {"id": "name", "duration": ${num(opens)}, "background": "light", "energy": 0.45, "sound": $sounds, "layers": [
+      ${beads(c, 10, far, under, moves, "\"fly\": [[0, 0.3], [1.4, 1, \"out-expo\"], [${num(out)}, 1.03, \"linear\"], [${num(out + 0.35)}, 0, \"in-cubic\"]], \"bead\": [[0, 0], [0.25, 0, \"hold\"], [0.9, 1, \"out-back\"], [${num(out)}, 1, \"hold\"], [${num(out + 0.4)}, 0, \"in-cubic\"]]")},
+      {"type": "pixels", "every": 2, "skip": 16, "shapeBlur": $soft, "shape": $word, "h": 1500, "check": false, "formula": [
+        $wobble,
+        "edge(p, q) = mix(R - length(p, q), shape((p + wx) / zoom, (q + wy) / zoom) * zoom, form)",
+        "high(p, q) { u = (p + wx) / zoom; v = (q + wy) / zoom; s = swell(u, v) * zoom; s += knock * 3 * sin(length(u, v) / 17 - t * 26) * sat(s / 26); return mix(0.92 * sqrt(max(R * R - p * p - q * q, 0)), s, form) }",
+        ${wet(c, false, true)}
+      ], "animate": {
+        "y": $moves,
+        "zoom": [[0, ${num(near)}], [1.1, 1, "out-expo"], [${num(out)}, 1.02, "linear"]],
+        "knock": [[0, 0.6], [0.5, 0.2], [1.05, 1, "out-cubic"], [1.9, 0, "in-out-sine"]],
+        "form": [[0, 1], [${num(out)}, 1, "hold"], [${num(out + 0.4)}, 0, "in-out-cubic"]],
+        "R": [[0, 150], [${num(out)}, 190], [${num(opens)}, 150, "out-back"]]}}
+      ${if has_line { ", {\"type\": \"text\", \"style\": \"line\", \"text\": ${js(b.line)}, \"size\": ${num(line.size)}, \"maxWidth\": ${num(line.wide)}, \"x\": ${num(cx)}, \"y\": ${num(ly)}, \"start\": 0.7, \"end\": ${num(out + 0.15)}, \"enter\": {\"type\": \"rise\", \"by\": \"word\", \"stagger\": 0.05, \"duration\": 0.45}, \"exit\": {\"type\": \"fade\", \"duration\": 0.2}}" } else { "" }}
+    ]}
+    """)
+
+    // ---- the points: the same drop goes from place to place, takes a shape, and lets go of it
+    let from: (f64, f64) = (cx, first_y)
+    if points > 0 {
+        let layers: Vec<str> = []
+        let sounds: Vec<str> = []
+        let energy: Vec<str> = []
+        let t0: f64 = 0.0
+        for i in 0..points {
+            let p = b.points[i]
+            let each = std.f64.max(2.6, 0.95 + reading(p.text))
+            let look = i % 3
+            let pale = look == 1 || (look == 2 && c.luma() < 0.24)
+            let last = i + 1 == points
+            let x: f64 = cx
+            let y: f64 = cy
+            let high: f64 = 690.0
+            if wide {
+                if look == 0 { x = 0.74 * w; y = 0.50 * h; high = 690.0 } else if look == 1 { x = 0.26 * w; y = 0.50 * h; high = 690.0 } else { x = cx; y = 0.36 * h; high = 540.0 }
+            } else {
+                x = cx
+                y = if tall { 0.31 * h } else { 0.32 * h }
+                high = std.f64.min(0.30 * w, 0.27 * h)
+            }
+            let k = ICONS[icon_called(p.icon) ?? 0]
+            let tall_icon = std.f64.min(high, high * 1.12 / k.wide)
+            if i > 0 { layers.push("{\"type\": \"rect\", \"x\": ${num(from.0)}, \"y\": ${num(from.1)}, \"w\": 4600, \"h\": 4600, \"radius\": 2300, \"fill\": \"${if look == 0 { "page" } else if look == 1 { "accent" } else { "ink" }}\", \"check\": false, \"start\": ${num(t0)}, \"animate\": {\"scale\": [[${num(t0)}, 0.04], [${num(t0 + 0.45)}, 1, \"in-out-cubic\"]]}}") }
+            let fall = if last { ", [${num(t0 + each - 0.1)}, ${num(y)}, \"hold\"], [${num(t0 + each + 0.25)}, ${num(h * 1.28)}, \"in-quad\"]" } else { "" }
+            let dark_drop = look == 1 && c.luma() > 0.56
+            let drop = if dark_drop { ink } else if pale { white } else { c }
+            let milk = pale && !dark_drop
+            layers.push(thrown(drop, i + 1, num(t0 + 0.42), num(x), num(y), "[[${num(t0 + 0.42)}, 0], [${num(t0 + 1.3)}, 1, \"out-cubic\"]]"))
+            let until = if last { "" } else { "\"end\": ${num(t0 + each)}, " }
+            layers.push("""
+            {"type": "pixels", "every": 2, "skip": 16, "shapeBlur": 5, "w": 1100, "h": 1100, "start": ${num(t0)}, $until"check": false,
+             "shape": {"type": "path", "d": ${js(k.d)}, "h": ${num(tall_icon)}, "fill": "#ffffff"}, "formula": [
+              "wx = 3 * sin(y / 67 + t * 1.8) + 2 * sin((x + y) / 97 - t); wy = 3 * sin(x / 79 - t * 1.5) + 2 * sin((x - y) / 109 + t * 1.2); co = cos(lean); si = sin(lean)",
+              "px(p, q) = (p * co + q * si) / grow + wx; py(p, q) = (q * co - p * si) / grow + wy",
+              "ball(p, q) = R - length(p / (1 + pull), q * (1 + pull))",
+              "edge(p, q) = mix(ball(p, q), shape(px(p, q), py(p, q)) * grow + 5, form)",
+              "high(p, q) { s = swell(px(p, q), py(p, q)) * grow; s += knock * 4 * sin(length(p, q) / 19 - t * 26) * sat(s / 26); b = max(ball(p, q), 0); return mix(0.92 * sqrt(b * (2 * R - b)), s, form) }",
+              ${wet(if milk { c } else { drop }, milk, true)}
+            ], "animate": {
+              "x": [[${num(t0)}, ${num(from.0)}], [${num(t0 + 0.5)}, ${num(x)}, "out-expo"]],
+              "y": [[${num(t0)}, ${num(from.1)}], [${num(t0 + 0.5)}, ${num(y)}, "out-cubic"]$fall],
+              "pull": [[${num(t0)}, 0], [${num(t0 + 0.1)}, 0.45, "out-quad"], [${num(t0 + 0.45)}, 0, "out-back"]],
+              "R": [[${num(t0)}, 150], [${num(t0 + 0.3)}, 170], [${num(t0 + each - 0.3)}, 190, "hold"], [${num(t0 + each)}, 150]],
+              "lean": [[${num(t0)}, -0.6], [${num(t0 + 0.9)}, -0.1, "out-cubic"], [${num(t0 + each)}, 0.12, "linear"]],
+              "grow": [[${num(t0)}, 0.9], [${num(t0 + 0.9)}, 1, "out-cubic"], [${num(t0 + each)}, 1.06, "linear"]],
+              "form": [[${num(t0)}, 0], [${num(t0 + 0.2)}, 0, "hold"], [${num(t0 + 0.7)}, 1, "out-back"], [${num(t0 + each - 0.32)}, 1, "hold"], [${num(t0 + each - 0.04)}, 0, "in-out-cubic"]],
+              "knock": [[${num(t0)}, 0], [${num(t0 + 0.4)}, 1], [${num(t0 + 1.4)}, 0, "in-out-sine"]]}}
+            """)
+            let q = if wide && look == 2 { ruler.fit(p.text, 800.0, 0.875 * w, 2, 136.0) } else if wide { ruler.fit(p.text, 800.0, 0.4375 * w, 2, 230.0) } else { ruler.fit(p.text, 800.0, 0.82 * w, 4, 116.0) }
+            if wide && look != 2 && q.size < 136.0 { q = ruler.fit(p.text, 800.0, 0.4375 * w, 5, 136.0) }
+            let place = ""
+            if wide && look == 0 { place = "\"x\": ${num(0.0625 * w)}, \"y\": ${num(cy)}, \"anchor\": \"left\", \"align\": \"left\"" } else if wide && look == 1 { place = "\"x\": ${num(0.505 * w)}, \"y\": ${num(cy)}, \"anchor\": \"left\", \"align\": \"left\"" } else if wide { place = "\"x\": ${num(cx)}, \"y\": ${num(0.824 * h)}, \"align\": \"center\"" } else { place = "\"x\": ${num(cx)}, \"y\": ${num(if tall { 0.63 * h } else { 0.66 * h })}, \"align\": \"center\"" }
+            layers.push("{\"type\": \"text\", \"style\": \"point\", \"text\": ${js(p.text)}, \"size\": ${num(q.size)}, \"maxWidth\": ${num(q.wide)}, $place, \"color\": \"${if look == 0 { "ink" } else if look == 1 { on } else { "#ffffff" }}\", \"start\": ${num(t0 + 0.3)}, \"end\": ${num(t0 + each)}}")
+            sounds.push("{\"type\": \"swish\", \"at\": ${num(t0 + 0.12)}}")
+            sounds.push("{\"type\": \"pop\", \"at\": ${num(t0 + 0.5)}, \"pitch\": ${[0u64, 3, 5, 8][i % 4]}}")
+            energy.push("[${num(t0)}, ${num(0.6 + 0.1 * look.to_f64())}]")
+            from = (x, y)
+            t0 += each
+        }
+        sounds.push("{\"type\": \"swish\", \"at\": ${num(t0 - 0.05)}}")
+        scenes.push("{\"id\": \"points\", \"duration\": ${num(t0)}, \"background\": \"light\", \"energy\": [${std.text.join(energy, ", ")}], \"sound\": [${std.text.join(sounds, ", ")}], \"layers\": [${std.text.join(layers, ",\n")}]}")
+    }
+
+    // ---- the figures: a glass for each, that fills while it counts
+    if figures > 0 {
+        let n = figures.to_f64()
+        let card_w = 0.0
+        let high = 0.0
+        let gap = 0.0
+        let first_x = 0.0
+        let first_y = 0.0
+        if tall {
+            card_w = if figures == 1 { 0.72 * w } else { 0.70 * w }
+            gap = 0.035 * h
+            high = if figures == 1 { 0.40 * h } else if figures == 2 { 0.28 * h } else { 0.21 * h }
+            first_x = cx
+            first_y = cy - ((n - 1.0) / 2.0) * (high + gap)
+        } else if wide {
+            gap = 56.0
+            card_w = if figures == 1 { 1400.0 } else if figures == 2 { 780.0 } else { std.f64.floor((1720.0 - gap * 2.0) / 3.0) }
+            high = 820.0
+            first_x = (w - n * card_w - gap * (n - 1.0)) / 2.0 + card_w / 2.0
+            first_y = cy
+        } else {
+            card_w = if figures == 1 { 0.72 * w } else { 0.70 * w }
+            gap = 0.03 * h
+            high = if figures == 1 { 0.36 * h } else if figures == 2 { 0.28 * h } else { (0.68 * h - gap * (n - 1.0)) / n }
+            first_x = cx
+            first_y = cy - ((n - 1.0) / 2.0) * (high + gap)
+        }
+        // All the numbers in one size, and all the labels.
+        let size = std.f64.min([340.0f64, 270.0, 230.0][figures - 1], std.f64.min(card_w * 0.42, high * 0.30))
+        let label_cap = if wide { high * 0.17 } else { std.f64.min(60.0, high * 0.15) }
+        let small_ = std.f64.min([110.0f64, 92.0, 76.0][figures - 1], std.f64.min(card_w * 0.17, label_cap))
+        for f in b.figures { size = std.f64.min(size, ruler.fit(f.value, 900.0, card_w - 120.0, 1, size).size); small_ = std.f64.min(small_, ruler.fit(f.label, 650.0, card_w - 76.0, 2, small_).size) }
+        let tallest = 0.0
+        for f in b.figures { if f.label.len() > 0 { tallest = std.f64.max(tallest, ruler.set(f.label, small_, 650.0, 100.0, card_w - 76.0, 1.1).h) } }
+        let nh = size * 0.7
+        let all = nh + (if tallest > 0.0 { 0.36 * size + 20.0 + tallest } else { 0.0 })
+        let layers: Vec<str> = []
+        for i in 0..figures {
+            let f = b.figures[i]
+            let q = f.count()
+            let x = if wide { first_x + i.to_f64() * (card_w + gap) } else { cx }
+            let y = if wide { cy } else { first_y + i.to_f64() * (high + gap) }
+            let t1 = 0.2 + 0.16 * i.to_f64()
+            let full = t1 + 1.0
+            let show = t1 + 0.42
+            let bubbles_y = y + high / 2.0 - 130.0
+            let inner = y + if wide { 0.04 * high } else { std.f64.min(0.16 * high, 33.0) }
+            layers.push("{\"type\": \"rect\", \"x\": ${num(x)}, \"y\": ${num(y)}, \"w\": ${num(card_w)}, \"h\": ${num(high)}, \"radius\": 110, \"fill\": \"glass\"}")
+            layers.push("""
+            {"type": "pixels", "every": 2, "x": ${num(x)}, "y": ${num(y)}, "w": ${num(card_w)}, "h": ${num(high)}, "start": ${num(t1)}, "check": false, "formula": [
+              "roof(p) = level + 26 * slosh * sin(p / 110 + t * 7) + 8 * sin(p / 53 - t * 4.4)",
+              "wall(p, q) = 92 - length(max(abs(p) - ${num(card_w / 2.0 - 110.0)}, 0), max(abs(q) - ${num(high / 2.0 - 110.0)}, 0))",
+              "edge(p, q) = min(wall(p, q), q - roof(p))",
+              "high(p, q) { d = clamp(edge(p, q), 0, 70); return 0.9 * sqrt(d * (140 - d)) + 3 * sin(p / 71 + t * 1.3) + 3 * sin(q / 83 - t) }",
+              ${wet(c, false, false)}
+            ], "animate": {"level": [[${num(t1)}, ${num(high / 2.0)}], [${num(full)}, ${num(std.f64.min(88.0, 0.22 * high) - high / 2.0)}, "in-out-cubic"], [3.6, ${num(std.f64.min(42.0, 0.11 * high) - high / 2.0)}, "linear"]], "slosh": [[${num(t1)}, 0.4], [${num(t1 + 0.5)}, 1], [${num(full + 1.2)}, 0.2, "out-cubic"]]}}
+            """)
+            layers.push("""
+            {"type": "pixels", "x": ${num(x)}, "y": ${num(bubbles_y)}, "w": ${num(card_w - 60.0)}, "h": 230, "skip": 8, "start": ${num(t1 + 0.45)}, "check": false, "enter": "fade", "formula": [
+              "m = 0 - 999; nx = 0; ny = 0",
+              "for k in 9 { life = fract(t * (0.35 + 0.25 * hash(k, ${i + 5})) + hash(k, ${i + 1})); s = (8 + 14 * hash(k, 3)) * smooth(1, 0.8, life) * smooth(0, 0.15, life) + 0.01; u = x - ${num(card_w - 130.0)} * (hash(k, ${i + 11}) - 0.5) - 10 * sin(t * 3 + k); v = y - 90 + 170 * life; d = s - length(u, v); nx = d > m ? u / s : nx; ny = d > m ? v / s : ny; m = max(m, d) }",
+              "q = nx * nx + ny * ny; spot = smooth(0.35, 0.15, length(nx + 0.35, ny + 0.4)); r = 1; g = 1; b = 1; a = sat(m * 0.9 + 0.5) * (0.12 + 0.55 * pow(q, 3) + 0.8 * spot)"
+            ]}
+            """)
+            let lines = if f.label.len() > 0 { ruler.set(f.label, small_, 650.0, 100.0, card_w - 76.0, 1.1) } else { Laid.none() }
+            let ty = inner - all / 2.0 + nh / 2.0
+            let said = if q.counts { "\"text\": ${js("${q.before}{value}${q.after}")}, \"decimals\": ${q.decimals}, ${if q.comma { "\"thousands\": \",\", " } else { "" }}\"animate\": {\"value\": [[${num(show)}, 0], [${num(full + 0.3)}, ${num(q.n)}, \"out-cubic\"]]}" } else { "\"text\": ${js(f.value)}" }
+            layers.push("{\"type\": \"text\", \"style\": \"figure\", $said, \"size\": ${num(size)}, \"x\": ${num(x)}, \"y\": ${num(ty)}, \"start\": ${num(show)}, \"enter\": {\"type\": \"pop\", \"duration\": 0.4}}")
+            if f.label.len() > 0 { layers.push("{\"type\": \"text\", \"style\": \"label\", \"text\": ${js(f.label)}, \"size\": ${num(small_)}, \"maxWidth\": ${num(card_w - 76.0)}, \"align\": \"center\", \"x\": ${num(x)}, \"y\": ${num(inner + all / 2.0 - tallest + lines.h / 2.0)}, \"start\": ${num(show + 0.2)}, \"enter\": {\"type\": \"up\", \"distance\": 30, \"duration\": 0.4}}") }
+        }
+        scenes.push("{\"id\": \"figures\", \"duration\": 3.6, \"background\": \"light\", \"energy\": 0.85, \"transition\": {\"type\": \"push-up\", \"duration\": 0.5}, \"layers\": [${std.text.join(layers, ",\n")}]}")
+    }
+
+    // ---- the drop falls, and is the name again
+    let end_need = std.f64.max(4.2, std.f64.max(if has_line { 1.0 + 0.4 + reading(b.line) } else { 0.0 }, if has_link { 1.7 + 0.4 + reading(b.link) } else { 0.0 }))
+    let end_secs = end_need
+    let nm_high_end = if has_line || has_link { std.f64.min(0.42 * h, 440.0) } else { std.f64.min(0.58 * h, 640.0) }
+    let nm = ruler.name(b.name, 900.0, 0.86 * w, nm_high_end, 0.40 * least)
+    let line = ruler.fit(b.line, 700.0, std.f64.min(1560.0, 0.84 * w), 2, 84.0)
+    let word = "{\"type\": \"text\", \"text\": ${js(nm.text)}, \"font\": \"flex\", \"weight\": 900, \"width\": ${num(nm.width)}, \"size\": ${num(nm.size)}, \"lineHeight\": 0.98, \"align\": \"center\"}"
+    let link = ruler.fit(b.link, 750.0, std.f64.min(1500.0, 0.82 * w), 1, 68.0)
+    let gap1 = 0.11 * least
+    let gap2 = 0.083 * least
+    let button_h = 0.12 * least
+    let block = nm.h + (if has_line { gap1 + line.h } else { 0.0 }) + (if has_link { gap2 + button_h } else { 0.0 })
+    let mid = 0.50 * h
+    let top = mid - block / 2.0
+    let ny = top + nm.h / 2.0
+    let ly = top + nm.h + gap1 + line.h / 2.0
+    let by = top + block - button_h / 2.0
+    let above = nm.h / 2.0 + 85.0
+    let button = """
+    {"type": "pixels", "every": 2, "x": ${num(cx)}, "y": ${num(by)}, "w": ${num(link.w + 420.0)}, "h": 420, "skip": 16, "start": 1.5, "check": false, "formula": [
+        "edge(p, q) = 65 * grow - length(max(abs(p) - ${num(link.w / 2.0 + 10.0)} * grow, 0), q * (1 + 0.12 * press))",
+        "high(p, q) { d = clamp(edge(p, q), 0, 32); return 0.8 * sqrt(d * (64 - d)) * (1 - 0.4 * press) }",
+        ${wet(c, false, true)}
+      ], "animate": {"grow": [[1.5, 0], [2, 1, "out-back"]], "press": [[1.5, 0], [2.08, 0, "hold"], [2.18, 1, "out-cubic"], [2.5, 0, "out-back"]]}},
+      {"type": "text", "style": "label", "text": ${js(b.link)}, "size": ${num(link.size)}, "x": ${num(cx)}, "y": ${num(by)}, "start": 1.7, "enter": {"type": "fade", "duration": 0.2}}
+    """
+    scenes.push("""
+    {"id": "end", "duration": ${num(end_secs)}, "background": "light", "energy": 1, "transition": {"type": "push-up", "duration": 0.45}, "sound": [{"type": "splash", "at": 0.52}${if has_link { ", {\"type\": \"click\", \"at\": 2.1}" } else { "" }}], "layers": [
+      ${beads(c, 9, above, above, "[[0, ${num(ny)}], [1, ${num(ny)}]]", "\"fly\": [[0, 0], [0.5, 0, \"hold\"], [1.3, 1, \"out-expo\"]], \"bead\": [[0, 0], [0.5, 0, \"hold\"], [0.55, 1]]")},
+      {"type": "pixels", "every": 2, "skip": 16, "shapeBlur": $soft, "shape": $word, "h": 1500, "check": false, "formula": [
+        $wobble,
+        "gone(p, q) = front - length(p * 0.8, q) + 24 * sin(p / 41 + q / 63) + 16 * sin(q / 29 - p / 90)",
+        "edge(p, q) = max(R - length(p, q), min(shape(p + wx, q + wy), gone(p, q)))",
+        "high(p, q) { s = swell(p + wx, q + wy) * pow(sat(gone(p, q) / 90), 0.6); s += knock * 3 * sin(length(p, q) / 17 - t * 26) * sat(s / 26); return max(0.92 * sqrt(max(R * R - p * p - q * q, 0)), s) }",
+        ${wet(c, false, true)}
+      ], "animate": {
+        "y": [[0, -220], [0.5, ${num(ny)}, "in-quad"]],
+        "R": [[0, 150], [0.5, 150, "hold"], [0.62, 0, "in-cubic"]],
+        "front": [[0, -60], [0.5, -60, "hold"], [1.1, 1000, "out-quad"]],
+        "knock": [[0, 0], [0.55, 1], [1.5, 0, "in-out-sine"], [2.1, 0, "hold"], [2.2, 0.7, "out-cubic"], [3, 0, "in-out-sine"]]}}
+      ${if has_line { ", {\"type\": \"text\", \"style\": \"line\", \"text\": ${js(b.line)}, \"size\": ${num(line.size)}, \"maxWidth\": ${num(line.wide)}, \"x\": ${num(cx)}, \"y\": ${num(ly)}, \"start\": 1, \"enter\": {\"type\": \"rise\", \"by\": \"word\", \"stagger\": 0.04, \"duration\": 0.4}}" } else { "" }}
+      ${if has_link { ", $button" } else { "" }}
+    ]}
+    """)
+
+    let light = page.to(white, 0.75)
+    let made = std.text.join(scenes, ",\n")
+    // The colour of the page is a gradient, and each scene writes it out: a name stands for one plain colour.
+    let bg = "\"background\": {\"type\": \"radial\", \"x\": 0.42, \"y\": ${num(if wide { 0.2 } else { 0.16 })}, \"r\": 0.95, \"stops\": [\"${light.hex()}\", \"page\", \"shade\"]}"
+    let made = made.replace("\"background\": \"light\"", bg)
+    """
+    {"note": "Made with: arteria new --style ${b.style}. An ordinary scene file: change anything.", "size": [${fw}, ${fh}], "fps": 60,
+     "colors": {"page": "${page.hex()}", "shade": "${page.to(c, 0.1).hex()}", "glass": "${page.to(c, 0.14).hex()}", "ink": "${ink.hex()}", "accent": "${c.hex()}"},
+     "styles": {
+       "line": {"font": "flex", "weight": 700, "color": "ink", "align": "center", "lineHeight": 1.1},
+       "point": {"font": "flex", "weight": 800, "lineHeight": 1.1, "enter": {"type": "rise", "by": "word", "stagger": 0.05, "duration": 0.45}, "exit": {"type": "fade", "duration": 0.18}},
+       "figure": {"font": "flex", "weight": 900, "color": "$on"},
+       "label": {"font": "flex", "weight": 700, "color": "$on", "lineHeight": 1.1}},
+     "background": "page", "sound": "warm", "scenes": [$made]}
+    """
+}

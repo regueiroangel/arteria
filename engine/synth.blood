@@ -1,0 +1,650 @@
+namespace arteria
+
+// Where every sound comes from: oscillators, filters, rooms and instruments. Nothing is sampled and nothing is read from a file, so the same scene always sounds the same.
+
+pub const RATE: u64 = 48000
+const FS: f64 = 48000.0
+const TAU: f64 = 6.283185307179586
+
+/// A piece of stereo sound.
+pub struct Wave { l: Vec<f32>, r: Vec<f32> }
+
+pub fn Wave.rest(n: u64) -> Wave { Wave { l: Vec.filled<f32>(n, 0.0), r: Vec.filled<f32>(n, 0.0) } }
+fn Wave.both(move x: Vec<f32>) -> Wave { let r = x.clone(); Wave { l: move x, r: move r } }
+fn long(secs: f64) -> u64 { std.f64.max(1.0, secs * FS).to_u64() }
+fn silence(secs: f64) -> Vec<f32> { Vec.filled<f32>(long(secs), 0.0) }
+
+/// How many times a second note `m` swings: 69 is the A of a tuning fork, 60 the C in the middle of a piano.
+pub fn hertz(m: f64) -> f64 { 440.0 * std.f64.pow(2.0, (m - 69.0) / 12.0) }
+/// Gently squashes what is too loud and adds warmth on the way.
+@inline(always)
+fn drive(x: f64, k: f64) -> f64 { let y = x * k; let q = if y > 3.0 { 1.0 } else if y < -3.0 { -1.0 } else { y * (27.0 + y * y) / (27.0 + 9.0 * y * y) }; q }
+
+/// Dice that always fall the same way.
+@derive(Copy)
+pub struct Dice { s: u64 }
+pub fn Dice.new(seed: u64) -> Dice { let d = Dice { s: seed * 2 + 0x2545F491 }; for _ in 0..8 { let _ = d.next() }; d }
+/// From 0 to 1.
+@overflow(wrap)
+@inline(always)
+pub fn Dice.next(mut d: Dice) -> f64 { let x = d.s; x ^= x << 13; x ^= x >> 7; x ^= x << 17; d.s = x; (x >> 11).to_f64() / 9007199254740992.0 }
+/// From -1 to 1.
+@inline(always)
+fn Dice.side(mut d: Dice) -> f64 { d.next() * 2.0 - 1.0 }
+
+fn hiss(secs: f64, mut d: Dice) -> Vec<f32> { let v = silence(secs); for i in 0..v.len() { v[i] = d.side().to_f32() }; v }
+
+// ---------------------------------------------------------------- filters
+
+@derive(Copy, Eq)
+enum Pass { Low, High, Band }
+
+/// A filter with two poles whose corner may move. Steady at any setting.
+@derive(Copy)
+struct Sieve { a: f64, b: f64, g: f64, k: f64, c1: f64, c2: f64, c3: f64 }
+fn Sieve.new() -> Sieve { Sieve { a: 0.0, b: 0.0, g: 0.0, k: 1.0, c1: 0.0, c2: 0.0, c3: 0.0 } }
+fn Sieve.tune(mut s: Sieve, cut: f64, q: f64) {
+    let f = std.f64.max(10.0, std.f64.min(21000.0, cut)) * std.f64.PI / FS
+    s.g = std.f64.sin(f) / std.f64.cos(f)
+    s.k = 1.0 / q
+    s.c1 = 1.0 / (1.0 + s.g * (s.g + s.k))
+    s.c2 = s.g * s.c1
+    s.c3 = s.g * s.c2
+}
+@inline(always)
+fn Sieve.step(mut s: Sieve, x: f64, p: Pass) -> f64 {
+    let v3 = x - s.b
+    let v1 = s.c1 * s.a + s.c2 * v3
+    let v2 = s.b + s.c2 * s.a + s.c3 * v3
+    s.a = 2.0 * v1 - s.a
+    s.b = 2.0 * v2 - s.b
+    match p { .Low => v2, .High => x - s.k * v1 - v2, .Band => s.k * v1 }
+}
+
+/// A line through (second, value): straight in octaves, so a filter opens evenly to the ear.
+fn glide(keys: [(f64, f64)], t: f64) -> f64 {
+    if t <= keys[0].0 { return keys[0].1 }
+    for i in 1..keys.len() { if t < keys[i].0 { let u = (t - keys[i - 1].0) / (keys[i].0 - keys[i - 1].0); return keys[i - 1].1 * std.f64.pow(keys[i].1 / keys[i - 1].1, u) } }
+    keys[keys.len() - 1].1
+}
+
+/// Runs a filter over a sound. Its corner follows `keys`; `steep` runs it twice.
+fn sift_ear(mut x: Vec<f32>, p: Pass, keys: [(f64, f64)], q: f64, steep: bool) {
+    let s = Sieve.new()
+    let z = Sieve.new()
+    for i in 0..x.len() {
+        if i % 32 == 0 && (i == 0 || keys.len() > 1) { let c = glide(keys, i.to_f64() / FS); s.tune(c, q); z.tune(c, if steep { 0.8 } else { 1.0 }) }
+        let y = s.step(x[i].to_f64(), p)
+        if steep { y = z.step(y, p) }
+        x[i] = y.to_f32()
+    }
+}
+fn Wave.sift(mut w: Wave, p: Pass, keys: [(f64, f64)], q: f64, steep: bool) { sift_ear(mut w.l, p, keys, q, steep); sift_ear(mut w.r, p, keys, q, steep) }
+
+/// Opens in `a` seconds, dies away `die` times a second and is shut `r` seconds before its end.
+fn fade_ear(mut x: Vec<f32>, a: f64, die: f64, r: f64) {
+    let n = x.len().to_f64() / FS
+    let g = 1.0
+    let k = std.f64.exp(0.0 - die / FS)
+    for i in 0..x.len() {
+        let t = i.to_f64() / FS
+        let e = g
+        if t < a { e *= t / a }
+        if n - t < r { let u = (n - t) / r; e *= u * u * (3.0 - 2.0 * u) }
+        x[i] *= e.to_f32()
+        g *= k
+    }
+}
+fn Wave.fade(mut w: Wave, a: f64, die: f64, r: f64) { fade_ear(mut w.l, a, die, r); fade_ear(mut w.r, a, die, r) }
+fn warm_up_ear(mut x: Vec<f32>, k: f64) { for i in 0..x.len() { x[i] = drive(x[i].to_f64(), k).to_f32() } }
+fn Wave.warm_up(mut w: Wave, k: f64) { warm_up_ear(mut w.l, k); warm_up_ear(mut w.r, k) }
+fn Wave.level(mut w: Wave, k: f64) { let q = k.to_f32(); for i in 0..w.l.len() { w.l[i] *= q; w.r[i] *= q } }
+fn turned_ear(x: Vec<f32>) -> Vec<f32> { let n = x.len(); let o = Vec.filled<f32>(n, 0.0); for i in 0..n { o[i] = x[n - 1 - i] }; o }
+/// Lifts what is above `from`, `k` times over.
+fn Wave.air(mut w: Wave, k: f64, from: f64) {
+    let (a, b) = (Sieve.new(), Sieve.new())
+    a.tune(from, 0.6); b.tune(from, 0.6)
+    for i in 0..w.l.len() { w.l[i] += (k * a.step(w.l[i].to_f64(), .High)).to_f32(); w.r[i] += (k * b.step(w.r[i].to_f64(), .High)).to_f32() }
+}
+/// The same sound backwards.
+fn Wave.turned(w: Wave) -> Wave { Wave { l: turned_ear(w.l), r: turned_ear(w.r) } }
+/// Adds `x`, `at` seconds in and `k` times as loud.
+fn lay_on_ear(mut out: Vec<f32>, x: Vec<f32>, at: f64, k: f64) { let from = (std.f64.max(0.0, at) * FS).to_u64(); let q = k.to_f32(); for i in 0..x.len() { if from + i < out.len() { out[from + i] += x[i] * q } } }
+fn Wave.lay_on(mut w: Wave, x: Vec<f32>, at: f64, k: f64, pan: f64) { lay_on_ear(mut w.l, x, at, k * std.f64.min(1.0, 1.0 - pan)); lay_on_ear(mut w.r, x, at, k * std.f64.min(1.0, 1.0 + pan)) }
+
+// ---------------------------------------------------------------- oscillators
+
+/// Adds a sawtooth that slides from `f0` to `f1`. The jump is rounded over two samples, which is what keeps it from sounding like a toy.
+fn saw(mut out: Vec<f32>, f0: f64, f1: f64, vol: f64, phase: f64) {
+    let n = out.len()
+    let dt = f0 / FS
+    let grow = if f0 == f1 { 1.0 } else { std.f64.pow(f1 / f0, 1.0 / n.to_f64()) }
+    let p = phase
+    for i in 0..n {
+        let y = 2.0 * p - 1.0
+        if p < dt { let u = p / dt; y -= u + u - u * u - 1.0 } else if p > 1.0 - dt { let u = (p - 1.0) / dt; y -= u * u + u + u + 1.0 }
+        out[i] += (y * vol).to_f32()
+        p += dt
+        if p >= 1.0 { p -= 1.0 }
+        dt *= grow
+    }
+}
+
+/// Adds a sine that dies away by itself.
+fn ring(mut out: Vec<f32>, f: f64, vol: f64, die: f64, phase: f64) {
+    let a = TAU * f / FS
+    let k = std.f64.exp(0.0 - die / FS)
+    let (c, s) = (std.f64.cos(a) * k, std.f64.sin(a) * k)
+    let x = std.f64.sin(phase) * vol
+    let y = std.f64.cos(phase) * vol
+    // Below -60 dB the tail is inaudible; no need to walk it to the end.
+    let tail = if die > 0.0 { (6.91 / die * FS).to_u64() } else { out.len() }
+    let n = std.num.min(out.len(), std.num.max(1u64, tail))
+    for i in 0..n { out[i] += x.to_f32(); let q = x * c + y * s; y = y * c - x * s; x = q }
+}
+
+/// A sine that falls from `f0` to `f1`, `k` times a second: the body of every drum.
+fn fall(secs: f64, f0: f64, f1: f64, k: f64, die: f64, push: f64) -> Vec<f32> {
+    let v = silence(secs)
+    for i in 0..v.len() { let t = i.to_f64() / FS; v[i] = drive(std.f64.sin(TAU * (f1 * t + (f0 - f1) * (1.0 - std.f64.exp(0.0 - t * k)) / k)) * std.f64.exp(0.0 - t * die), push).to_f32() }
+    v
+}
+
+/// Many saws for each note, a little apart in pitch and in place.
+fn wide(notes: [f64], secs: f64, spread: f64, voices: u64, mut d: Dice) -> Wave {
+    let w = Wave.rest(long(secs))
+    let vol = 0.5 / std.f64.sqrt((notes.len() * voices).to_f64())
+    for m in notes { for v in 0..voices {
+        let k = if voices > 1 { v.to_f64() / (voices - 1).to_f64() * 2.0 - 1.0 } else { 0.0 }
+        let f = hertz(m + spread * k * (0.95 + 0.1 * d.next()))
+        let side = if v % 2 == 0 { k } else { 0.0 - k }
+        let p = d.next()
+        saw(mut w.l, f, f, vol * (1.0 - 0.85 * side), p)
+        saw(mut w.r, f, f, vol * (1.0 + 0.85 * side), p)
+    } }
+    w
+}
+
+/// People who sing or bow one chord: nobody is quite in tune, nobody starts together, everybody shakes at their own speed.
+fn crowd(notes: [f64], secs: f64, each: u64, shake: f64, mut d: Dice) -> Wave {
+    let w = Wave.rest(long(secs))
+    let vol = 0.55 / std.f64.sqrt((notes.len() * each).to_f64())
+    for m in notes { for _ in 0..each {
+        let (rate, off, turn, pan, late, p) = (4.8 + 1.4 * d.next(), 0.07 * d.side(), d.next(), d.side() * 0.8, 0.06 * d.next(), d.next())
+        let f = hertz(m + off) / FS
+        let (a, b) = (vol * (1.0 - pan), vol * (1.0 + pan))
+        let dt = f
+        for i in 0..w.l.len() {
+            if i % 64 == 0 { let t = i.to_f64() / FS; let deep = std.f64.max(0.0, std.f64.min(1.0, (t - late) / 0.6)) * shake; dt = f * (1.0 + 0.0578 * (deep * std.f64.sin(TAU * (rate * t + turn)) - 0.25 * std.f64.exp(0.0 - t / 0.05))) }
+            let y = 2.0 * p - 1.0
+            if p < dt { let u = p / dt; y -= u + u - u * u - 1.0 } else if p > 1.0 - dt { let u = (p - 1.0) / dt; y -= u * u + u + u + 1.0 }
+            w.l[i] += (y * a).to_f32()
+            w.r[i] += (y * b).to_f32()
+            p += dt
+            if p >= 1.0 { p -= 1.0 }
+        }
+    } }
+    w
+}
+
+/// The mouth or the wood a tone passes through: (frequency, how narrow, height) of each resonance, over a little of the dry sound.
+fn body(mut x: Vec<f32>, peaks: [(f64, f64, f64)], dry: f64) {
+    let from = x.clone()
+    let k = dry.to_f32()
+    for i in 0..x.len() { x[i] *= k }
+    for q in peaks { let s = Sieve.new(); s.tune(q.0, q.1); for i in 0..x.len() { x[i] += (s.step(from[i].to_f64(), .Band) * q.2).to_f32() } }
+}
+const AH: [(f64, f64, f64); 4] = [(700.0, 5.0, 1.0), (1150.0, 6.0, 0.7), (2600.0, 7.0, 0.35), (3300.0, 7.0, 0.22)]
+const WOOD: [(f64, f64, f64); 4] = [(230.0, 1.6, 0.8), (460.0, 2.2, 0.8), (950.0, 1.8, 0.5), (2300.0, 1.4, 0.4)]
+
+// ---------------------------------------------------------------- instruments. `m` is a note, sizes are seconds, everything peaks near 1
+
+/// Felt on two strings: stiff partials, each dying at its own pace, and the thud of the key.
+fn piano(m: f64, secs: f64, hard: f64, mut d: Dice) -> Wave {
+    let w = Wave.rest(long(secs))
+    let f = hertz(m)
+    for i in 1..24u64 {
+        let n = i.to_f64()
+        let fn_ = n * f * std.f64.sqrt(1.0 + 0.00035 * n * n)
+        if fn_ > 11000.0 { break }
+        let g = std.f64.pow(n, -1.1) * std.f64.exp(0.0 - n * f / (900.0 + 3400.0 * hard)) * std.f64.abs(std.f64.sin(std.f64.PI * n * 0.12)) * 0.95
+        let die = 0.55 + f / 700.0 + 0.2 * n * (0.6 + f / 900.0)
+        let off = 0.35 * std.f64.sqrt(n)
+        ring(mut w.l, fn_ - off, g * 0.75, die * 2.2, n); ring(mut w.l, fn_ - off, g * 0.25, die * 0.5, n)
+        ring(mut w.r, fn_ + off, g * 0.75, die * 2.2, n); ring(mut w.r, fn_ + off, g * 0.25, die * 0.5, n)
+    }
+    let key = hiss(0.09, mut d)
+    sift_ear(mut key, .Low, [(0.0, 420.0)], 0.7, true)
+    fade_ear(mut key, 0.001, 55.0, 0.02)
+    w.lay_on(key, 0.0, 0.5 * (0.4 + hard), 0.0)
+    w.fade(0.0025, 0.0, std.f64.min(0.3, secs * 0.4))
+    w
+}
+
+/// A bar of wood struck with a soft mallet.
+fn marimba(m: f64, secs: f64) -> Vec<f32> {
+    let v = silence(secs)
+    let f = hertz(m)
+    ring(mut v, f, 0.8, 5.0 + f / 300.0, 0.0); ring(mut v, f * 3.93, 0.22, 16.0, 0.0); ring(mut v, f * 9.24, 0.07, 40.0, 0.0)
+    fade_ear(mut v, 0.002, 0.0, 0.05)
+    v
+}
+
+/// Glass: a sine that shakes another one, brightest where it is struck.
+fn glass(m: f64, secs: f64, hard: f64) -> Vec<f32> {
+    let v = silence(secs)
+    let f = hertz(m)
+    for i in 0..v.len() { let t = i.to_f64() / FS; v[i] = ((std.f64.sin(TAU * f * t + hard * 1.6 * std.f64.sin(TAU * f * 2.76 * t) * std.f64.exp(0.0 - t * 9.0)) * 0.7 + 0.2 * std.f64.sin(TAU * f * 5.4 * t) * std.f64.exp(0.0 - t * 14.0)) * std.f64.exp(0.0 - t * 3.4)).to_f32() }
+    fade_ear(mut v, 0.0015, 0.0, 0.12)
+    v
+}
+
+/// A string of saws behind a filter that shuts at once.
+fn pluck(notes: [f64], secs: f64, open: f64, q: f64, mut d: Dice) -> Wave {
+    let w = wide(notes, secs, 0.09, 3, mut d)
+    w.sift(.Low, [(0.0, open), (0.05, open * 0.45), (secs, std.f64.max(120.0, open * 0.1))], q, true)
+    w.fade(0.002, 4.5, std.f64.min(0.08, secs * 0.3))
+    w.level(1.5)
+    w
+}
+
+/// Horns, or one very large one when it is low and dirty.
+fn brass(notes: [f64], secs: f64, open: f64, a: f64, dirt: f64, mut d: Dice) -> Wave {
+    let w = wide(notes, secs, 0.09, 5, mut d)
+    w.sift(.Low, [(0.0, 160.0), (a * 2.0, open), (secs * 0.5, open * 0.5), (secs, 150.0)], 1.1, true)
+    w.warm_up(dirt)
+    w.fade(a, 0.0, secs * 0.45)
+    w
+}
+
+/// A slow breath of saws. `open` is how far its filter goes.
+fn pad(notes: [f64], secs: f64, open: f64, mut d: Dice) -> Wave {
+    let w = wide(notes, secs, 0.14, 6, mut d)
+    w.sift(.Low, [(0.0, open * 0.45), (secs * 0.55, open), (secs, open * 0.5)], 0.8, true)
+    w.fade(std.f64.min(0.3, secs * 0.3), 0.0, std.f64.min(0.5, secs * 0.35))
+    w
+}
+fn strings(notes: [f64], secs: f64, a: f64, mut d: Dice) -> Wave {
+    let w = crowd(notes, secs, 5, 0.11, mut d)
+    body(mut w.l, WOOD, 0.10); body(mut w.r, WOOD, 0.10)
+    w.sift(.Low, [(0.0, 4200.0)], 0.7, false)
+    w.fade(a, 0.0, std.f64.min(0.6, secs * 0.4))
+    w.level(1.3)
+    w
+}
+fn choir(notes: [f64], secs: f64, a: f64, mut d: Dice) -> Wave {
+    let w = crowd(notes, secs, 5, 0.13, mut d)
+    body(mut w.l, AH, 0.02); body(mut w.r, AH, 0.02)
+    w.fade(a, 0.0, std.f64.min(0.8, secs * 0.4))
+    w.level(2.0)
+    w
+}
+
+/// The lowest voice: a sine with just enough on top to be heard on a phone.
+fn sub(m: f64, secs: f64, grit: f64) -> Vec<f32> {
+    let v = silence(secs)
+    let f = hertz(m)
+    for i in 0..v.len() { let t = i.to_f64() / FS; v[i] = drive(std.f64.sin(TAU * f * t) + (0.16 + 0.3 * grit) * std.f64.sin(TAU * 2.0 * f * t) + 0.2 * grit * std.f64.sin(TAU * 3.0 * f * t), 1.2 + grit).to_f32() }
+    fade_ear(mut v, 0.006, 0.0, std.f64.min(0.09, secs * 0.4))
+    v
+}
+/// Two low saws that beat against each other behind a filter that opens and shuts once.
+fn growl(m: f64, secs: f64, open: f64, mut d: Dice) -> Vec<f32> {
+    let v = silence(secs)
+    let p = d.next()
+    saw(mut v, hertz(m - 0.1), hertz(m - 0.1), 0.4, p); saw(mut v, hertz(m + 0.1), hertz(m + 0.1), 0.4, 0.3); saw(mut v, hertz(m + 12.04), hertz(m + 12.04), 0.22, 0.6)
+    sift_ear(mut v, .Low, [(0.0, open * 0.7), (secs * 0.18, open), (secs, std.f64.max(110.0, open * 0.16))], 1.6, true)
+    warm_up_ear(mut v, 2.0)
+    fade_ear(mut v, 0.004, 0.0, std.f64.min(0.06, secs * 0.35))
+    v
+}
+
+// ---------------------------------------------------------------- drums
+
+fn kick(deep: f64, hard: f64, mut d: Dice) -> Vec<f32> {
+    let v = fall(0.42, 150.0 + 90.0 * hard, deep, 34.0, 6.5, 1.5 + hard)
+    let c = hiss(0.02, mut d)
+    sift_ear(mut c, .High, [(0.0, 1800.0)], 0.7, false)
+    fade_ear(mut c, 0.0003, 300.0, 0.004)
+    lay_on_ear(mut v, c, 0.0, 0.35 * hard)
+    fade_ear(mut v, 0.0008, 0.0, 0.08)
+    v
+}
+/// A heart heard through the chest: two valves that shut.
+fn heart(close: f64, mut d: Dice) -> Vec<f32> {
+    let v = silence(0.75)
+    lay_on_ear(mut v, fall(0.45, 118.0, 43.0, 24.0, 9.0, 2.0), 0.0, 0.9)
+    lay_on_ear(mut v, fall(0.35, 150.0, 58.0, 34.0, 14.0, 1.8), 0.24, 0.6)
+    let n = hiss(0.12, mut d)
+    sift_ear(mut n, .Low, [(0.0, 700.0)], 0.7, true)
+    fade_ear(mut n, 0.002, 32.0, 0.03)
+    lay_on_ear(mut v, n, 0.0, 0.7 * close); lay_on_ear(mut v, n, 0.24, 0.45 * close)
+    fade_ear(mut v, 0.001, 0.0, 0.1)
+    v
+}
+/// A large drum of skin and wood.
+fn taiko(m: f64, secs: f64, mut d: Dice) -> Vec<f32> {
+    let f = hertz(m)
+    let v = fall(secs, f * 1.9, f, 22.0, 4.2, 1.7)
+    lay_on_ear(mut v, fall(0.5, f * 3.1, f * 1.6, 30.0, 11.0, 1.2), 0.0, 0.4)
+    let n = hiss(0.14, mut d)
+    sift_ear(mut n, .Low, [(0.0, 1900.0)], 0.7, true)
+    fade_ear(mut n, 0.0008, 42.0, 0.03)
+    lay_on_ear(mut v, n, 0.0, 0.55)
+    fade_ear(mut v, 0.001, 0.0, secs * 0.3)
+    v
+}
+/// Several hands at almost the same time.
+fn clap(mut d: Dice) -> Wave {
+    let w = Wave.rest(long(0.34))
+    for c in 0..2u64 {
+        let v = hiss(0.34, mut d)
+        for i in 0..v.len() { let t = i.to_f64() / FS; let e = 0.55 * std.f64.exp(0.0 - t * 15.0); for q in [0.0f64, 0.011, 0.022] { if t >= q { e = std.f64.max(e, std.f64.exp(0.0 - (t - q) * 210.0)) } }; v[i] *= e.to_f32() }
+        sift_ear(mut v, .High, [(0.0, 700.0)], 0.7, true); sift_ear(mut v, .Low, [(0.0, 5200.0)], 0.7, false)
+        fade_ear(mut v, 0.0005, 0.0, 0.08)
+        if c == 0 { w.l = move v } else { w.r = move v }
+    }
+    w
+}
+
+fn snare(mut d: Dice) -> Wave {
+    let w = Wave.rest(long(0.4))
+    let skin = fall(0.4, 250.0, 165.0, 50.0, 22.0, 1.3)
+    for c in 0..2u64 {
+        let v = hiss(0.4, mut d)
+        sift_ear(mut v, .High, [(0.0, 900.0)], 0.7, false); sift_ear(mut v, .Low, [(0.0, 8500.0)], 0.7, false)
+        fade_ear(mut v, 0.0008, 17.0, 0.1)
+        for i in 0..v.len() { v[i] = v[i] * 0.55 + skin[i] * 0.6 }
+        if c == 0 { w.l = move v } else { w.r = move v }
+    }
+    w
+}
+/// Metal: six squares that do not agree, and air. `open` is how long it rings.
+fn hat(open: f64, mut d: Dice) -> Vec<f32> {
+    let v = hiss(0.03 + open, mut d)
+    for i in 0..v.len() { let t = i.to_f64() / FS; let s: f64 = 0.0; for f in [2050.0f64, 3010.0, 3690.0, 4180.0, 5430.0, 6210.0] { if std.f64.floor(t * f * 2.0).to_u64() % 2 == 0 { s += 0.16 } else { s -= 0.16 } }; v[i] = v[i] * 0.45 + s.to_f32() }
+    sift_ear(mut v, .High, [(0.0, 7200.0)], 0.8, true)
+    sift_ear(mut v, .Low, [(0.0, 15000.0)], 0.7, false)
+    fade_ear(mut v, 0.0006, 2.6 / open, 0.02)
+    v
+}
+fn shaker(secs: f64, mut d: Dice) -> Vec<f32> {
+    let v = hiss(secs, mut d)
+    sift_ear(mut v, .Band, [(0.0, 6800.0)], 0.9, false); sift_ear(mut v, .High, [(0.0, 3000.0)], 0.7, false)
+    fade_ear(mut v, secs * 0.22, 5.0 / secs, secs * 0.3)
+    v
+}
+/// A cymbal, or the spray of a wave: air that gets darker as it dies.
+fn crash(secs: f64, bright: f64, mut d: Dice) -> Wave {
+    let w = Wave { l: hiss(secs, mut d), r: hiss(secs, mut d) }
+    w.sift(.High, [(0.0, 2400.0)], 0.7, false)
+    w.sift(.Low, [(0.0, bright), (secs, bright * 0.25)], 0.7, true)
+    w.fade(0.001, 5.0 / secs, secs * 0.4)
+    w.level(0.8)
+    w
+}
+
+// ---------------------------------------------------------------- what things do: hit, pass, rise, drip
+
+fn boom(f: f64, secs: f64, mut d: Dice) -> Vec<f32> {
+    let v = fall(secs, f * 4.4, f, 10.0, 3.8 / secs, 2.0)
+    let n = hiss(0.5, mut d)
+    sift_ear(mut n, .Low, [(0.0, 1500.0), (0.5, 180.0)], 0.7, true)
+    fade_ear(mut n, 0.001, 9.0, 0.1)
+    lay_on_ear(mut v, n, 0.0, 0.8)
+    fade_ear(mut v, 0.0015, 0.0, secs * 0.4)
+    v
+}
+/// Air, up to the moment something passes and away. `peak` is that moment, as a part of the whole. It crosses from one ear to the other, `pan` says which way.
+fn whoosh(secs: f64, peak: f64, lo: f64, hi: f64, q: f64, pan: f64, mut d: Dice) -> Wave {
+    let w = Wave { l: hiss(secs, mut d), r: hiss(secs, mut d) }
+    let top = secs * peak
+    w.sift(.High, [(0.0, lo * 0.7)], 0.7, false)
+    w.sift(.Low, [(0.0, lo), (top, hi), (secs, lo * 1.4)], q, true)
+    // A tone deep inside the air is what gives it a size.
+    let deep = silence(secs)
+    saw(mut deep, lo * 0.22, lo * 0.5, 0.35, 0.2); saw(mut deep, lo * 0.223, lo * 0.51, 0.35, 0.7)
+    sift_ear(mut deep, .Low, [(0.0, lo * 0.6), (top, lo * 2.2), (secs, lo * 0.6)], 0.8, true)
+    for i in 0..w.l.len() {
+        let k = i.to_f64() / w.l.len().to_f64()
+        let e = if k < peak { std.f64.pow(k / peak, 2.6) } else { std.f64.pow((1.0 - k) / (1.0 - peak), 1.8) }
+        let side = pan * (k * 2.0 - 2.0 * peak)
+        w.l[i] = ((w.l[i].to_f64() + deep[i].to_f64()) * e * std.f64.max(0.0, std.f64.min(1.4, 1.0 - side))).to_f32()
+        w.r[i] = ((w.r[i].to_f64() + deep[i].to_f64()) * e * std.f64.max(0.0, std.f64.min(1.4, 1.0 + side))).to_f32()
+    }
+    w
+}
+/// Saws that climb an octave or more, with air, and stop where the thing they announce begins.
+fn riser(secs: f64, m: f64, far: f64, bright: f64, mut d: Dice) -> Wave {
+    let w = Wave.rest(long(secs))
+    let i: u64 = 0
+    for off in [0.0f64, 0.13, 7.0, 12.06, -0.12, 0.05, 6.93, 11.92] {
+        let (a, b) = (hertz(m + off), hertz(m + far + off))
+        if i < 4 { saw(mut w.l, a, b, 0.2, d.next()) } else { saw(mut w.r, a, b, 0.2, d.next()) }
+        i += 1
+    }
+    for k in 0..w.l.len() { let u = k.to_f64() / w.l.len().to_f64(); w.l[k] += (d.side() * u * u * 0.6).to_f32(); w.r[k] += (d.side() * u * u * 0.6).to_f32() }
+    w.sift(.Low, [(0.0, 240.0), (secs, bright)], 1.3, true)
+    w.sift(.High, [(0.0, 90.0), (secs, 420.0)], 0.7, false)
+    let turn = 0.0
+    for k in 0..w.l.len() {
+        let u = k.to_f64() / w.l.len().to_f64()
+        turn += (3.0 + 6.0 * u * u) / FS
+        let e = u * u * (0.74 + 0.26 * std.f64.sin(TAU * turn))
+        w.l[k] = (w.l[k].to_f64() * e).to_f32(); w.r[k] = (w.r[k].to_f64() * e).to_f32()
+    }
+    w.fade(0.0, 0.0, 0.012)
+    w
+}
+/// A bubble is a sine that climbs as it dies.
+fn bubble(f: f64, secs: f64, up: f64) -> Vec<f32> {
+    let v = silence(secs)
+    for i in 0..v.len() { let t = i.to_f64() / FS; v[i] = (std.f64.sin(TAU * f * (t + up * t * t / (2.0 * secs))) * std.f64.exp(0.0 - t * 5.5 / secs)).to_f32() }
+    fade_ear(mut v, 0.0015, 0.0, secs * 0.2)
+    v
+}
+/// A swallow of liquid: bubbles that hurry.
+fn gulp(f: f64, n: u64, secs: f64, mut d: Dice) -> Vec<f32> {
+    let v = silence(secs + 0.25)
+    for i in 0..n { let k = i.to_f64(); lay_on_ear(mut v, bubble(f * (1.0 + 0.35 * k) * (0.92 + 0.16 * d.next()), std.f64.max(0.05, 0.17 - 0.012 * k), 1.4), secs * std.f64.pow(k / n.to_f64(), 1.4), 0.8 - 0.55 * k / n.to_f64()) }
+    v
+}
+/// A slap on water and a few hundred bubbles.
+fn splash(secs: f64, big: f64, mut d: Dice) -> Wave {
+    let w = Wave { l: hiss(secs, mut d), r: hiss(secs, mut d) }
+    w.sift(.High, [(0.0, 300.0)], 0.7, false)
+    w.sift(.Low, [(0.0, 11000.0), (0.12, 5200.0), (secs, 900.0)], 0.7, true)
+    for i in 0..w.l.len() { let t = i.to_f64() / FS; let e = (0.55 * (std.f64.exp(0.0 - t * 9.0) + 0.22 * std.f64.exp(0.0 - t * 2.4))).to_f32(); w.l[i] *= e; w.r[i] *= e }
+    for _ in 0..150u64 {
+        let at = 0.03 - 0.3 * std.f64.ln(1.0 - 0.999 * d.next())
+        let f = 340.0 * std.f64.pow(2.0, d.next() * 3.3) / big
+        if at + 0.2 < secs { w.lay_on(bubble(f, 0.04 + 26.0 / f, 0.6 + d.next()), at, 0.3 * std.f64.exp(0.0 - at * 1.4), d.side()) }
+    }
+    w.fade(0.001, 0.0, secs * 0.3)
+    w
+}
+/// One key of a keyboard: the finger, the plate, the case.
+fn key_press(hard: f64, mut d: Dice) -> Vec<f32> {
+    let v = silence(0.11)
+    let a = hiss(0.012, mut d)
+    sift_ear(mut a, .Band, [(0.0, 3400.0 + 1500.0 * d.next())], 1.2, false)
+    fade_ear(mut a, 0.0004, 260.0, 0.004)
+    lay_on_ear(mut v, a, 0.0, 1.1 * hard)
+    ring(mut v, 190.0 + 60.0 * d.next(), 0.34 * hard, 75.0, 0.0)
+    ring(mut v, 1150.0 + 500.0 * d.next(), 0.10 * hard, 130.0, 0.0)
+    // The key comes back up.
+    lay_on_ear(mut v, a, 0.055 + 0.02 * d.next(), 0.3 * hard)
+    fade_ear(mut v, 0.0004, 0.0, 0.02)
+    v
+}
+/// A small wooden tick with a pitch.
+fn tick(m: f64) -> Vec<f32> { let v = silence(0.06); let f = hertz(m); ring(mut v, f, 0.6, 95.0, 0.0); ring(mut v, f * 2.71, 0.28, 180.0, 0.0); ring(mut v, f * 5.2, 0.12, 320.0, 0.0); fade_ear(mut v, 0.0006, 0.0, 0.015); v }
+/// A digital copy with too few numbers in it.
+fn dust(mut x: Vec<f32>, hold: u64, steps: f64) { for i in 0..x.len() { let k = i - i % hold; x[i] = (std.f64.floor(x[k].to_f64() * steps + 0.5) / steps).to_f32() } }
+
+// ---------------------------------------------------------------- the room
+
+/// A line that remembers: what goes in comes out `n` samples later.
+struct Loop { v: Vec<f64>, at: u64 }
+fn Loop.of(n: f64) -> Loop { Loop { v: Vec.filled<f64>(std.f64.max(1.0, n).to_u64(), 0.0), at: 0 } }
+@inline(always)
+fn Loop.turn(mut l: Loop, x: f64) -> f64 { let y = l.v[l.at]; l.v[l.at] = x; l.at += 1; if l.at >= l.v.len() { l.at = 0 }; y }
+/// What went in `n` samples ago.
+@inline(always)
+fn Loop.ago(l: Loop, n: u64) -> f64 { let k = l.at + l.v.len() - 1 - n; l.v[if k >= l.v.len() { k - l.v.len() } else { k }] }
+@inline(always)
+fn Loop.spread(mut l: Loop, x: f64, k: f64) -> f64 { let old = l.v[l.at]; let y = x - k * old; let _ = l.turn(y); old + k * y }
+
+/// How a room answers: `decay` from 0 to 1, `dark` how fast its high tones die, `size` against a plate of two metres, `pre` seconds before the first answer.
+@derive(Copy)
+pub struct Room { decay: f64, dark: f64, size: f64, pre: f64 }
+
+/// A plate reverb after Jon Dattorro's paper of 1997: four spreaders, then two long loops that feed each other. Gives back the wet sound alone.
+pub fn Room.answer(q: Room, x: Wave) -> Wave {
+    let n = x.l.len()
+    let out = Wave.rest(n)
+    let z = FS / 29761.0 * q.size
+    let pre = Loop.of(q.pre * FS)
+    let (s1, s2, s3, s4) = (Loop.of(142.0 * z), Loop.of(107.0 * z), Loop.of(379.0 * z), Loop.of(277.0 * z))
+    let (a1, b1) = (Loop.of(672.0 * z), Loop.of(908.0 * z))
+    let (a2, b2) = (Loop.of(4453.0 * z), Loop.of(4217.0 * z))
+    let (a3, b3) = (Loop.of(1800.0 * z), Loop.of(2656.0 * z))
+    let (a4, b4) = (Loop.of(3720.0 * z), Loop.of(3163.0 * z))
+    let (soft, la, lb, ea, eb, cut) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    let tap = { let t: Vec<u64> = []; for k in [266.0f64, 2974.0, 1913.0, 1996.0, 1990.0, 187.0, 1066.0, 353.0, 3627.0, 1228.0, 2673.0, 2111.0, 335.0, 121.0] { t.push((k * z).to_u64()) }; t }
+    for i in 0..n {
+        let raw = (x.l[i].to_f64() + x.r[i].to_f64()) * 0.5
+        // Nothing low goes in: a room full of bass is mud.
+        cut += (raw - cut) * 0.022
+        soft += (pre.turn(raw - cut) - soft) * 0.75
+        let d = s4.spread(s3.spread(s2.spread(s1.spread(soft, 0.75), 0.75), 0.625), 0.625)
+        let ina = d + q.decay * eb
+        let inb = d + q.decay * ea
+        la += (a2.turn(a1.spread(ina, -0.7)) - la) * (1.0 - q.dark)
+        ea = a4.turn(a3.spread(la * q.decay, 0.5))
+        lb += (b2.turn(b1.spread(inb, -0.7)) - lb) * (1.0 - q.dark)
+        eb = b4.turn(b3.spread(lb * q.decay, 0.5))
+        out.l[i] = (0.6 * (b2.ago(tap[0]) + b2.ago(tap[1]) - b3.ago(tap[2]) + b4.ago(tap[3]) - a2.ago(tap[4]) - a3.ago(tap[5]) - a4.ago(tap[6]))).to_f32()
+        out.r[i] = (0.6 * (a2.ago(tap[7]) + a2.ago(tap[8]) - a3.ago(tap[9]) + a4.ago(tap[10]) - b2.ago(tap[11]) - b3.ago(tap[12]) - b4.ago(tap[13]))).to_f32()
+    }
+    out
+}
+
+/// An echo that goes from one ear to the other, `gap` seconds apart, darker each time.
+pub fn echo(x: Wave, gap: f64, back: f64) -> Wave {
+    let n = x.l.len()
+    let out = Wave.rest(n)
+    let (a, b) = (Loop.of(gap * FS), Loop.of(gap * FS))
+    let (la, lb, ha, hb) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for i in 0..n {
+        let (ya, yb) = (a.ago(a.v.len() - 1), b.ago(b.v.len() - 1))
+        la += (ya - la) * 0.36; lb += (yb - lb) * 0.36
+        ha += (la - ha) * 0.04; hb += (lb - hb) * 0.04
+        let _ = a.turn((x.l[i].to_f64() + x.r[i].to_f64()) * 0.5 + (lb - hb) * back)
+        let _ = b.turn((la - ha) * back)
+        out.l[i] = ya.to_f32()
+        out.r[i] = (yb * 1.7).to_f32()
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the master
+
+/// Loudness as broadcasters measure it (ITU-R BS.1770): in LUFS, the quiet moments left out.
+pub fn loudness(w: Wave) -> f64 {
+    let n = w.l.len()
+    let hop = RATE / 10
+    let e: Vec<f64> = Vec.filled<f64>(n / hop + 1, 0.0)
+    for c in 0..2u64 {
+        let (x1, x2, y1, y2, z1, z2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64)
+        for i in 0..n {
+            let x = if c == 0 { w.l[i].to_f64() } else { w.r[i].to_f64() }
+            let y = 1.53512485958697 * x - 2.69169618940638 * x1 + 1.19839281085285 * x2 + 1.69065929318241 * y1 - 0.73248077421585 * y2
+            let z = y - 2.0 * y1 + y2 + 1.99004745483398 * z1 - 0.99007225036621 * z2
+            x2 = x1; x1 = x; y2 = y1; y1 = y; z2 = z1; z1 = z
+            e[i / hop] += z * z
+        }
+    }
+    let list: Vec<f64> = []
+    let i: u64 = 0
+    while i + 4 <= e.len() { let s = (e[i] + e[i + 1] + e[i + 2] + e[i + 3]) / (hop * 4).to_f64(); if s > 1.17e-7 { list.push(s) }; i += 1 }
+    if list.len() == 0 { return -70.0 }
+    let sum = 0.0
+    for s in list { sum += s }
+    let floor = sum / list.len().to_f64() / 10.0
+    let (all, many) = (0.0f64, 0.0f64)
+    for s in list { if s > floor { all += s; many += 1.0 } }
+    -0.691 + 10.0 * log10(all / std.f64.max(1.0, many))
+}
+fn log10(x: f64) -> f64 { std.f64.ln(std.f64.max(1.0e-20, x)) / 2.302585092994046 }
+pub fn decibels(x: f64) -> f64 { 20.0 * log10(x) }
+fn louder(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+/// The highest place the sound reaches, between the samples too, for each block of 48.
+fn peaks(w: Wave) -> Vec<f64> {
+    let n = w.l.len()
+    let out = Vec.filled<f64>(n / 48 + 1, 0.0)
+    for c in 0..2u64 {
+        let (a, b, q) = (0.0f64, 0.0f64, 0.0f64)
+        for i in 0..n {
+            let x = if c == 0 { w.l[i].to_f64() } else { w.r[i].to_f64() }
+            let mid = std.f64.abs(0.5625 * (b + q) - 0.0625 * (a + x))
+            let m = std.f64.max(std.f64.abs(x), mid * 1.02)
+            if m > out[i / 48] { out[i / 48] = m }
+            a = b; b = q; q = x
+        }
+    }
+    out
+}
+pub fn Wave.peak(w: Wave) -> f64 { let m = 0.0; for p in peaks(w) { m = std.f64.max(m, p) }; m }
+
+/// Turns the level down a moment before a peak would pass the ceiling, and lets it come back.
+fn Wave.tame(mut w: Wave, top: f64) {
+    let p = peaks(w)
+    let k = p.len()
+    let g: Vec<f64> = Vec.filled<f64>(k, 1.0)
+    for i in 0..k { let m = 0.0; for j in (if i > 2 { i - 2 } else { 0 })..std.num.min(k, i + 6) { m = std.f64.max(m, p[j]) }; if m > top { g[i] = top / m } }
+    for i in 1..k { g[i] = std.f64.min(g[i], g[i - 1] + (1.0 - g[i - 1]) * 0.012 + 0.0004) }
+    let s: Vec<f64> = Vec.filled<f64>(k, 1.0)
+    for i in 0..k { let m = 0.0; for j in 0..5u64 { m += g[std.num.min(k - 1, i + j - std.num.min(i + j, 2))] }; s[i] = m / 5.0 }
+    for i in 0..w.l.len() {
+        let u = i.to_f64() / 48.0 - 0.5
+        let a = std.f64.max(0.0, std.f64.floor(u))
+        let j = std.num.min(k - 1, a.to_u64())
+        let f = std.f64.max(0.0, std.f64.min(1.0, u - a))
+        let q = (s[j] + (s[std.num.min(k - 1, j + 1)] - s[j]) * f).to_f32()
+        w.l[i] *= q; w.r[i] *= q
+    }
+}
+/// A slow hand on the fader: loud passages come down a little, so that the quiet ones can be near.
+fn Wave.glue(mut w: Wave, level: f64, ratio: f64) {
+    let a = 0.0
+    let g = 1.0
+    let to = 1.0
+    for i in 0..w.l.len() {
+        if i % 240 == 0 {
+            let e = 0.0
+            for j in i..std.num.min(w.l.len(), i + 240) { e += w.l[j].to_f64() * w.l[j].to_f64() + w.r[j].to_f64() * w.r[j].to_f64() }
+            e = std.f64.sqrt(e / 480.0)
+            a += (e - a) * (if e > a { 0.2 } else { 0.025 })
+            to = if a > level { std.f64.pow(a / level, 1.0 / ratio - 1.0) } else { 1.0 }
+        }
+        g += (to - g) * 0.004
+        let q = g.to_f32()
+        w.l[i] *= q; w.r[i] *= q
+    }
+}
+
+/// A WAV file, 16 bits. Two dice of noise below the last bit hide its steps.
+@overflow(wrap)
+pub fn Wave.file(w: Wave) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(44 + w.l.len() * 4)
+    let size = (w.l.len() * 4).to_u32()
+    b.push_str("RIFF"); b.push_u32_le(36 + size); b.push_str("WAVEfmt "); b.push_u32_le(16); b.push_u16_le(1); b.push_u16_le(2); b.push_u32_le(48000); b.push_u32_le(192000); b.push_u16_le(4); b.push_u16_le(16); b.push_str("data"); b.push_u32_le(size)
+    let d = Dice.new(5)
+    for i in 0..w.l.len() { for x in [w.l[i], w.r[i]] {
+        let y = std.f64.floor(std.f64.max(-1.0, std.f64.min(1.0, x.to_f64())) * 32766.0 + 0.5 + (d.next() - d.next()) * 0.5)
+        b.push_u16_le((y.to_i64() + 65536).to_u16())
+    } }
+    std.bytes.Bytes.into_vec(move b)
+}

@@ -1,0 +1,282 @@
+namespace arteria
+
+// "sound" in a scene file: read, checked, and given its times. Whoever writes the file says what they want to hear; when it is heard comes from the scenes, the transitions and the movements.
+
+/// What the scenes and layers asked for while they were read. `follow` says whether movements may bring a sound of their own.
+struct Asking { cues: Vec<Cue>, marks: Vec<Turning>, any: bool, follow: bool, pops: u64 }
+fn Asking.new() -> Asking { Asking { cues: [], marks: [], any: false, follow: false, pops: 0 } }
+
+const NOTES: [str; 17] = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"]
+const PLACES: [u64; 17] = [0, 1, 1, 2, 3, 3, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11]
+
+/// A note name like "C4", "F# 3" or "Bb" as a MIDI number, if it is one.
+fn note_value(s: str) -> Option<f64> {
+    let w = std.text.lower(s.trim())
+    let n = w.len()
+    if n == 0 { return .None }
+    let b = w.byte(0)
+    let base: f64 = if b == 99 { 0.0 } else if b == 100 { 2.0 } else if b == 101 { 4.0 } else if b == 102 { 5.0 } else if b == 103 { 7.0 } else if b == 97 { 9.0 } else if b == 98 { 11.0 } else { return .None }
+    let i: u64 = 1
+    let semi: f64 = 0.0
+    if i < n {
+        let c = w.byte(i)
+        if c == 35 { semi = 1.0; i += 1 } else if c == 98 { semi = 0.0 - 1.0; i += 1 }
+    }
+    let oct: f64 = 4.0
+    if i < n {
+        if n - i > 2 { return .None }
+        let val: f64 = 0.0
+        for j in i..n {
+            let c = w.byte(j)
+            if c < 48 || c > 57 { return .None }
+            val = val * 10.0 + (c - 48).to_f64()
+        }
+        oct = val
+    }
+    let midi = 12.0 * (oct + 1.0) + base + semi
+    if midi < 0.0 || midi > 127.0 { return .None }
+    .Some(midi)
+}
+
+/// The top of the file: a mood by name, or an object with more.
+fn Reader.score(mut r: Reader, v: std.json.Value) -> Score {
+    let s = Score.none()
+    let .Some(x) = v.get_view("sound") else { return s }
+    s.follow = true
+    let key: Option<str> = .None
+    if x.is_str() { s.mood = r.pick(v, "sound", "scene", MOODS, 0) } else if x.is_object() {
+        r.keys(x, "sound", ["music", "tempo", "key", "effects", "volume", "musicVolume", "effectsVolume", "note", "motif", "drums", "bass", "lead", "fx", "reverb"])
+        if x.get_view("music") is .Some(m) {
+            if m.as_str() is .Some(name) {
+                let found = false
+                for i in 0..MOODS.len { if MOODS[i] == name { s.mood = i; found = true } }
+                if !found { r.no("sound.music", "expected one of ${quoted(MOODS)}, got \"$name\".${guess(name, MOODS)}") }
+            } else if m.as_f64() is .Some(_) {
+                s.mix_music = r.num(x, "music", "sound", 1.0, 0.0, 2.0)
+            } else { r.no("sound.music", "expected one of ${quoted(MOODS)} or a mix level from 0 to 2, got ${shown(m)}") }
+        }
+        s.tempo = r.num(x, "tempo", "sound", 0.0, 50.0, 200.0)
+        s.volume = r.num(x, "volume", "sound", 1.0, 0.0, 4.0)
+        s.music = r.num(x, "musicVolume", "sound", 1.0, 0.0, 4.0)
+        s.effects = r.num(x, "effectsVolume", "sound", 1.0, 0.0, 4.0)
+        s.follow = r.pick(x, "effects", "sound", ["auto", "own"], 0) == 0
+        s.drums = r.num(x, "drums", "sound", 1.0, 0.0, 2.0)
+        s.bass = r.num(x, "bass", "sound", 1.0, 0.0, 2.0)
+        s.lead = r.num(x, "lead", "sound", 1.0, 0.0, 2.0)
+        s.fx = r.num(x, "fx", "sound", 1.0, 0.0, 2.0)
+        s.reverb = r.num(x, "reverb", "sound", 1.0, 0.0, 2.0)
+        if x.get_view("key") is .Some(k) { match k.as_str() { .Some(q) => { key = .Some(q) }, .None => r.no("sound.key", "expected a key like \"D minor\" or \"F major\", got ${shown(k)}") } }
+    } else { r.no("sound", "expected the name of a music, one of ${quoted(MOODS)}, or an object like {\"music\": \"warm\", \"tempo\": 100}, got ${shown(x)}"); return s }
+    // Where each mood sounds best when nobody says.
+    let pc: u64 = if s.mood == 1 || s.mood == 2 || s.mood == 4 { 2 } else { 5 }
+    s.minor = s.mood >= 2
+    if key is .Some(k) {
+        let words: Vec<str> = []
+        for w in k.split(" ") { if w.len() > 0 { words.push(w.clone()) } }
+        let hit = false
+        if words.len() > 0 {
+            let note = std.text.lower(words[0])
+            for i in 0..NOTES.len { if std.text.lower(NOTES[i]) == note { pc = PLACES[i]; hit = true } }
+        }
+        let mode = if words.len() == 2 { std.text.lower(words[1]) } else { "" }
+        if words.len() == 2 {
+            if mode == "minor" { s.minor = true } else if mode == "major" { s.minor = false }
+        }
+        if !hit || words.len() > 2 || (words.len() == 2 && mode != "minor" && mode != "major") { r.no("sound.key", "expected a key like \"D minor\" or \"F# major\", got \"$k\"") }
+    }
+    s.tonic = 48.0 + pc.to_f64() - (if pc > 7 { 12.0 } else { 0.0 })
+    if x.is_object() {
+        if x.get_view("motif") is .Some(m) {
+            if !m.is_array() { r.no("sound.motif", "expected a list of semitone steps or note names like [0, 2, 4, 7] or [\"C4\", \"E4\", \"G4\"], got ${shown(m)}") }
+            else if m.len() == 0 { r.no("sound.motif", "expected at least one step or note") }
+            else if m.len() > 64 { r.no("sound.motif", "expected at most 64 steps or notes") }
+            else {
+                for i in 0..m.len() {
+                    let .Some(q) = m.at_view(i) else { continue }
+                    if q.as_f64() is .Some(off) {
+                        if std.f64.floor(off) != off || off < -48.0 || off > 48.0 { r.no("sound.motif[$i]", "expected a whole number of semitones from -48 to 48, or a note like \"C4\", got ${shown(q)}") }
+                        else { s.motif.push(s.tonic + 12.0 + off) }
+                    } else if q.as_str() is .Some(n) {
+                        match note_value(n) { .Some(midi) => s.motif.push(midi), .None => r.no("sound.motif[$i]", "expected a semitone step or a note like \"C4\", got ${shown(q)}") }
+                    } else { r.no("sound.motif[$i]", "expected a semitone step or a note like \"C4\", got ${shown(q)}") }
+                }
+            }
+        }
+    }
+    s
+}
+
+/// "energy" of a scene: how much of the band plays, from 0 to 1, or a list of [seconds, how much].
+fn Reader.energy(mut r: Reader, v: std.json.Value, path: str, at: f64, secs: f64) {
+    let .Some(x) = v.get_view("energy") else { r.ask.marks.push(Turning { at, e: -1.0 }); return }
+    if x.is_array() {
+        let last = -1.0
+        for i in 0..x.len() {
+            let .Some(k) = x.at_view(i) else { continue }
+            let t = nth(k, 0) ?? -1.0
+            let e = nth(k, 1) ?? -1.0
+            if t < 0.0 || t >= secs || e < 0.0 || e > 1.0 || t <= last { r.no("$path.energy[$i]", "expected [seconds, how much], like [2, 0.8], in order, inside the scene and from 0 to 1, got ${shown(k)}"); continue }
+            if i == 0 && t > 0.0 { r.ask.marks.push(Turning { at, e }) }
+            r.ask.marks.push(Turning { at: at + t, e })
+            last = t
+        }
+        if x.len() == 0 { r.no("$path.energy", "expected a number from 0 to 1 or a list like [[0, 0.3], [2, 1]], got ${shown(x)}") }
+    } else { r.ask.marks.push(Turning { at, e: r.num(v, "energy", path, 0.5, 0.0, 1.0) }) }
+}
+
+/// "sound" of a layer or a scene: a name, an object, or a list of them. `at` is when it comes if it does not say, `secs` how long the movement it belongs to is. False when there is none.
+fn Reader.noises(mut r: Reader, v: std.json.Value, path: str, from: f64, at: (f64, f64), secs: f64, pan: f64, letters: u64) -> bool {
+    let .Some(x) = v.get_view("sound") else { return false }
+    r.ask.any = true
+    let n = if x.is_array() { x.len() } else { 1 }
+    for i in 0..n {
+        let here = if x.is_array() { "$path.sound[$i]" } else { "$path.sound" }
+        let one = if x.is_array() { match x.at_view(i) { .Some(q) => q.to_owned(), .None => std.json.Value.Null } } else { x.to_owned() }
+        let c = Cue { kind: "none", at: -1.0, secs: 0.0, volume: 1.0, pitch: 0.0, pan, n: 0, own: true, path: here.clone() }
+        if one.as_str() is .Some(s) { if named(SOUNDS, s) { c.kind = s } else { r.no(here, "expected one of ${quoted(SOUNDS)}, got \"$s\".${guess(s, SOUNDS)}") } } else if one.is_object() {
+            r.keys(one, here, ["type", "at", "duration", "volume", "pitch", "pan", "note"])
+            if one.get_view("type") is .None { r.no("$here.type", "missing: say which sound, one of ${quoted(SOUNDS)}") }
+            c.kind = SOUNDS[r.pick(one, "type", here, SOUNDS, 0)].clone()
+            if one.get_view("at") is .Some(_) { c.at = from + r.num(one, "at", here, 0.0, 0.0, 1.0e6) }
+            c.secs = r.num(one, "duration", here, 0.0, 0.02, 60.0)
+            c.volume = r.num(one, "volume", here, 1.0, 0.0, 4.0)
+            c.pitch = r.num(one, "pitch", here, 0.0, -36.0, 36.0)
+            c.pan = r.num(one, "pan", here, pan, -1.0, 1.0)
+        } else { r.no(here, "expected the name of a sound, one of ${quoted(SOUNDS)}, or an object like {\"type\": \"impact\", \"at\": 0.4}, got ${shown(one)}") }
+        if c.kind == "none" { continue }
+        // Air passes while a thing moves; a blow falls when it arrives; the rest begins with it.
+        if c.at < 0.0 { c.at = if c.kind == "whoosh" || c.kind == "swish" { at.0 + secs * 0.35 } else if c.kind == "impact" || c.kind == "boom" || c.kind == "splash" || c.kind == "riser" { at.1 } else { at.0 } }
+        if c.secs == 0.0 && (c.kind == "typing" || c.kind == "counter") { c.secs = secs }
+        if c.kind == "typing" { c.n = letters }
+        r.ask.cues.push(move c)
+    }
+    true
+}
+
+/// The first movement in "animate" that goes anywhere: when it begins and when it arrives.
+fn first_move(v: std.json.Value) -> Option<(f64, f64)> {
+    let best: Option<(f64, f64)> = .None
+    if v.get_view("animate") is .Some(a) { if a is .Object { values, .. } { for vi in 0..values.len() {
+        let q = values[vi]
+        let l = match q.get_view("keys") { .Some(k) => k.to_owned(), .None => q.clone() }
+        if !l.is_array() || l.len() < 2 { continue }
+        for i in 1..l.len() {
+            let (.Some(p), .Some(c)) = (l.at_view(i - 1), l.at_view(i)) else { break }
+            if nth(p, 1) == nth(c, 1) && nth(p, 1) is .Some(_) { continue }
+            let (t0, t1) = (nth(p, 0) ?? 0.0, nth(c, 0) ?? 0.0)
+            // What arrives with an "out" curve is there long before its last key.
+            let e = match c.at_view(2) { .Some(s) => s.as_str() ?? "", .None => "" }
+            let there = if e.starts_with("out-") || e.starts_with("spring") { t0 + (t1 - t0) * 0.3 } else { t1 }
+            let sooner = match best { .Some(b) => t0 < b.0, .None => true }
+            if sooner { best = .Some((t0, there)) }
+            break
+        }
+    } } }
+    best
+}
+
+fn plain(v: std.json.Value, key: str, other: f64) -> f64 { if v.get_view(key) is .Some(x) { if x.as_f64() is .Some(n) { return n } }; other }
+
+/// The sounds of one layer: its own, or the one its movement brings when the file has "sound" at the top.
+fn Reader.hear_layer(mut r: Reader, raw: std.json.Value, path: str, y: Layer) {
+    let v = r.styled(raw, path)
+    let asked = v.get_view("sound") is .Some(_)
+    if !asked && !r.ask.follow { return }
+    let letters: u64 = 0
+    if y.kind is .Words { w } { for s in w.spans { letters += s.text.len() } }
+    let f = y.enter
+    let from = y.start
+    let secs = f.secs
+    let there = from + f.secs * (if f.kind == .Zoom { 0.7 } else { 0.3 })
+    if f.kind == .None { if first_move(v) is .Some(q) { from = std.f64.max(from, q.0); there = std.f64.max(from, q.1); secs = q.1 - q.0 } else { there = from } }
+    let counts = y.value.moves() && y.value.keys.len() > 1
+    if counts && f.kind == .None { let k = y.value.keys; let a: u64 = 0; while a + 2 < k.len() && k[a].v == k[a + 1].v { a += 1 }; from = std.f64.max(from, k[a].t); there = from; secs = std.f64.max(0.02, k[k.len() - 1].t - from) }
+    if f.kind == .Type { secs = f.secs }
+    let pan = std.f64.max(-1.0, std.f64.min(1.0, (y.x.at(from) - r.w / 2.0) / (r.w / 2.0))) * 0.7
+    if y.kind is .Group { .. } { pan = 0.0 }
+    let first = r.ask.cues.len()
+    let base = r.at
+    if asked { let _ = r.noises(v, path, base + y.start, (base + from, base + there), secs, pan, letters) } else {
+        let big = y.kind is .Words { .. } || y.w.most() >= 300.0
+        let what = ""
+        let vol: f64 = 0.5
+        let at: f64 = from
+        let long: f64 = 0.0
+        if f.kind == .Type { what = "typing"; long = secs } else if f.kind == .Pop { what = "pop"; vol = 0.45 } else if counts { what = "counter"; long = secs; vol = 0.6 } else if big && (f.kind == .Zoom || f.kind == .Move || f.kind == .Rise || f.kind == .Wipe) { what = "swish"; vol = 0.3; at = from + secs * 0.3 }
+        if y.kind is .Particles { cells } { if cells.flow is .Burst { rate } { if rate == 0.0 { what = "shimmer"; vol = 0.6 } } }
+        if what.len() == 0 { return }
+        // One pop after the other climbs a scale.
+        let ladder: [f64; 6] = [0.0, 2.0, 4.0, 7.0, 9.0, 12.0]
+        let pitch = if what == "pop" { r.ask.pops += 1; ladder[(r.ask.pops - 1) % 6] } else { 0.0 }
+        r.ask.cues.push(Cue { kind: what, at: base + at, secs: long, volume: vol, pitch, pan, n: letters, own: false, path: path.clone() })
+    }
+    // Copies that come one after the other are heard one after the other.
+    if v.get_view("repeat") is .Some(q) { if q.is_object() {
+        let n = std.f64.max(1.0, std.f64.min(64.0, plain(q, "count", 2.0))).to_u64()
+        let late = plain(q, "delay", 0.0)
+        let end = r.ask.cues.len()
+        if late != 0.0 && n > 1 && first < end {
+            let added: u64 = 0
+            let most: u64 = 512
+            for i in 1..n {
+                if added >= most { break }
+                for j in first..end {
+                    if added >= most { break }
+                    let c = r.ask.cues[j].clone()
+                    let t = c.at + late * i.to_f64()
+                    if t < 0.0 { continue }
+                    c.at = t
+                    c.volume *= std.f64.max(0.35, 1.0 - 0.06 * i.to_f64())
+                    r.ask.cues.push(move c)
+                    added += 1
+                }
+            }
+        }
+    } }
+}
+
+/// The sounds of a cut. `turn` seconds is how long its transition takes.
+fn Reader.hear_part(mut r: Reader, v: std.json.Value, path: str, p: Part) {
+    r.ask.pops = 0
+    if r.noises(v, path, p.at, (p.at, p.at + p.turn_secs * 0.5), p.turn_secs, 0.0, 0) { return }
+    if !r.ask.follow || p.turn == .Cut || p.turn == .Fade { return }
+    let what = if p.turn == .Cells { "glitch" } else { "whoosh" }
+    r.ask.cues.push(Cue { kind: what, at: p.at + (if p.turn == .Cells { 0.0 } else { p.turn_secs * 0.45 }), secs: if p.turn == .Cells { p.turn_secs } else { p.turn_secs * 1.3 + 0.35 }, volume: 0.62, pitch: 0.0, pan: p.dx, n: 0, own: false, path: "$path.transition" })
+}
+
+/// Puts it all in order once every scene was read.
+fn Reader.settle(mut r: Reader, move s: Score, total: f64) -> Score {
+    s.total = total
+    let cues = std.mem.take(mut r.ask.cues)
+    cues.sort_by { a, b => if a.at < b.at { Ordering.Less } else if a.at > b.at { Ordering.Greater } else { Ordering.Equal } }
+    // Of many movements at once one is enough to be heard, unless the file asked for each.
+    let kept: Vec<Cue> = []
+    for c in cues {
+        let crowded = false
+        if !c.own { for k in kept { if k.at > c.at - 0.09 && (k.kind == c.kind || k.own) { crowded = true } } }
+        if !crowded && c.at < total { kept.push(c.clone()) }
+    }
+    s.cues = move kept
+    // Silence when there is no music and nothing was asked to sound.
+    s.on = s.mood > 0 || s.cues.len() > 0
+    if !s.on { return s }
+    // Scenes that do not say how much plays: open with half of the band, grow, and come home with all of it.
+    let marks = std.mem.take(mut r.ask.marks)
+    let n = marks.len()
+    for i in 0..n { if marks[i].e < 0.0 { marks[i].e = if n == 1 { 0.75 } else if i == 0 { 0.5 } else { std.f64.min(0.95, 0.62 + 0.33 * i.to_f64() / std.f64.max(1.0, n.to_f64() - 2.0)) } } }
+    s.marks = move marks
+    s
+}
+
+/// What will be heard, for `check`.
+pub fn Score.about(s: Score, secs: f64) -> str {
+    let own: u64 = 0
+    for c in s.cues { if c.own { own += 1 } }
+    let band = if s.mood == 0 { "no music" } else {
+        let pc = (s.tonic + 0.5).to_u64() % 12
+        let name = ""
+        for i in 0..NOTES.len { if PLACES[i] == pc && name.len() == 0 { name = NOTES[i].clone() } }
+        "${MOODS[s.mood]}, ${short(s.tempo_for(secs))} beats a minute, $name ${if s.minor { "minor" } else { "major" }}"
+    }
+    "$band, ${s.cues.len()} effects ($own asked for, ${s.cues.len() - own} from movements)"
+}

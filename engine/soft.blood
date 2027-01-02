@@ -2,9 +2,9 @@ namespace arteria
 
 /// How a layer mixes with what is under it.
 @derive(Copy, Eq)
-pub enum Blend { Normal, Add, Screen, Multiply, Difference }
+pub enum Blend { Normal, Add, Screen, Multiply, Difference, Overlay, SoftLight, Lighten, Darken }
 
-pub const BLENDS: [str; 5] = ["normal", "add", "screen", "multiply", "difference"]
+pub const BLENDS: [str; 9] = ["normal", "add", "screen", "multiply", "difference", "overlay", "soft-light", "lighten", "darken"]
 
 /// One pixel of `s` over `d`, both with their opacity multiplied in.
 @overflow(wrap)
@@ -16,6 +16,25 @@ fn mix_px(d: u32, da: u32, s: u32, sa: u32, b: Blend) -> u32 {
         .Screen => s + d - mul255(s, d)
         .Multiply => mul255(s, d) + mul255(s, 255 - da) + mul255(d, 255 - sa)
         .Difference => { let m = std.num.min(mul255(s, da), mul255(d, sa)); let q = s + d; if q > 2 * m { q - 2 * m } else { 0 } }
+        .Overlay => {
+            let base = mul255(d, 255 - sa) + mul255(s, 255 - da)
+            let extra = if 2 * d <= da { mul255(2 * d, s) } else { let whole = mul255(sa, da); let back = 2 * mul255(da - d, sa - s); if whole > back { whole - back } else { 0 } }
+            base + extra
+        }
+        .SoftLight => {
+            if sa == 0 { d } else if da == 0 { s } else {
+                let q = 1.0 / 255.0
+                let cb = std.f64.min(1.0, d.to_f64() / da.to_f64())
+                let cs = std.f64.min(1.0, s.to_f64() / sa.to_f64())
+                let bv = if cs <= 0.5 { cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb) } else { let dk = if cb <= 0.25 { ((16.0 * cb - 12.0) * cb + 4.0) * cb } else { std.f64.sqrt(cb) }; cb + (2.0 * cs - 1.0) * (dk - cb) }
+                let ad = da.to_f64() * q
+                let aa = sa.to_f64() * q
+                let co = (1.0 - aa) * (d.to_f64() * q) + (1.0 - ad) * (s.to_f64() * q) + aa * ad * bv
+                (std.f64.max(0.0, std.f64.min(1.0, co)) * 255.0 + 0.5).to_u32()
+            }
+        }
+        .Lighten => { let base = mul255(d, 255 - sa) + mul255(s, 255 - da); let extra = if d * sa >= s * da { mul255(d, sa) } else { mul255(s, da) }; base + extra }
+        .Darken => { let base = mul255(d, 255 - sa) + mul255(s, 255 - da); let extra = if d * sa <= s * da { mul255(d, sa) } else { mul255(s, da) }; base + extra }
     }
     if v > 255 { 255 } else { v }
 }
@@ -306,9 +325,80 @@ fn lay_f(d: f32, da: f32, s: f32, sa: f32, b: Blend, n: f32) -> u8 {
         .Screen => s + d - std.f32.min(255.0, s) * d * q
         .Multiply => s * d * q + s * (1.0f32 - da * q) + d * left
         .Difference => s + d - 2.0f32 * std.f32.min(s * da * q, d * sa * q)
+        .Overlay => {
+            let cb = if da > 0.0f32 { std.f32.min(1.0f32, d / da) } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { std.f32.min(1.0f32, s / sa) } else { 0.0f32 }
+            let bv = if cb <= 0.5f32 { 2.0f32 * cb * cs } else { 1.0f32 - 2.0f32 * (1.0f32 - cb) * (1.0f32 - cs) }
+            s * (1.0f32 - da * q) + d * left + sa * da * q * bv
+        }
+        .SoftLight => {
+            let cb = if da > 0.0f32 { std.f32.min(1.0f32, d / da) } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { std.f32.min(1.0f32, s / sa) } else { 0.0f32 }
+            let bv = if cs <= 0.5f32 { cb - (1.0f32 - 2.0f32 * cs) * cb * (1.0f32 - cb) } else { let dk = if cb <= 0.25f32 { ((16.0f32 * cb - 12.0f32) * cb + 4.0f32) * cb } else { std.f32.sqrt(cb) }; cb + (2.0f32 * cs - 1.0f32) * (dk - cb) }
+            s * (1.0f32 - da * q) + d * left + sa * da * q * bv
+        }
+        .Lighten => {
+            let cb = if da > 0.0f32 { d / da } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { s / sa } else { 0.0f32 }
+            s * (1.0f32 - da * q) + d * left + (if cb >= cs { sa * d * q } else { da * s * q })
+        }
+        .Darken => {
+            let cb = if da > 0.0f32 { d / da } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { s / sa } else { 0.0f32 }
+            s * (1.0f32 - da * q) + d * left + (if cb <= cs { sa * d * q } else { da * s * q })
+        }
     }
     let m = v + n
     (if m <= 0.0f32 { 0.0f32 } else if m >= 255.0f32 { 255.0f32 } else { m }).to_u8()
+}
+
+/// Lays a shadow from a blurred copy of a layer: moved by `dx, dy`, grown by `grow` around the box `bx, by, bw, bh`, tinted with `c` and faded by `alpha`. Only the copy's alpha is used.
+@overflow(wrap)
+pub fn Canvas.lay_shadow(mut cv: Canvas, s: Soft, q: Clip, alpha: f64, c: Rgba, dx: f64, dy: f64, grow: f64, bx: f64, by: f64, bw: f64, bh: f64) {
+    if q.empty() || alpha <= 0.0 || c.a == 0 || s.w == 0 || s.h == 0 { return }
+    let k = (alpha * c.a.to_f64() / 255.0).to_f32()
+    if k <= 0.0f32 { return }
+    let f = s.f.to_f64()
+    let sx = if bw > 0.0 { std.f64.max(1.0, bw + 2.0 * grow) / bw } else { 1.0 }
+    let sy = if bh > 0.0 { std.f64.max(1.0, bh + 2.0 * grow) / bh } else { 1.0 }
+    let cr = c.r.to_f32(); let cg = c.g.to_f32(); let cb = c.b.to_f32()
+    cv.touch(q.x0.to_u64(), q.y0.to_u64(), q.x1.to_u64(), q.y1.to_u64())
+    let src = s.px.view_of()
+    let sw = s.w.to_i64()
+    let sh = s.h.to_i64()
+    for y in q.y0.to_u64()..q.y1.to_u64() {
+        let yout = y.to_f64() + 0.5
+        let yo = by + bh / 2.0 + (yout - dy - (by + bh / 2.0)) / sy
+        let v = (yo - s.y.to_f64()) / f - 0.5
+        let v0 = std.f64.floor(v).to_i64()
+        let fv = (v - v0.to_f64()).to_f32()
+        let row0 = v0 >= 0 && v0 < sh
+        let row1 = v0 + 1 >= 0 && v0 + 1 < sh
+        let d = cv.px.items.slice_mut((y * cv.w + q.x0.to_u64()) * 4, (y * cv.w + q.x1.to_u64()) * 4)
+        for i in 0..d.len() / 4 {
+            let xout = q.x0.to_f64() + i.to_f64() + 0.5
+            let xo = bx + bw / 2.0 + (xout - dx - (bx + bw / 2.0)) / sx
+            let u = (xo - s.x.to_f64()) / f - 0.5
+            let u0 = std.f64.floor(u).to_i64()
+            let fu = (u - u0.to_f64()).to_f32()
+            let c0 = u0 >= 0 && u0 < sw
+            let c1 = u0 + 1 >= 0 && u0 + 1 < sw
+            let a0: f32 = if c0 && row0 { src[((v0 * sw + u0) * 4 + 3).to_u64()] } else { 0.0f32 }
+            let a1: f32 = if c1 && row0 { src[((v0 * sw + u0 + 1) * 4 + 3).to_u64()] } else { 0.0f32 }
+            let a2: f32 = if c0 && row1 { src[(((v0 + 1) * sw + u0) * 4 + 3).to_u64()] } else { 0.0f32 }
+            let a3: f32 = if c1 && row1 { src[(((v0 + 1) * sw + u0 + 1) * 4 + 3).to_u64()] } else { 0.0f32 }
+            let top = a0 + (a1 - a0) * fu
+            let low = a2 + (a3 - a2) * fu
+            let sa = (top + (low - top) * fv) * k
+            if sa <= 0.5f32 { continue }
+            let sn = sa * (1.0 / 255.0)
+            let left = 1.0f32 - sn
+            d[i * 4] = std.f32.min(255.0f32, cr * sn + d[i * 4].to_f32() * left + 0.5f32).to_u8()
+            d[i * 4 + 1] = std.f32.min(255.0f32, cg * sn + d[i * 4 + 1].to_f32() * left + 0.5f32).to_u8()
+            d[i * 4 + 2] = std.f32.min(255.0f32, cb * sn + d[i * 4 + 2].to_f32() * left + 0.5f32).to_u8()
+            d[i * 4 + 3] = std.f32.min(255.0f32, sa + d[i * 4 + 3].to_f32() * left + 0.5f32).to_u8()
+        }
+    }
 }
 
 /// Adds frames up, to average them: how motion blur is made.
@@ -436,6 +526,57 @@ pub fn Canvas.grain(mut cv: Canvas, k: f64, frame: u64) {
         std.simd.u32x8.store(n | (n << 8) | (n << 16), mut tmp, 0)
         std.simd.u8x32.store_slice(std.simd.u8x32.sat_sub(std.simd.u8x32.sat_add(std.simd.u8x32.load_slice(d, i), std.simd.u8x32.load_slice(tmp, 0)), down), mut d, i)
         i += 32
+    }
+}
+
+/// Colour grading for the finished frame: exposure in stops, contrast and saturation about 1, temperature and tint from -1 to 1, gamma above or below 1. Works on straight colour and keeps premultiplied alpha.
+@overflow(wrap)
+pub fn Canvas.grade(mut cv: Canvas, exposure: f64, contrast: f64, saturation: f64, temperature: f64, tint: f64, gamma: f64) {
+    if exposure == 0.0 && contrast == 1.0 && saturation == 1.0 && temperature == 0.0 && tint == 0.0 && gamma == 1.0 { return }
+    let gain = std.f64.pow(2.0, std.f64.max(-4.0, std.f64.min(4.0, exposure))).to_f32()
+    let con = std.f64.max(0.0, contrast).to_f32()
+    let sat = std.f64.max(0.0, saturation).to_f32()
+    let warm = temperature.to_f32()
+    let tintf = tint.to_f32()
+    let use_gamma = gamma != 1.0
+    let lut: Vec<f32> = []
+    if use_gamma {
+        let g = std.f64.max(0.01, gamma)
+        let inv = 1.0 / g
+        for i in 0..1025u64 { lut.push(std.f64.pow(i.to_f64() / 1024.0, inv).to_f32()) }
+    }
+    let d = cv.px.view_of_mut()
+    let n = cv.w * cv.h
+    for i in 0..n {
+        let a = d[i * 4 + 3]
+        if a == 0 { continue }
+        let inva = 1.0f32 / a.to_f32()
+        let r = d[i * 4].to_f32() * inva
+        let g = d[i * 4 + 1].to_f32() * inva
+        let b = d[i * 4 + 2].to_f32() * inva
+        r *= gain; g *= gain; b *= gain
+        r = r + 0.16f32 * warm + 0.08f32 * tintf
+        g = g - 0.16f32 * tintf
+        b = b - 0.16f32 * warm - 0.08f32 * tintf
+        r = (r - 0.5f32) * con + 0.5f32
+        g = (g - 0.5f32) * con + 0.5f32
+        b = (b - 0.5f32) * con + 0.5f32
+        let luma = 0.2126f32 * r + 0.7152f32 * g + 0.0722f32 * b
+        r = luma + (r - luma) * sat
+        g = luma + (g - luma) * sat
+        b = luma + (b - luma) * sat
+        r = if r < 0.0f32 { 0.0f32 } else if r > 1.0f32 { 1.0f32 } else { r }
+        g = if g < 0.0f32 { 0.0f32 } else if g > 1.0f32 { 1.0f32 } else { g }
+        b = if b < 0.0f32 { 0.0f32 } else if b > 1.0f32 { 1.0f32 } else { b }
+        if use_gamma {
+            r = lut[std.num.min(1024u64, (r * 1024.0f32 + 0.5f32).to_u64())]
+            g = lut[std.num.min(1024u64, (g * 1024.0f32 + 0.5f32).to_u64())]
+            b = lut[std.num.min(1024u64, (b * 1024.0f32 + 0.5f32).to_u64())]
+        }
+        let af = a.to_f32()
+        d[i * 4] = std.f32.min(255.0f32, r * af + 0.5f32).to_u8()
+        d[i * 4 + 1] = std.f32.min(255.0f32, g * af + 0.5f32).to_u8()
+        d[i * 4 + 2] = std.f32.min(255.0f32, b * af + 0.5f32).to_u8()
     }
 }
 

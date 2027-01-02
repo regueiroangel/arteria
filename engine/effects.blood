@@ -1,0 +1,123 @@
+namespace arteria
+
+// The desk every sound goes through, and the effects a scene can ask for.
+
+pub const SOUNDS: [str; 16] = ["none", "impact", "boom", "whoosh", "swish", "riser", "tick", "click", "pop", "typing", "counter", "chime", "shimmer", "drop", "splash", "glitch"]
+
+/// One effect. `at` is the moment it lands, in seconds from the start of the video: a riser ends there, a whoosh passes there, the others begin there. `n` is how many letters are typed. `own` ones were asked for, the others come with a movement.
+pub struct Cue { kind: str, at: f64, secs: f64, volume: f64, pitch: f64, pan: f64, n: u64, own: bool, path: str }
+
+@derive(Copy, Eq)
+enum Bus { Drums, Bass, Music, Lead, Fx, Hall, Room, Echo }
+fn Bus.at(b: Bus) -> u64 { match b { .Drums => 0, .Bass => 1, .Music => 2, .Lead => 3, .Fx => 4, .Hall => 5, .Room => 6, .Echo => 7 } }
+
+/// How much of a sound also goes to the hall, the room and the echo.
+@derive(Copy)
+struct Send { hall: f64, room: f64, echo: f64 }
+const DRY: Send = Send { hall: 0.0, room: 0.0, echo: 0.0 }
+fn hall(h: f64) -> Send { Send { hall: h, room: 0.0, echo: 0.0 } }
+fn room(r: f64) -> Send { Send { hall: 0.0, room: r, echo: 0.0 } }
+
+/// A moment when everything else makes way: `deep` is how far, from 0 to 1, `secs` how long it takes to come back.
+@derive(Copy)
+struct Pump { at: f64, deep: f64, secs: f64 }
+
+/// The mixing desk: a wave for each bus, all as long as the video.
+pub struct Mixer { n: u64, bus: Vec<Wave>, pumps: Vec<Pump>, dice: Dice }
+
+fn Mixer.new(n: u64, seed: u64) -> Mixer { let m = Mixer { n, bus: [], pumps: [], dice: Dice.new(seed) }; for _ in 0..8u64 { m.bus.push(Wave.rest(n)) }; m }
+
+/// Lays a sound on a bus. `at` may be before the start: what comes earlier is left out.
+fn Mixer.put(mut m: Mixer, b: Bus, w: Wave, at: f64, vol: f64, pan: f64, s: Send) {
+    let from = std.f64.floor(at * FS + 0.5).to_i64()
+    let skip = if from < 0 { (0 - from).to_u64() } else { 0 }
+    let to = if from < 0 { 0 } else { from.to_u64() }
+    let n = w.l.len()
+    if skip >= n || to >= m.n || vol <= 0.0 { return }
+    let long = std.num.min(n - skip, m.n - to)
+    let (gl, gr) = (std.f64.sqrt(1.0 - std.f64.max(-1.0, std.f64.min(1.0, pan)) * 0.95) * vol, std.f64.sqrt(1.0 + std.f64.max(-1.0, std.f64.min(1.0, pan)) * 0.95) * vol)
+    m.bus[b.at()].join(w, skip, to, long, gl, gr)
+    if s.hall > 0.0 { m.bus[5].join(w, skip, to, long, gl * s.hall, gr * s.hall) }
+    if s.room > 0.0 { m.bus[6].join(w, skip, to, long, gl * s.room, gr * s.room) }
+    if s.echo > 0.0 { m.bus[7].join(w, skip, to, long, gl * s.echo, gr * s.echo) }
+}
+fn Wave.join(mut o: Wave, w: Wave, skip: u64, to: u64, long: u64, gl: f64, gr: f64) {
+    let (a, b) = (gl.to_f32(), gr.to_f32())
+    for i in 0..long { o.l[to + i] += w.l[skip + i] * a; o.r[to + i] += w.r[skip + i] * b }
+}
+fn Mixer.mono(mut m: Mixer, b: Bus, move x: Vec<f32>, at: f64, vol: f64, pan: f64, s: Send) { m.put(b, Wave.both(move x), at, vol, pan, s) }
+/// Lays a sound so that it ends at `at`.
+fn Mixer.until(mut m: Mixer, b: Bus, w: Wave, at: f64, vol: f64, pan: f64, s: Send) { m.put(b, w, at - w.l.len().to_f64() / FS, vol, pan, s) }
+fn Mixer.pump(mut m: Mixer, at: f64, deep: f64, secs: f64) { m.pumps.push(Pump { at, deep, secs }) }
+
+/// Plays one effect. `tonic` is the note the music stands on, so that what has a pitch is in tune with it.
+fn Mixer.play(mut m: Mixer, c: Cue, tonic: f64, minor: bool) {
+    let v = c.volume
+    let t = c.at
+    let p = c.pitch
+    let k = std.f64.pow(2.0, p / 12.0)
+    let own = c.secs
+    let d = Dice.new(m.dice.s % 100003 + (t * 1000.0).to_u64() * 7 + 11)
+    let _ = m.dice.next()
+    if c.kind == "impact" {
+        m.mono(.Fx, boom(hertz(26.0 + (tonic - 24.0) % 12.0) * k, 1.5, mut d), t, 0.85 * v, 0.0, hall(0.16))
+        m.mono(.Fx, taiko(38.0 + p, 1.1, mut d), t, 0.6 * v, c.pan * 0.4, hall(0.3))
+        m.put(.Fx, crash(1.3, 7000.0, mut d), t, 0.13 * v, c.pan * 0.5, hall(0.25))
+        m.pump(t, 0.65 * std.f64.min(1.0, v), 0.45)
+    }
+    if c.kind == "boom" {
+        m.mono(.Fx, boom(hertz(26.0 + (tonic - 24.0) % 12.0) * k, if own > 0.0 { own } else { 2.4 }, mut d), t, 1.0 * v, 0.0, hall(0.12))
+        m.pump(t, 0.6 * std.f64.min(1.0, v), 0.6)
+    }
+    if c.kind == "whoosh" { let s = if own > 0.0 { own } else { 0.9 }; m.put(.Fx, whoosh(s, 0.62, 260.0 * k, 6200.0 * k, 1.5, if c.pan < 0.0 { -0.7 } else { 0.7 }, mut d), t - s * 0.62, 0.62 * v, 0.0, hall(0.14)) }
+    if c.kind == "swish" { let s = if own > 0.0 { own } else { 0.34 }; m.put(.Fx, whoosh(s, 0.42, 900.0 * k, 8500.0 * k, 1.1, 0.35, mut d), t - s * 0.42, 0.4 * v, c.pan * 0.6, room(0.25)) }
+    if c.kind == "riser" { let s = std.f64.max(0.1, std.f64.min(t, if own > 0.0 { own } else { 1.6 })); m.until(.Fx, riser(s, tonic + p, 12.0, 7500.0, mut d), t, 0.62 * v, c.pan * 0.4, hall(0.16)) }
+    if c.kind == "tick" { m.mono(.Fx, tick(tonic + 36.0 + p), t, 0.5 * v, c.pan * 0.7, room(0.3)) }
+    if c.kind == "click" {
+        m.mono(.Fx, key_press(1.0, mut d), t, 0.85 * v, c.pan * 0.5, room(0.35))
+        m.mono(.Fx, tick(tonic + 24.0 + p), t, 0.25 * v, c.pan * 0.5, room(0.2))
+    }
+    if c.kind == "pop" {
+        m.mono(.Fx, bubble(hertz(tonic + 12.0 + p), 0.13, 1.1), t, 0.62 * v, c.pan * 0.7, room(0.3))
+        m.mono(.Fx, tick(tonic + 36.0 + p), t, 0.14 * v, c.pan * 0.7, hall(0.15))
+    }
+    if c.kind == "typing" {
+        // Fingers are never even, and one in a while is the space bar.
+        let s = if own > 0.0 { own } else { 1.2 }
+        let n = std.num.max(2u64, std.num.min(if c.n > 0 { c.n } else { (s * 13.0).to_u64() }, (s * 17.0).to_u64()))
+        for i in 0..n {
+            let u = (i.to_f64() + 0.35 * d.side()) / n.to_f64()
+            m.mono(.Fx, key_press(0.6 + 0.4 * d.next(), mut d), t + s * std.f64.max(0.0, u), 0.55 * v, c.pan * 0.5 + 0.25 * d.side(), room(0.3))
+        }
+    }
+    if c.kind == "counter" {
+        // Ticks that slow down as the number arrives, and a note when it is there.
+        let s = if own > 0.0 { own } else { 1.0 }
+        let n = std.f64.max(6.0, std.f64.min(40.0, s * 20.0)).to_u64()
+        for i in 0..n { let u = i.to_f64() / n.to_f64(); m.mono(.Fx, tick(tonic + 31.0 + p + 5.0 * u), t + s * (1.0 - std.f64.pow(1.0 - u, 0.42)), (0.16 + 0.2 * u) * v, c.pan * 0.5 + 0.2 * d.side(), room(0.25)) }
+        m.mono(.Fx, glass(tonic + 24.0 + p, 1.2, 0.5), t + s, 0.26 * v, c.pan * 0.5, hall(0.35))
+    }
+    if c.kind == "chime" {
+        for q in [(0.0f64, 24.0f64, 0.42f64), (0.075, 31.0, 0.34), (0.15, 36.0, 0.3)] { m.mono(.Fx, glass(tonic + q.1 + p, 1.7, 0.7), t + q.0, q.2 * v, c.pan * 0.5 + 0.2 * (q.0 * 8.0 - 0.6), Send { hall: 0.45, room: 0.0, echo: 0.15 }) }
+    }
+    if c.kind == "shimmer" {
+        let s = if own > 0.0 { own } else { 1.2 }
+        let steps: [f64; 6] = [0.0, if minor { 3.0 } else { 4.0 }, 7.0, 12.0, 14.0, 19.0]
+        for i in 0..16u64 { let u = i.to_f64() / 16.0; m.mono(.Fx, glass(tonic + 36.0 + p + steps[(d.next() * 5.99).to_u64()], 0.9, 0.4), t + s * std.f64.pow(u, 1.2), 0.15 * (1.0 - 0.5 * u) * v, d.side() * 0.85, Send { hall: 0.6, room: 0.0, echo: 0.2 }) }
+    }
+    if c.kind == "drop" {
+        m.mono(.Fx, gulp(190.0 * k, 6, 0.2, mut d), t, 0.7 * v, c.pan * 0.6, hall(0.3))
+        m.mono(.Fx, bubble(hertz(tonic + 12.0 + p), 0.16, 1.2), t + 0.02, 0.35 * v, c.pan * 0.6, hall(0.4))
+    }
+    if c.kind == "splash" { m.put(.Fx, splash(if own > 0.0 { own } else { 2.0 }, 1.0 / k, mut d), t, 0.85 * v, c.pan * 0.4, hall(0.3)); m.mono(.Fx, gulp(95.0 * k, 9, 0.35, mut d), t + 0.01, 0.6 * v, 0.0, hall(0.25)) }
+    if c.kind == "glitch" {
+        let s = if own > 0.0 { own } else { 0.4 }
+        let n = std.f64.max(4.0, s * 34.0).to_u64()
+        for i in 0..n {
+            let u = i.to_f64() / n.to_f64()
+            let x = if d.next() < 0.6 { tick(tonic + 24.0 + p + std.f64.floor(d.next() * 24.0)) } else { let q = hiss(0.012 + 0.03 * d.next(), mut d); fade_ear(mut q, 0.0005, 30.0, 0.003); q }
+            dust(mut x, 6 + (d.next() * 14.0).to_u64(), 7.0)
+            m.mono(.Fx, move x, t + s * u, 0.34 * (1.0 - 0.4 * u) * v, d.side() * 0.8, room(0.25))
+        }
+    }
+}

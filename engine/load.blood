@@ -122,6 +122,15 @@ pub fn hear(mut s: Scene) needs { std.sys.Process } fails { Broken } {
     }
 }
 
+/// Works out the sound of the scene and puts it in a file in `tmp`, first in the list of sounds. Nothing happens when the scene has none.
+pub fn score(mut s: Scene, tmp: str) needs { std.sys.Fs } fails { Broken } {
+    if !s.score.on { return }
+    let m = s.score.mix(s.secs)
+    let file = "$tmp/sound.wav"
+    try { std.sys.Fs.make_dir_all(tmp)?; std.sys.Fs.write(file, m.wave.file())? } catch { _ => fail Broken { why: "cannot write the sound to $file" } }
+    s.sounds.push(Sound { file, path: "sound", at: 0.0, skip: 0.0, secs: 0.0, volume: 1.0, fade_in: 0.0, fade_out: 0.0, mono: false, duck: false })
+}
+
 /// Loads fonts, pictures and the frames of clips that fall in `from..to`. `tmp` is where clip frames go.
 /// `detail` below 1 reads clips smaller than they are drawn, for thumbnails.
 pub fn load(move scene: Scene, from: u64, to: u64, tmp: str, detail: f64) -> Show needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Broken } {
@@ -161,17 +170,60 @@ pub fn load(move scene: Scene, from: u64, to: u64, tmp: str, detail: f64) -> Sho
             let p = sh.scene.parts[i]
             let end = p.at + p.secs + (if i + 1 < sh.scene.parts.len() { sh.scene.parts[i + 1].turn_secs } else { 0.0 })
             if to > from && (p.at - 0.001 > to.to_f64() / fps || end + 0.001 < from.to_f64() / fps) { continue }
-            try { d.make(sh, p.layers, mut made)? } catch { _ => fail Broken { why: "${p.name}: cannot work out its formulas" } }
+            try { d.make(sh, p.layers, mut made)? } catch { _ => { if sh.scene.clips.len() > 0 { try { std.sys.Fs.remove_tree(tmp)? } catch { _ => {} } }; fail Broken { why: "${p.name}: cannot work out its formulas" } } }
         }
-        try { d.make(sh, sh.scene.over, mut made)? } catch { _ => fail Broken { why: "cannot work out the formulas of the overlay" } }
+        try { d.make(sh, sh.scene.over, mut made)? } catch { _ => { if sh.scene.clips.len() > 0 { try { std.sys.Fs.remove_tree(tmp)? } catch { _ => {} } }; fail Broken { why: "cannot work out the formulas of the overlay" } } }
     }
     sh.made = move made
     sh
 }
 
-/// Where the particles that make a text end up: points all over its letters, measured from its middle.
-fn spots(p: Cells, fonts: Vec<Font>) -> Vec<f64> {
+/// Where the particles of a form end up: points all over a text, a path or a picture, measured from its middle.
+fn spots(p: Cells, fonts: Vec<Font>) -> Vec<f64> needs { std.sys.Fs } {
+    if p.words.len() == 0 { return [] }
     let w = p.words[0]
+    // A path form: wide is -1 and along holds its line.
+    if w.wide == -1.0 {
+        if w.along.len() == 0 { return [] }
+        let line = w.along[0].clone()
+        if line.x.len() == 0 { return [] }
+        let b = line.bounds()
+        let bw = std.f64.max(0.0, b.2 - b.0)
+        let bh = std.f64.max(0.0, b.3 - b.1)
+        let thick = 10.0
+        let edge = thick + 4.0
+        let cv = Canvas.clear((bw + 2.0 * edge).to_u64() + 2, (bh + 2.0 * edge).to_u64() + 2)
+        let all = Clip { x0: 0, y0: 0, x1: cv.w.to_i64(), y1: cv.h.to_i64() }
+        let brush = Brush.new(cv.w)
+        let o = Outline.new()
+        line.band(thick, true, 1.0, 1.0, 1.0, mut o)
+        cv.solid(mut brush, o, Affine.move_by(edge - b.0, edge - b.1), all, Rgba { r: 255, g: 255, b: 255, a: 255 }, 1.0)
+        let cx = edge + bw / 2.0
+        let cy = edge + bh / 2.0
+        if p.even > 0.0 { return on_grid(cv, p.even, cx, cy) }
+        return scatter(cv, p.n, cx, cy, p.seed)
+    }
+    // A picture form: wide is -2 and the span holds the file name.
+    if w.wide == -2.0 {
+        if w.spans.len() == 0 { return [] }
+        let file = w.spans[0].text.clone()
+        let data = try { std.sys.Fs.read(file)? } catch { _ => { let e: Vec<u8> = []; e } }
+        if data.len() == 0 { return [] }
+        let got: Option<Canvas> = try {
+            let im = image.decode(data.view_of(), image.Caps.default())?
+            let image.Image { w: iw, h: ih, pixels } = move im
+            let pic = Pic.from_rgba(iw.to_u64(), ih.to_u64(), move pixels)
+            let cv = Canvas.clear(pic.w, pic.h)
+            let _ = std.slice.copy_bytes(mut cv.px.view_of_mut(), pic.px.view_of())
+            cv.x0 = 0; cv.y0 = 0; cv.x1 = cv.w; cv.y1 = cv.h
+            .Some(cv)
+        } catch { _ => .None }
+        let .Some(cv) = got else { return [] }
+        let cx = cv.w.to_f64() / 2.0
+        let cy = cv.h.to_f64() / 2.0
+        if p.even > 0.0 { return on_grid(cv, p.even, cx, cy) }
+        return scatter(cv, p.n, cx, cy, p.seed)
+    }
     let none: Vec<Series> = []
     let l = lay(w, fonts, w.told(0.0, 0, 1.0, none), Wear { weight: p.weight, width: p.width, space: 0.0, t: 0.0 }, [])
     let edge = l.size * 0.4
@@ -189,7 +241,7 @@ fn spots(p: Cells, fonts: Vec<Font>) -> Vec<f64> {
 }
 
 /// Lays out every text that does not change.
-fn set_words(mut ls: Vec<Layer>, fonts: Vec<Font>) {
+fn set_words(mut ls: Vec<Layer>, fonts: Vec<Font>) needs { std.sys.Fs } {
     for l in mut ls {
         let k = std.mem.replace(mut l.kind, Kind.Picture { id: 0, fit: .Cover, crisp: false })
         if l.mask.len() > 0 { set_words(mut l.mask, fonts) }
@@ -204,9 +256,11 @@ fn set_words(mut ls: Vec<Layer>, fonts: Vec<Font>) {
     }
 }
 
-/// Removes the clip frames.
+/// Removes the clip frames and the sound.
 pub fn Show.clean(sh: Show, tmp: str) needs { std.sys.Fs } {
-    if sh.reels.len() > 0 { try { std.sys.Fs.remove_tree(tmp)? } catch { _ => {} } }
+    let heard = false
+    for x in sh.scene.sounds { if x.path == "sound" { heard = true } }
+    if sh.reels.len() > 0 || heard { try { std.sys.Fs.remove_tree(tmp)? } catch { _ => {} } }
 }
 
 pub fn number(s: str, name: str) -> f64 fails { Broken } {

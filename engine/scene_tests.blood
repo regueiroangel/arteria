@@ -109,3 +109,112 @@ test "Windows paths: absolute file names are not joined to the scene folder" {
     assert joined("films", "media\\a.png") == "films/media\\a.png"
     assert joined("", "a.png") == "a.png"
 }
+
+test "negative and all-negative plot data keep their shape" {
+    provide { std.sys.Host } {
+        let s = try { read_scene("{\"data\": {\"neg\": [-10, -5, -1], \"all\": [-20, -10, -15]}, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"path\", \"plot\": {\"data\": \"neg\", \"w\": 60, \"h\": 20}}, {\"type\": \"path\", \"plot\": {\"data\": \"all\", \"w\": 60, \"h\": 20}}, {\"type\": \"path\", \"plot\": {\"data\": \"neg\", \"w\": 60, \"h\": 20, \"min\": -20, \"max\": 0}}]}]}", "", false)? } catch { _ => { assert false } }
+        if s.parts[0].layers[0].kind is .Path { shape } {
+            let y = shape.line.y
+            assert y.len() == 3
+            assert y[0] == 20.0 && y[2] == 0.0 && y[1] > 8.0 && y[1] < 10.0
+        } else { assert false }
+        if s.parts[0].layers[1].kind is .Path { shape } {
+            let y = shape.line.y
+            assert y[0] == 20.0 && y[1] == 0.0 && y[2] == 10.0
+        } else { assert false }
+        if s.parts[0].layers[2].kind is .Path { shape } {
+            let y = shape.line.y
+            assert y[0] == 10.0 && y[2] == 1.0
+        } else { assert false }
+    }
+}
+
+test "hue keyframes must be non-negative and in order" {
+    provide { std.sys.Host } {
+        let e = wrong(with_layer("{\"type\": \"rect\", \"w\": 4, \"h\": 4, \"animate\": {\"color\": [[0, \"#ff0000\"], [0.5, \"#00ff00\"], [0.4, \"#0000ff\"]]}}"))
+        assert e.len() == 1
+        assert e[0].starts_with("scenes[0].layers[0].animate.color[2][0]:")
+        assert e[0].contains("must go forward in time")
+        let n = wrong(with_layer("{\"type\": \"rect\", \"w\": 4, \"h\": 4, \"animate\": {\"color\": [[-1, \"#ff0000\"], [0.5, \"#00ff00\"]]}}"))
+        assert n.len() == 1
+        assert n[0].starts_with("scenes[0].layers[0].animate.color[0][0]:")
+        assert n[0].contains("at least 0")
+    }
+}
+
+test "repeat numbers text inside groups" {
+    provide { std.sys.Host } {
+        let s = try { read_scene(with_layer("{\"type\": \"group\", \"repeat\": {\"count\": 2, \"x\": 10}, \"layers\": [{\"type\": \"text\", \"text\": \"L{n}\"}]}"), "", false)? } catch { _ => { assert false } }
+        assert s.parts[0].layers.len() == 2
+        if s.parts[0].layers[0].kind is .Group { inside } { if inside[0].kind is .Words { w } { assert w.spans[0].text == "L1" } else { assert false } } else { assert false }
+        if s.parts[0].layers[1].kind is .Group { inside } { if inside[0].kind is .Words { w } { assert w.spans[0].text == "L2" } else { assert false } } else { assert false }
+    }
+}
+
+test "shape only counts real animation fields as moving" {
+    provide { std.sys.Host } {
+        let text = "{\"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"pixels\", \"formula\": \"d = shape(x, y); r = d > 0; g = 0; b = 0; a = 1\", \"shape\": {\"type\": \"text\", \"text\": \"start\"}}]}]}"
+        let s = try { read_scene(text, "", false)? } catch { _ => { assert false } }
+        if s.parts[0].layers[0].kind is .Pixels { pixels } { assert !pixels.moves } else { assert false }
+    }
+}
+
+test "post grade is read, validated and clips out of range" {
+    provide { std.sys.Host } {
+        let s = try { read_scene("{\"scenes\": [{\"duration\": 1, \"post\": {\"grade\": {\"exposure\": 0.5, \"contrast\": 1.2, \"saturation\": 0.8, \"temperature\": 0.2, \"tint\": -0.1, \"gamma\": 1.5}}}]}", "", false)? } catch { _ => { assert false } }
+        let g = s.parts[0].post[0].grade
+        assert g.exposure.at(0.0) == 0.5 && g.contrast.at(0.0) == 1.2
+        assert g.saturation.at(0.0) == 0.8 && g.temperature.at(0.0) == 0.2
+        assert g.tint.at(0.0) == -0.1 && g.gamma.at(0.0) == 1.5
+        let bad = wrong("{\"scenes\": [{\"duration\": 1, \"post\": {\"grade\": {\"exposure\": 9}}}]}")
+        assert bad[0].starts_with("scenes[0].post.grade.exposure:")
+        let bad2 = wrong("{\"scenes\": [{\"duration\": 1, \"post\": {\"animate\": {\"gamma\": [[0, 1], [1, 9]]}}}]}")
+        assert bad2[0].starts_with("scenes[0].post.animate.gamma[1][1]:")
+        let conic = wrong(with_layer("{\"type\": \"rect\", \"w\": 4, \"h\": 4, \"fill\": {\"type\": \"conic\", \"cx\": 2}}"))
+        assert conic[0].starts_with("scenes[0].layers[0].fill.cx:")
+    }
+}
+
+test "onBeat is read, from styles and into copies" {
+    provide { std.sys.Host } {
+        let s = try { read_scene("{\"styles\": {\"thump\": {\"onBeat\": {\"scale\": 0.04, \"x\": 1, \"y\": -6, \"rotate\": 2, \"opacity\": 0.12, \"glow\": 0.3, \"minEnergy\": 0.2, \"power\": 2}}}, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"rect\", \"w\": 4, \"h\": 4, \"style\": \"thump\", \"repeat\": {\"count\": 3, \"x\": 10}}, {\"type\": \"text\", \"text\": \"a\", \"onBeat\": {}}, {\"type\": \"text\", \"text\": \"b\"}, {\"type\": \"text\", \"text\": \"c\", \"style\": \"thump\", \"onBeat\": {\"y\": 5}}]}]}", "", false)? } catch { _ => { assert false } }
+        let ls = s.parts[0].layers
+        assert ls.len() == 6
+        for i in 0..3u64 {
+            let .Some(b) = ls[i].on_beat else { assert false }
+            assert b.scale == 0.04 && b.x == 1.0 && b.y == -6.0 && b.rotate == 2.0
+            assert b.opacity == 0.12 && b.glow == 0.3 && b.least == 0.2 && b.power == 2.0
+        }
+        let .Some(d) = ls[3].on_beat else { assert false }
+        assert d.scale == 0.0 && d.x == 0.0 && d.y == 0.0 && d.rotate == 0.0 && d.opacity == 0.0 && d.glow == 0.0 && d.least == 0.0 && d.power == 1.0
+        assert ls[4].on_beat is .None
+        // What a layer says itself takes the place of what its style says, whole, as with any other field.
+        let .Some(o) = ls[5].on_beat else { assert false }
+        assert o.y == 5.0 && o.scale == 0.0
+    }
+}
+
+fn off_beat(q: str) -> Vec<str> needs { std.sys.Fs } { wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"onBeat\": $q}")) }
+
+test "a wrong onBeat names the field" {
+    provide { std.sys.Host } {
+        assert off_beat("{\"scal\": 1}")[0].starts_with("scenes[0].layers[0].onBeat.scal: unknown field. Did you mean \"scale\"?")
+        assert off_beat("{\"power\": 9}")[0] == "scenes[0].layers[0].onBeat.power: expected a number from 0.250 to 8, got 9"
+        assert off_beat("{\"power\": 0.1}")[0].starts_with("scenes[0].layers[0].onBeat.power: ")
+        assert off_beat("{\"minEnergy\": 1.5}")[0].starts_with("scenes[0].layers[0].onBeat.minEnergy: expected a number from 0 to 1")
+        assert off_beat("{\"minEnergy\": -0.5}").len() == 1
+        assert off_beat("{\"y\": \"up\"}")[0].starts_with("scenes[0].layers[0].onBeat.y: expected a number")
+        assert off_beat("0.5")[0].starts_with("scenes[0].layers[0].onBeat: expected an object")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"onbeat\": {}}"))[0].contains("Did you mean \"onBeat\"?")
+    }
+}
+
+test "a shape the music moves is a moving shape" {
+    provide { std.sys.Host } {
+        for (inner, moves) in [("\"style\": \"thump\"", true), ("\"radius\": 2", false)] {
+            let text = "{\"styles\": {\"thump\": {\"onBeat\": {\"scale\": 0.5}}}, \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"pixels\", \"formula\": \"r = shape(x, y) > 0; a = 1\", \"shape\": {\"type\": \"group\", \"layers\": [{\"type\": \"rect\", \"w\": 9, \"h\": 9, $inner}]}}]}]}"
+            let s = try { read_scene(text, "", false)? } catch { _ => { assert false } }
+            if s.parts[0].layers[0].kind is .Pixels { pixels } { assert pixels.moves == moves } else { assert false }
+        }
+    }
+}
