@@ -70,16 +70,28 @@ fn mean(px: [u8], w: u64, x0: u64, y0: u64, x1: u64, y1: u64) -> (u32, u32, u32,
     let rows: u64 = 0
     let skip: u64 = if y1 - y0 > 7 { 2 } else { 1 }
     let y = y0
+    let low = px_all(0xFFFF)
+    let even = px_all(0x00FF00FF)
+    let (r8, g8, b8, a8) = (px_all(0), px_all(0), px_all(0), px_all(0))
     while y < y1 {
         let s = px[(y * w + x0) * 4..(y * w + x1) * 4]
-        // Four sums of 16 bits side by side: a row of 256 pixels fits.
+        // Eight pixels at a time: a half lane holds 256 of them, a row of 2,048.
+        let from: u64 = 0
+        while from + 32 <= s.len {
+            let rb = px_all(0)
+            let ga = px_all(0)
+            let to = std.num.min(s.len / 32 * 32, from + 8192)
+            while from < to { let v = std.simd.u32x8.load(s, from); rb = rb + (v & even); ga = ga + ((v >> 8) & even); from += 32 }
+            r8 = r8 + (rb & low); b8 = b8 + (rb >> 16); g8 = g8 + (ga & low); a8 = a8 + (ga >> 16)
+        }
         let v: u64 = 0
-        let i: u64 = 0
+        let i = from
         while i + 3 < s.len { v += spread(s, i); i += 4 }
         r += v & 0xFFFF; b += (v >> 16) & 0xFFFF; g += (v >> 32) & 0xFFFF; a += v >> 48
         rows += 1
         y += skip
     }
+    r += std.simd.u32x8.reduce_add(r8).to_u64(); g += std.simd.u32x8.reduce_add(g8).to_u64(); b += std.simd.u32x8.reduce_add(b8).to_u64(); a += std.simd.u32x8.reduce_add(a8).to_u64()
     let n = std.num.max(1u64, rows * (x1 - x0))
     ((r / n).to_u32(), (g / n).to_u32(), (b / n).to_u32(), (a / n).to_u32())
 }
@@ -111,10 +123,22 @@ fn Canvas.stamp(mut cv: Canvas, m: Marks, x0: u64, y0: u64, x1: u64, y1: u64, k:
     let w = cv.w
     let a = spread_of(under)
     let b = spread_of(ink)
+    let wide = x1 - x0
+    let (under8, ink8) = (px_all(under), px_all(ink))
+    let marks = m.px.view_of()[k * side * side..(k + 1) * side * side]
+    let row = y0 % side
     for y in y0..y1 {
-        let cov = m.px.view_of()[(k * side + y % side) * side..(k * side + y % side + 1) * side]
+        let cov = marks[row * side..row * side + wide]
+        row += 1
+        if row == side { row = 0 }
         let d = cv.px.items.slice_mut((y * w + x0) * 4, (y * w + x1) * 4)
-        for i in 0..x1 - x0 {
+        let i: u64 = 0
+        while i + 8 <= wide {
+            let c = std.bytes.load_u64_le(cov, i)
+            std.simd.u32x8.store(if c == 0 { under8 } else if c == 0xFFFFFFFFFFFFFFFF { ink8 } else { px_lerp(under8, ink8, px_full(px_16(px_deal(c, PX_TWO)))) }, mut d, i * 4)
+            i += 8
+        }
+        for i in i..wide {
             let c = cov[i].to_u64()
             std.bytes.store_u32_le_slice(mut d, i * 4, if c == 0 { under } else if c == 255 { ink } else { pack(lerp4(a, b, c + (c >> 7))) })
         }

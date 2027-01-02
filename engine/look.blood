@@ -48,10 +48,10 @@ pub fn sheet(sh: Show, at: Vec<u64>, cols: u64, wide: u64, jobs: u64) -> image.I
             let a = ((y + row) * cv.w + x) * 4
             let d = cv.px.items.slice_mut(a, a + n)
             let s = t.im.pixels.view_of()[row * n..(row + 1) * n]
-            for i in 0..n { d[i] = s[i] }
+            let _ = std.slice.copy_bytes(mut d, s)
         }
         let text = "${fixed(at[t.i].to_f64() / sh.scene.fps.to_f64(), 2)}s  frame ${at[t.i]}"
-        let w = Words { spans: [Span { text: text.clone(), c: Rgba { r: 235, g: 238, b: 245, a: 255 }, font: 0 }], size: 20.0, align: 0.0, lead: 1.0, wide: 0.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }
+        let w = Words { spans: [Span { text: text.clone(), c: Rgba { r: 235, g: 238, b: 245, a: 255 }, font: 0 }], size: 20.0, align: 0.0, lead: 1.0, wide: 0.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], line: Rgba { r: 0, g: 0, b: 0, a: 0 }, flex: false, laid: Laid.none() }
         for p in lay(w, fonts, [text], Wear.plain(), []).puts { cv.solid(mut brush, fonts[0].glyphs[p.slot].coarse, Affine.move_by(x.to_f64() + p.x, (y + high + 8).to_f64() + p.y).on(Affine.scale(20.0, 20.0)), all, p.c, 1.0) }
     }
     let Canvas { w, h, px, .. } = move cv
@@ -65,9 +65,15 @@ struct Seen { path: str, name: str, what: str, x: f64, y: f64, w: f64, h: f64, c
 @derive(Copy)
 struct Mark { x: f64, y: f64, low: bool }
 
-fn see(ls: Vec<Layer>, sh: Show, t: f64, frame: u64, lens: Lens, base: Space, all: bool, mut out: Vec<Seen>) {
+fn quiet_pulse() -> Pulse { Pulse { beat: 0.0, bar: 0.0, hit: 0.0, energy: 0.0 } }
+
+fn pulse_for(sh: Show, t: f64) -> Pulse { if sh.scene.score.mood > 0 && sh.scene.score.music > 0.0 { sh.scene.score.at(t) } else { quiet_pulse() } }
+
+fn see(ls: Vec<Layer>, sh: Show, t: f64, frame: u64, lens: Lens, base: Space, pulse: Pulse, all: bool, mut out: Vec<Seen>) {
     for l in ls {
-        if (!l.judged && !all) || t < l.start || t >= l.end || l.opacity.at(t) < 0.5 { continue }
+        let k = if l.on_beat is .Some(_) { l.kick(pulse) } else { Kick.none() }
+        let opa = std.f64.max(0.0, std.f64.min(1.0, l.opacity.at(t) + k.alpha))
+        if (!l.judged && !all) || t < l.start || t >= l.end || opa < 0.5 { continue }
         let what = ""
         // Whether nothing can be seen through it.
         let hides = false
@@ -84,10 +90,10 @@ fn see(ls: Vec<Layer>, sh: Show, t: f64, frame: u64, lens: Lens, base: Space, al
             .Pixels { .. } => { continue }
         }
         let (w, h) = l.box(t, sh, laid)
-        let s = l.place(t, base, w, h, 0.0, 0.0)
+        let s = l.put(t, base, w, h, 0.0, 0.0, k)
         if l.kind is .Group { inside, cut, .. } {
             let first = out.len()
-            see(inside, sh, t, frame, lens, s, all, mut out)
+            see(inside, sh, t, frame, lens, s, pulse, all, mut out)
             // What a clip cuts off covers nothing.
             if cut {
                 let c = cover(lens.see(s), 0.0, 0.0, w, h)
@@ -152,7 +158,12 @@ pub fn advice(sh: Show) -> Vec<str> {
         for i in 0..n {
             let t = (i.to_f64() + 0.5) * p.secs / n.to_f64()
             let seen: Vec<Seen> = []
-            see(p.layers, sh, t, ((p.at + t) * sh.scene.fps.to_f64()).to_u64(), sh.scene.lens(k), sh.scene.world(k, t), false, mut seen)
+            see(p.layers, sh, t, ((p.at + t) * sh.scene.fps.to_f64()).to_u64(), sh.scene.lens(k), sh.scene.world(k, t), quiet_pulse(), false, mut seen)
+            let peak_seen: Vec<Seen> = []
+            if sh.scene.score.mood > 0 && sh.scene.score.music > 0.0 {
+                let live = sh.scene.score.at(p.at + t)
+                see(p.layers, sh, t, ((p.at + t) * sh.scene.fps.to_f64()).to_u64(), sh.scene.lens(k), sh.scene.world(k, t), Pulse { beat: live.beat, bar: live.bar, hit: 1.0, energy: live.energy }, false, mut peak_seen)
+            }
             for s in seen {
                 if s.letters == 0 { continue }
                 let at = reads.find_index { r => r.path == s.path }
@@ -165,6 +176,15 @@ pub fn advice(sh: Show) -> Vec<str> {
                 if !moving && (s.x < 0.0 || s.y < 0.0 || s.x + s.w > w || s.y + s.h > h) && !said.contains("out $who") {
                     said.push("out $who")
                     out.push("$who goes outside the frame at ${fixed(p.at + t, 1)}s: x ${short(s.x)} to ${short(s.x + s.w)}, y ${short(s.y)} to ${short(s.y + s.h)} in ${short(w)} x ${short(h)}")
+                } else if !moving && !said.contains("out $who") {
+                    let found = peak_seen.find_index { b => b.path == s.path }
+                    if found is .Some(pi) {
+                        let pb = peak_seen[pi]
+                        if pb.x < 0.0 || pb.y < 0.0 || pb.x + pb.w > w || pb.y + pb.h > h {
+                            said.push("out $who")
+                            out.push("$who goes outside the frame on a beat at ${fixed(p.at + t, 1)}s: x ${short(pb.x)} to ${short(pb.x + pb.w)}, y ${short(pb.y)} to ${short(pb.y + pb.h)} in ${short(w)} x ${short(h)}")
+                        }
+                    }
                 }
                 let edge = std.f64.min(std.f64.min(s.x, s.y), std.f64.min(w - s.x - s.w, h - s.y - s.h))
                 if !moving && edge >= 0.0 && edge < std.f64.min(w, h) * 0.035 && !said.contains("edge $who") { said.push("edge $who"); out.push("$who is only ${short(edge)} px from the edge of the frame at ${fixed(p.at + t, 1)}s; leave ${fixed(std.f64.min(w, h) * 0.05, 0)} or more") }
@@ -210,8 +230,9 @@ pub fn boxes(sh: Show, n: u64) -> Vec<str> {
     while i + 1 < sh.scene.parts.len() && t >= sh.scene.parts[i + 1].at - 0.000001 { i += 1 }
     let seen: Vec<Seen> = []
     let now = t - sh.scene.parts[i].at
-    see(sh.scene.parts[i].layers, sh, now, n, sh.scene.lens(i), sh.scene.world(i, now), true, mut seen)
-    see(sh.scene.over, sh, t, n, Lens.new(sh.scene.w.to_f64(), sh.scene.h.to_f64()), Space.id(), true, mut seen)
+    let live = pulse_for(sh, t)
+    see(sh.scene.parts[i].layers, sh, now, n, sh.scene.lens(i), sh.scene.world(i, now), live, true, mut seen)
+    see(sh.scene.over, sh, t, n, Lens.new(sh.scene.w.to_f64(), sh.scene.h.to_f64()), Space.id(), live, true, mut seen)
     let out: Vec<str> = []
     for s in seen { out.push("${s.path}${if s.name.len() > 0 { " ${s.name}" } else { "" }} ${s.what}: x ${short(s.x)}..${short(s.x + s.w)}  y ${short(s.y)}..${short(s.y + s.h)}  (${short(s.w)} x ${short(s.h)})") }
     out

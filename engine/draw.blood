@@ -28,12 +28,19 @@ pub struct Desk {
     tagged: Vec<str>,
     // When the scene being drawn starts in the film, and what the music does at the moments of this frame that were asked for.
     since: f64, pulses: Vec<(f64, Pulse)>,
+    // What waits under the canvas while something is drawn apart, the frame first; and the blurred view of it that the glass being drawn lets through, if it is glass.
+    below: Vec<Canvas>, glass: Vec<Canvas>,
+    // The lines around letters, kept from one frame to the next.
+    rims: Vec<Rim>,
 }
+
+/// The line around one letter as last asked for, in ems.
+struct Rim { font: u64, slot: u64, b: Blendin, fine: bool, wide: f64, o: Outline }
 
 pub fn Desk.new(w: u64, h: u64) -> Desk {
     Desk {
         cv: Canvas.new(w, h), spare: Canvas.new(0, 0), brush: Brush.new(w), frame: 0, kept: Canvas.new(0, 0), kept_of: NOTHING, pool: [], soft: Soft.new(), pile: Pile.new(), lens: Lens.new(w.to_f64(), h.to_f64()), part: NOTHING,
-        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false, marks: Marks.none(), held: [], measure: false, took: [], dust: Dust.new(), sums: Sums.new(), tagged: [], since: 0.0, pulses: [],
+        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false, marks: Marks.none(), held: [], measure: false, took: [], dust: Dust.new(), sums: Sums.new(), tagged: [], since: 0.0, pulses: [], below: [], glass: [], rims: [],
     }
 }
 
@@ -267,6 +274,59 @@ fn Desk.air(d: Desk, sh: Show, t: f64, z: f64) -> (f64, f64) {
     (std.f64.min(80.0, off), left)
 }
 
+/// Takes back what waited under the canvas.
+fn Desk.lift(mut d: Desk) -> Canvas { let n = d.below.len(); try { d.below.swap_remove(n - 1)? } catch { _ => Canvas.clear(d.cv.w, d.cv.h) } }
+
+/// Whether something in the layer is glass.
+fn Layer.glassy(l: Layer) -> bool {
+    match l.kind { .Box { .. } => !l.frost.is(0.0), .Group { inside, .. } => { for x in inside { if x.glassy() { return true } }; false }, _ => false }
+}
+
+/// Gets the blurred view behind a rect ready, `sigma` pixels of blur, for `plain` to lay through its shape. `times` is how many moments of the shutter it is drawn at.
+fn Desk.frost(mut d: Desk, sh: Show, l: Layer, t: f64, long: f64, times: u64, base: Space, clip: Clip, sigma: f64) {
+    let all = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
+    // Everywhere the rect goes while the shutter is open.
+    let q = Clip { x0: 0, y0: 0, x1: 0, y1: 0 }
+    let n = std.num.min(times, 9u64)
+    for i in 0..n {
+        let ti = if n == 1 { t } else { t + long * i.to_f64() / (n - 1).to_f64() }
+        let (w, h) = l.box(ti, sh, Laid.none())
+        let p = pose(l, ti, 0, 1)
+        if w <= 0.0 || h <= 0.0 { continue }
+        let s = l.put(ti, if n == 1 || d.nested { base } else { d.world(sh, ti) }, w, h, p.dx, p.dy, d.kick(sh, l, ti)).on(around_space(w, h, p.size))
+        q = join(q, grown(cover(d.lens.see(s), 0.0, 0.0, w, h), 3.0, all))
+    }
+    q = q.meet(clip)
+    if q.empty() { return }
+    let from = grown(q, sigma * 3.2, all)
+    // A small copy counts what lies past the frame as black, so its squares must not reach over the edge.
+    let f = shrink_for(sigma)
+    while f > 1 && ((from.x1 == all.x1 && d.cv.w % f != 0) || (from.y1 == all.y1 && d.cv.h % f != 0)) { f /= 2 }
+    let pane = d.sheet()
+    if sigma < 0.05 {
+        for c in d.below { pane.lay(c, q, 1.0, .Normal) }
+        pane.lay(d.cv, q, 1.0, .Normal)
+        d.glass.push(move pane)
+        return
+    }
+    if d.below.len() == 0 { d.soft.take(d.cv, from, f, 0.0) } else {
+        // Inside something drawn apart the view goes down through everything that waits below.
+        let view = d.sheet()
+        for c in d.below { view.lay(c, from, 1.0, .Normal) }
+        view.lay(d.cv, from, 1.0, .Normal)
+        d.soft.take(view, from, f, 0.0)
+        d.put_back(move view)
+    }
+    d.soft.blur(sigma, [from.x0 <= 0, from.x1 >= all.x1, from.y0 <= 0, from.y1 >= all.y1])
+    pane.lay_soft(d.soft, q, 1.0, .Normal, .None)
+    d.glass.push(move pane)
+}
+
+/// The glass is drawn: its view is of no more use.
+fn Desk.unfrost(mut d: Desk) { while d.glass.len() > 0 { let n = d.glass.len(); let c = try { d.glass.swap_remove(n - 1)? } catch { _ => { return } }; d.put_back(move c) } }
+
+fn around_space(w: f64, h: f64, k: f64) -> Space { if k == 1.0 { Space.id() } else { Space.move_by(w / 2.0, h / 2.0, 0.0).on(Space.scale(k)).on(Space.move_by(0.0 - w / 2.0, 0.0 - h / 2.0, 0.0)) } }
+
 /// Draws a layer, apart first when something has to be done to all of it. `smear` is how much of a frame the shutter stays open.
 fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, clip: Clip, smear: f64) needs { std.sys.Fs } fails { std.sys.IoError } {
     let open = if l.smear >= 0.0 && smear >= 0.0 { l.smear } else { std.f64.max(0.0, smear) }
@@ -311,18 +371,43 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
     let solid = false
     let cut = false
     if l.kind is .Group { inside, cut: c, .. } { solid = inside.len() > 1; if c { let (w, h) = l.box(t, sh, Laid.none()); cut = l.radius.at(t) > 0.0 || !straight(d.lens.see(l.put(t, base, w, h, 0.0, 0.0, beat))) } }
-    if times == 1 && l.blend == .Normal && l.mask.len() == 0 && blur < 0.05 && glow <= 0.0 && turned <= 0.0 && !soft_shadow && !(whole_a && solid) && !cut { d.plain(sh, l, t, base, a, clip, each)?; return }
+    if l.kind is .Box { .. } {
+        let sigma = l.frost.at(t)
+        // Glass never shows its own shadow through itself, not even while it is still clear: or it would turn light all at once when it begins to frost.
+        if sigma >= 0.05 || (l.shadow is .Some(_) && l.glassy()) {
+            if l.blend != .Normal {
+                // The glass shows what is behind it as it is; only its own colours blend with that.
+                let pane = l.clone()
+                pane.blend = .Normal
+                pane.kind = Kind.Box { fill: Paint.solid(Rgba { r: 0, g: 0, b: 0, a: 0 }), line: Rgba { r: 0, g: 0, b: 0, a: 0 }, thick: 0.0 }
+                pane.hue.clear()
+                pane.shadow = .None
+                pane.glow = Track.still(0.0)
+                pane.depth = Track.still(0.0)
+                d.layer(sh, pane, t, base, alpha, clip, smear)?
+                let ink = l.clone()
+                ink.frost = Track.still(0.0)
+                d.layer(sh, ink, t, base, alpha, clip, smear)?
+                return
+            }
+            d.frost(sh, l, t, long, times, base, clip, sigma)
+        }
+    }
+    if times == 1 && l.blend == .Normal && l.mask.len() == 0 && blur < 0.05 && glow <= 0.0 && turned <= 0.0 && !soft_shadow && !(whole_a && solid) && !cut { d.plain(sh, l, t, base, a, clip, each)?; d.unfrost(); return }
     let all = Clip { x0: 0, y0: 0, x1: d.cv.w.to_i64(), y1: d.cv.h.to_i64() }
     // Draw it on its own. What may spread needs room around the clip.
     let room = if blur > 0.05 || glow > 0.0 { grown(clip, std.f64.max(blur, l.glow_r) * 3.0, all) } else { clip }
     let blank = d.sheet()
     let under = std.mem.replace(mut d.cv, move blank)
+    d.below.push(move under)
     if times == 1 { d.plain(sh, l, t, base, 1.0, room, each)? } else {
         // Its opacity follows the samples, for things that flash. A strip at a time, so that all of them add up inside the cache instead of going through the whole frame again and again.
         let whole = d.sheet()
+        // Glass has to see what is around it, which a strip would cut off.
+        let tall = if group && l.glassy() { room.y1 - room.y0 } else { STRIP }
         let y = room.y0
         while y < room.y1 {
-            let strip = room.meet(Clip { x0: room.x0, y0: y, x1: room.x1, y1: y + STRIP })
+            let strip = room.meet(Clip { x0: room.x0, y0: y, x1: room.x1, y1: y + tall })
             d.pile.start(d.cv.w, d.cv.h, Clip { x0: 0, y0: 0, x1: 0, y1: 0 })
             for i in 0..times {
                 let ti = t + long * (i.to_f64() + 0.5) / times.to_f64()
@@ -333,11 +418,12 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
                 d.cv = move done
             }
             d.pile.settle(mut whole)
-            y += STRIP
+            y += tall
         }
         let empty = std.mem.replace(mut d.cv, move whole)
         d.pool.push(move empty)
     }
+    d.unfrost()
     if l.mask.len() > 0 {
         let blank = d.sheet()
         let mine = std.mem.replace(mut d.cv, move blank)
@@ -347,6 +433,7 @@ fn Desk.layer(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, alpha: f64, 
         d.put_back(move mask)
         d.cv = move mine
     }
+    let under = d.lift()
     let mine = std.mem.replace(mut d.cv, move under)
     if turned > 0.0 {
         let g = l.grid[0]
@@ -511,6 +598,7 @@ fn Desk.plain(mut d: Desk, sh: Show, l: Layer, t: f64, base: Space, a0: f64, cli
             let c = if l.hue.len() > 0 { hue_at(l.hue, t) } else { fill.c }
             d.sides(o, s, deep, side_ink(l, c), area, a)
             d.show_sides()
+            if d.glass.len() > 0 { d.cv.glaze(mut d.brush, d.glass[0], o, m, area, a) }
             if fill.fill == .Solid || l.hue.len() > 0 {
                 let q = cover(m, 0.0, 0.0, w, h)
                 if r <= 0.0 && a >= 0.999 && c.a == 255 && flat(m, w, h) { d.cv.flood(q.meet(area), c) } else { d.cv.solid(mut d.brush, o, m, area, c, a) }
@@ -788,12 +876,16 @@ fn Desk.words(mut d: Desk, sh: Show, l: Layer, w: Words, laid: Laid, t: f64, bas
                 // Letters with a life of their own carry their sides with them.
                 d.show_sides()
             }
+            let line = l.thick.at(t)
+            let drawn = line > 0.0 && w.line.a > 0
             if w.paint.len() > 0 && !dyed {
                 let q = mu.on(Affine.move_by(0.0, 0.0))
                 if flex || limit is .Some(_) { d.cv.gradient(mut d.brush, .Some(d.shape.clone()), g, q, laid.w, laid.h, area, w.paint[0], k) } else { d.cv.gradient(mut d.brush, .Some(if coarse { f.glyphs[p.slot].coarse.clone() } else { f.glyphs[p.slot].fine.clone() }), g, q, laid.w, laid.h, area, w.paint[0], k) }
-                continue
+            } else if flex || limit is .Some(_) { d.cv.solid(mut d.brush, d.shape, g, area, c, k) } else if coarse { d.cv.solid(mut d.brush, f.glyphs[p.slot].coarse, g, area, c, k) } else { d.cv.solid(mut d.brush, f.glyphs[p.slot].fine, g, area, c, k) }
+            if drawn {
+                let i = d.rim(f, p, !coarse, line / laid.size)
+                if limit is .Some(q) { let part = d.rims[i].o.between(q.0, q.1); d.cv.solid(mut d.brush, part, g, area, w.line, k) } else { d.cv.solid(mut d.brush, d.rims[i].o, g, area, w.line, k) }
             }
-            if flex || limit is .Some(_) { d.cv.solid(mut d.brush, d.shape, g, area, c, k) } else if coarse { d.cv.solid(mut d.brush, f.glyphs[p.slot].coarse, g, area, c, k) } else { d.cv.solid(mut d.brush, f.glyphs[p.slot].fine, g, area, c, k) }
         }
         if rounds == 2 && round == 0 { d.show_sides() }
     }
@@ -809,6 +901,20 @@ fn Desk.words(mut d: Desk, sh: Show, l: Layer, w: Words, laid: Laid, t: f64, bas
             d.cv.solid(mut d.brush, o, flat_m, clip, w.spans[0].c, a)
         }
     }
+}
+
+/// Where in `rims` the line around letter `p` is, `wide` ems across. Letters that change are worked out anew in every frame, the others once.
+fn Desk.rim(mut d: Desk, f: Font, p: Put, fine: bool, wide: f64) -> u64 {
+    let flex = f.masters.len() > 0
+    for i in 0..d.rims.len() {
+        let q = d.rims[i]
+        if q.font == p.font && q.slot == p.slot && q.fine == fine && q.wide == wide && (!flex || (q.b.at == p.b.at && q.b.x == p.b.x && q.b.y == p.b.y)) { return i }
+    }
+    if d.rims.len() >= 128 { d.rims.clear() }
+    let o = Outline.new()
+    if flex { let now = Outline.new(); f.shape(p.slot, p.b, fine, mut now); now.rim(wide, mut o) } else if fine { f.glyphs[p.slot].fine.rim(wide, mut o) } else { f.glyphs[p.slot].coarse.rim(wide, mut o) }
+    d.rims.push(Rim { font: p.font, slot: p.slot, b: p.b, fine, wide, o: move o })
+    d.rims.len() - 1
 }
 
 fn finer(a: By, b: By) -> By { if a == .Char || b == .Char { .Char } else if a == .Word || b == .Word { .Word } else if a == .Line || b == .Line { .Line } else { .All } }

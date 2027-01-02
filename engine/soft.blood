@@ -39,6 +39,96 @@ fn mix_px(d: u32, da: u32, s: u32, sa: u32, b: Blend) -> u32 {
     if v > 255 { 255 } else { v }
 }
 
+/// `mul255` for the 16 halves of eight lanes.
+@overflow(wrap)
+@inline(always)
+fn px_mul(a: simd<u16, 16>, b: simd<u16, 16>) -> simd<u16, 16> { let x = a * b + std.simd.u16x16.splat(128); (x + (x >> 8)) >> 8 }
+
+@inline(always)
+fn px_most(a: simd<u16, 16>, b: simd<u16, 16>) -> simd<u16, 16> { std.simd.u16x16.select(a > b, a, b) }
+@inline(always)
+fn px_least(a: simd<u16, 16>, b: simd<u16, 16>) -> simd<u16, 16> { std.simd.u16x16.select(a > b, b, a) }
+
+/// `mix_px` for two channels of eight pixels, all but the soft light.
+@overflow(wrap)
+@inline(always)
+fn px_mix(d: simd<u16, 16>, da: simd<u16, 16>, s: simd<u16, 16>, sa: simd<u16, 16>, b: Blend) -> simd<u16, 16> {
+    let top = std.simd.u16x16.splat(255)
+    let v = match b {
+        .Normal => s + px_mul(d, top - sa)
+        .Add => s + d
+        .Screen => s + d - px_mul(s, d)
+        .Multiply => px_mul(s, d) + px_mul(s, top - da) + px_mul(d, top - sa)
+        .Difference => { let m = px_least(px_mul(s, da), px_mul(d, sa)); std.simd.u16x16.sat_sub(s + d, m + m) }
+        .Overlay => {
+            let twice = d + d
+            let bright = std.simd.u16x16.sat_sub(px_mul(sa, da), px_mul(std.simd.u16x16.sat_sub(da, d), std.simd.u16x16.sat_sub(sa, s)) << 1)
+            px_mul(d, top - sa) + px_mul(s, top - da) + std.simd.u16x16.select(twice > da, bright, px_mul(twice, s))
+        }
+        .Lighten => px_mul(d, top - sa) + px_mul(s, top - da) + px_most(px_mul(d, sa), px_mul(s, da))
+        .Darken => px_mul(d, top - sa) + px_mul(s, top - da) + px_least(px_mul(d, sa), px_mul(s, da))
+        .SoftLight => d
+    }
+    px_least(v, top)
+}
+
+/// One channel of eight pixels of soft light, from 0 to 255 and in `f32`: the numbers it starts from are whole and small.
+@overflow(wrap)
+@inline(always)
+fn px_soft_light(d: simd<f32, 8>, da: simd<f32, 8>, s: simd<f32, 8>, sa: simd<f32, 8>) -> simd<u32, 8> {
+    let one = all(1.0)
+    let zero = all(0.0)
+    let q = all(1.0f32 / 255.0f32)
+    let cb = std.simd.f32x8.min(one, d / std.simd.f32x8.max(da, one))
+    let cs = std.simd.f32x8.min(one, s / std.simd.f32x8.max(sa, one))
+    let dark = cb - (one - cs - cs) * cb * (one - cb)
+    let dk = std.simd.f32x8.select(cb <= all(0.25), ((all(16.0) * cb - all(12.0)) * cb + all(4.0)) * cb, std.simd.f32x8.sqrt(cb))
+    let bv = std.simd.f32x8.select(cs <= all(0.5), dark, cb + (cs + cs - one) * (dk - cb))
+    let co = (all(255.0) - sa) * d * q + (all(255.0) - da) * s * q + sa * da * q * bv
+    let v = std.simd.f32x8.max(zero, std.simd.f32x8.min(all(255.0), co)) + all(0.5)
+    px_trunc(std.simd.f32x8.select(sa == zero, d, std.simd.f32x8.select(da == zero, s, v)))
+}
+
+/// Whole numbers from 0 to 2^23 in a lane each. Asking for a conversion goes lane by lane; put behind the bits of 2^23 they are numbers already.
+@overflow(wrap)
+@inline(always)
+fn px_float(v: simd<u32, 8>) -> simd<f32, 8> { from_bits(v | px_all(0x4B000000)) - all(8388608.0) }
+
+/// Eight pixels `s` on `d` with a blend of their own, both with their opacity multiplied in.
+@overflow(wrap)
+@inline(always)
+fn px_blend(d: simd<u32, 8>, s: simd<u32, 8>, b: Blend) -> simd<u32, 8> {
+    let low = px_all(0x00FF00FF)
+    let (sa, da) = (px_alpha(s), px_alpha(d))
+    let top = std.simd.u16x16.splat(255)
+    let a = px_32(px_least(sa + px_mul(da, top - sa), top)) & px_all(0x00FF0000)
+    let ink = if b == .SoftLight {
+        let one = px_all(255)
+        let (fs, fd) = (px_float(s >> 24), px_float(d >> 24))
+        px_soft_light(px_float(d & one), fd, px_float(s & one), fs) | (px_soft_light(px_float((d >> 8) & one), fd, px_float((s >> 8) & one), fs) << 8) | (px_soft_light(px_float((d >> 16) & one), fd, px_float((s >> 16) & one), fs) << 16)
+    } else {
+        px_32(px_mix(px_16(d & low), da, px_16(s & low), sa, b)) | (px_32(px_mix(px_16((d >> 8) & low), da, px_16((s >> 8) & low), sa, b)) << 8)
+    }
+    (ink & px_all(0x00FFFFFF)) | (a << 8)
+}
+
+/// A row of a layer on a row of the canvas, eight pixels at a time. Says how many it did.
+@overflow(wrap)
+@inline(always)
+fn lay_row(mut d: [u8], s: [u8], k: u64, b: Blend) -> u64 {
+    let k16 = std.simd.u16x16.splat(k.to_u16())
+    let i: u64 = 0
+    while i + 32 <= d.len() && i + 32 <= s.len() {
+        let v = std.simd.u32x8.load(s, i)
+        if !std.simd.boolx8.all(v == px_all(0)) {
+            if k != 256 { v = px_fade(v, k16) }
+            if b == .Normal { std.simd.u32x8.store(if px_solid(v) { v } else { px_over(std.simd.u32x8.load(d, i), v) }, mut d, i) } else { std.simd.u32x8.store(px_blend(std.simd.u32x8.load(d, i), v, b), mut d, i) }
+        }
+        i += 32
+    }
+    i / 4
+}
+
 /// Lays the part of `over` inside `q` on `cv`. `alpha` is 0..1.
 @overflow(wrap)
 pub fn Canvas.lay(mut cv: Canvas, over: Canvas, q: Clip, alpha: f64, b: Blend) {
@@ -50,23 +140,29 @@ pub fn Canvas.lay(mut cv: Canvas, over: Canvas, q: Clip, alpha: f64, b: Blend) {
         let to = (y * cv.w + q.x1.to_u64()) * 4
         let d = cv.px.items.slice_mut(from, to)
         let s = over.px.view_of()[from..to]
-        let n = d.len() / 4
-        if b == .Normal {
-            for i in 0..n {
-                let v = spread(s, i * 4)
-                if v == 0 { continue }
-                if k != 256 { v = lerp4(0, v, k) }
-                let sa = (v >> 48) & 255
-                if sa != 255 { v = v + lerp4(spread(d, i * 4), 0, sa + (sa >> 7)) }
-                std.bytes.store_u32_le_slice(mut d, i * 4, pack(v))
-            }
-            continue
+        // A loop for each blend, so that none has to ask which it is.
+        let done = match b {
+            .Normal => lay_row(mut d, s, k, .Normal)
+            .Add => lay_row(mut d, s, k, .Add)
+            .Screen => lay_row(mut d, s, k, .Screen)
+            .Multiply => lay_row(mut d, s, k, .Multiply)
+            .Difference => lay_row(mut d, s, k, .Difference)
+            .Overlay => lay_row(mut d, s, k, .Overlay)
+            .SoftLight => lay_row(mut d, s, k, .SoftLight)
+            .Lighten => lay_row(mut d, s, k, .Lighten)
+            .Darken => lay_row(mut d, s, k, .Darken)
         }
-        for i in 0..n {
+        for i in done..d.len() / 4 {
             let a = i * 4
             let v = spread(s, a)
             if v == 0 { continue }
             if k != 256 { v = lerp4(0, v, k) }
+            if b == .Normal {
+                let sa = (v >> 48) & 255
+                if sa != 255 { v = v + lerp4(spread(d, a), 0, sa + (sa >> 7)) }
+                std.bytes.store_u32_le_slice(mut d, a, pack(v))
+                continue
+            }
             let sa = ((v >> 48) & 255).to_u32()
             let da = d[a + 3].to_u32()
             d[a] = mix_px(d[a].to_u32(), da, (v & 255).to_u32(), sa, b).to_u8()
@@ -89,7 +185,14 @@ pub fn Canvas.keep(mut cv: Canvas, mask: Canvas, outside: bool) {
         let d = cv.px.items.slice_mut(a, b)
         if y < m.y0 || y >= m.y1 { if !outside { std.slice.fill(mut d, 0u8) }; continue }
         let s = mask.px.view_of()[a..b]
-        for i in 0..d.len() / 4 {
+        let i: u64 = 0
+        while i + 32 <= d.len() {
+            let k = px_alpha(std.simd.u32x8.load(s, i))
+            if outside { k = std.simd.u16x16.splat(255) - k }
+            std.simd.u32x8.store(px_fade(std.simd.u32x8.load(d, i), px_full(k)), mut d, i)
+            i += 32
+        }
+        for i in i / 4..d.len() / 4 {
             let k = s[i * 4 + 3].to_u64()
             if outside { k = 255 - k }
             if k == 255 { continue }
@@ -98,10 +201,93 @@ pub fn Canvas.keep(mut cv: Canvas, mask: Canvas, outside: bool) {
     }
 }
 
-/// A blurred copy: `f` pixels of the frame in one of its own, as numbers from 0 to 255.
-pub struct Soft { f: u64, w: u64, h: u64, x: u64, y: u64, px: Vec<f32>, far: Vec<f32>, sum: Vec<f32> }
+/// A blurred copy: `f` pixels of the frame in one of its own, as numbers from 0 to 255. `none`, `at` and `part` are what the work needs besides, kept so that a frame asks for no memory: a row of nothing, and where each column of the frame falls in the copy.
+pub struct Soft { f: u64, w: u64, h: u64, x: u64, y: u64, px: Vec<f32>, far: Vec<f32>, sum: Vec<f32>, none: Vec<f32>, at: Vec<u32>, part: Vec<f32> }
 
-pub fn Soft.new() -> Soft { Soft { f: 1, w: 0, h: 0, x: 0, y: 0, px: [], far: [], sum: [] } }
+pub fn Soft.new() -> Soft { Soft { f: 1, w: 0, h: 0, x: 0, y: 0, px: [], far: [], sum: [], none: [], at: [], part: [] } }
+
+/// Where column `i` of the frame, counted from the first of the copy, falls in a copy of `w` columns.
+@overflow(wrap)
+@inline
+fn soft_at(i: u64, f: f32, w: u64) -> (u64, f32) {
+    let u = (i.to_f32() + 0.5f32) / f - 0.5f32
+    let base = if u < 0.0f32 { 0.0f32 } else { u }
+    let i0 = std.num.min(w - 1, base.to_u64())
+    (i0, if i0 + 1 >= w { 0.0f32 } else { base - i0.to_f32() })
+}
+
+/// The sum of a square of `f` by `rows` pixels, a channel to a lane. `f` is 8 or 16, so no half of a lane goes over 65,1048.
+@overflow(wrap)
+@inline(always)
+fn sum_wide(src: [u8], at: u64, row: u64, rows: u64, f: u64) -> simd<u32, 4> {
+    let low = px_all(0x00FF00FF)
+    let rb = px_all(0)
+    let ga = px_all(0)
+    for r in 0..rows {
+        let s = src[at + r * row..at + r * row + f * 4]
+        let i: u64 = 0
+        while i + 32 <= s.len() { let v = std.simd.u32x8.load(s, i); rb = rb + (v & low); ga = ga + ((v >> 8) & low); i += 32 }
+    }
+    let a = std.simd.u32x8.reduce_add(rb & px_all(0xFFFF))
+    let b = std.simd.u32x8.reduce_add(rb >> 16)
+    std.simd.u32x4.from_array([a, std.simd.u32x8.reduce_add(ga & px_all(0xFFFF)), b, std.simd.u32x8.reduce_add(ga >> 16)])
+}
+
+/// Two sums to a lane, those of red and blue in `rb` and of green and opacity in `ga`, the same in the four lanes of each half: one channel to a lane.
+@inline(always)
+fn px_part(rb: simd<u32, 8>, ga: simd<u32, 8>) -> simd<u32, 8> {
+    px_of8(std.simd.u8x32.swizzle(px_8(rb), std.simd.u8x32.from_array([0, 1, 255, 255, 255, 255, 255, 255, 2, 3, 255, 255, 255, 255, 255, 255, 0, 1, 255, 255, 255, 255, 255, 255, 2, 3, 255, 255, 255, 255, 255, 255]))) | px_of8(std.simd.u8x32.swizzle(px_8(ga), std.simd.u8x32.from_array([255, 255, 255, 255, 0, 1, 255, 255, 255, 255, 255, 255, 2, 3, 255, 255, 255, 255, 255, 255, 0, 1, 255, 255, 255, 255, 255, 255, 2, 3, 255, 255])))
+}
+/// Each lane with the one beside it, and then with the one across its half.
+@overflow(wrap)
+@inline(always)
+fn px_near(v: simd<u32, 8>) -> simd<u32, 8> { v + px_of8(std.simd.u8x32.swizzle(px_8(v), std.simd.u8x32.from_array([4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11]))) }
+@overflow(wrap)
+@inline(always)
+fn px_apart(v: simd<u32, 8>) -> simd<u32, 8> { v + px_of8(std.simd.u8x32.swizzle(px_8(v), std.simd.u8x32.from_array([8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]))) }
+
+/// A row of the copy from `f` rows of the frame, `f` 2 or 4, eight pixels of them at a time. Says how many it made.
+@overflow(wrap)
+@inline(always)
+fn take_near(mut out: [f32], src: [u8], at: u64, row: u64, rows: u64, f: u64, k: f32, wide: u64) -> u64 {
+    let low = px_all(0x00FF00FF)
+    let i: u64 = 0
+    while i + 8 <= wide && (i + 8) / f * 4 <= out.len() {
+        let rb = px_all(0)
+        let ga = px_all(0)
+        for r in 0..rows { let v = std.simd.u32x8.load(src, at + r * row + i * 4); rb = rb + (v & low); ga = ga + ((v >> 8) & low) }
+        rb = px_near(rb)
+        ga = px_near(ga)
+        if f == 4 { std.simd.f32x8.store_slice(px_float(px_part(px_apart(rb), px_apart(ga))) * all(k), mut out, i) } else {
+            let (p, q) = (std.simd.u32x8.to_array(rb), std.simd.u32x8.to_array(ga))
+            std.simd.f32x8.store_slice(px_float(px_part(std.simd.u32x8.from_array([p[0], p[0], p[0], p[0], p[2], p[2], p[2], p[2]]), std.simd.u32x8.from_array([q[0], q[0], q[0], q[0], q[2], q[2], q[2], q[2]]))) * all(k), mut out, i * 2)
+            std.simd.f32x8.store_slice(px_float(px_part(std.simd.u32x8.from_array([p[4], p[4], p[4], p[4], p[6], p[6], p[6], p[6]]), std.simd.u32x8.from_array([q[4], q[4], q[4], q[4], q[6], q[6], q[6], q[6]]))) * all(k), mut out, i * 2 + 8)
+        }
+        i += 8
+    }
+    i / f
+}
+
+/// The same for a square of any size, `wide` pixels of it inside the frame.
+@overflow(wrap)
+@inline(always)
+fn sum_any(src: [u8], at: u64, row: u64, rows: u64, wide: u64) -> simd<u32, 4> {
+    let sum = std.simd.u32x4.splat(0)
+    for r in 0..rows {
+        let s = src[at + r * row..at + r * row + wide * 4]
+        // Four sums of 16 bits side by side hold 256 pixels.
+        let v: u64 = 0
+        let n: u64 = 0
+        let i: u64 = 0
+        while i + 4 <= s.len() {
+            v += spread(s, i)
+            i += 4
+            n += 1
+            if n == 256 || i + 4 > s.len() { sum = sum + std.simd.u32x4.from_array([(v & 0xFFFF).to_u32(), ((v >> 32) & 0xFFFF).to_u32(), ((v >> 16) & 0xFFFF).to_u32(), (v >> 48).to_u32()]); v = 0; n = 0 }
+        }
+    }
+    sum
+}
 
 /// Takes the part `q` of `cv`, `f` times smaller. Colours below `floor` (0..255) are left out, for bloom.
 @overflow(wrap)
@@ -113,92 +299,149 @@ pub fn Soft.take(mut s: Soft, cv: Canvas, q: Clip, f: u64, floor: f64) {
     s.h = (q.y1.to_u64() - s.y + f - 1) / f
     let n = s.w * s.h * 4
     if s.px.len() < n { s.px = Vec.filled<f32>(n, 0.0); s.far = Vec.filled<f32>(n, 0.0) }
+    // Eight more than there are, for whoever takes eight at a time.
+    s.at.clear()
+    s.part.clear()
+    for i in 0..s.w * f + 8 { let (a, t) = soft_at(i, f.to_f32(), s.w); s.at.push((a * 4).to_u32()); s.part.push(t) }
     let src = cv.px.view_of()
-    let x1 = std.num.min(cv.w, s.x + s.w * f)
-    let sums: Vec<u32> = Vec.filled<u32>((s.w * f + 1) * 4, 0)
-    let small: Vec<u32> = Vec.filled<u32>(s.w * 4, 0)
+    let row = cv.w * 4
     let low = floor.to_f32()
     let up = (255.0 / std.f64.max(1.0, 255.0 - floor)).to_f32()
+    let k = std.simd.f32x4.splat(1.0f32 / (f * f).to_f32())
+    let zero: f32 = 0.0
     for y in 0..s.h {
         let y0 = s.y + y * f
-        let v = sums.view_of_mut()
-        // Rows first, a whole one at a time, then the columns.
-        for r in y0..std.num.min(cv.h, y0 + f) {
-            let row = src[(r * cv.w + s.x) * 4..(r * cv.w + x1) * 4]
-            if r == y0 { for i in 0..row.len { v[i] = row[i].to_u32() } } else { for i in 0..row.len { v[i] += row[i].to_u32() } }
-        }
-        let q = small.view_of_mut()
-        for i in 0..s.w {
-            let sum = std.simd.u32x4.load_slice(v, i * f * 4)
-            for j in 1..f { sum = std.simd.u32x4.wrapping_add(sum, std.simd.u32x4.load_slice(v, (i * f + j) * 4)) }
-            std.simd.u32x4.store_slice(sum, mut q, i * 4)
-        }
-        let k = 1.0f32 / (f * f).to_f32()
+        let rows = std.num.min(cv.h, y0 + f) - y0
         let out = s.px.items.slice_mut(y * s.w * 4, (y + 1) * s.w * 4)
-        for i in 0..out.len() { out[i] = q[i].to_f32() * k }
+        let i: u64 = 0
+        if f == 1 {
+            // Nothing to add up: only from bytes to numbers.
+            let line = src[y0 * row + s.x * 4..y0 * row + (s.x + std.num.min(cv.w - s.x, s.w)) * 4]
+            while i * 4 + 8 <= line.len() && i * 4 + 8 <= out.len() { std.simd.f32x8.store_slice(px_float(px_deal(std.bytes.load_u64_le(line, i * 4), PX_ONE)), mut out, i * 4); i += 2 }
+        } else if f == 2 || f == 4 {
+            i = take_near(mut out, src, y0 * row + s.x * 4, row, rows, f, 1.0f32 / (f * f).to_f32(), cv.w - s.x)
+        } else if f == 8 || f == 16 {
+            while i < s.w && s.x + (i + 1) * f <= cv.w { std.simd.f32x4.store_slice(std.simd.u32x4.to_f32(sum_wide(src, y0 * row + (s.x + i * f) * 4, row, rows, f)) * k, mut out, i * 4); i += 1 }
+        }
+        for i in i..s.w {
+            let x = s.x + i * f
+            std.simd.f32x4.store_slice(std.simd.u32x4.to_f32(sum_any(src, y0 * row + x * 4, row, rows, std.num.min(cv.w, x + f) - x)) * k, mut out, i * 4)
+        }
         if floor > 0.0 {
             for i in 0..s.w {
-                let a = i * 4
-                let most = std.f32.max(out[a], std.f32.max(out[a + 1], out[a + 2]))
-                let zero: f32 = 0.0
-                let g = if most <= low { zero } else { (most - low) * up / most }
-                out[a] *= g; out[a + 1] *= g; out[a + 2] *= g; out[a + 3] *= g
+                let v = std.simd.f32x4.load_slice(out, i * 4)
+                let most = std.f32.max(std.simd.f32x4.lane(v, 0), std.f32.max(std.simd.f32x4.lane(v, 1), std.simd.f32x4.lane(v, 2)))
+                std.simd.f32x4.store_slice(v * std.simd.f32x4.splat(if most <= low { zero } else { (most - low) * up / most }), mut out, i * 4)
             }
         }
     }
 }
 
+@inline(always)
+fn two_in(a: [f32], b: [f32], at: u64) -> simd<f32, 8> {
+    let p = std.simd.f32x4.to_array(std.simd.f32x4.load_slice(a, at))
+    let q = std.simd.f32x4.to_array(std.simd.f32x4.load_slice(b, at))
+    std.simd.f32x8.from_array([p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3]])
+}
+@overflow(wrap)
+@inline(always)
+fn two_out(v: simd<f32, 8>, mut a: [f32], at: u64, below: u64) {
+    let p = std.simd.f32x8.to_array(v)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([p[0], p[1], p[2], p[3]]), mut a, at)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([p[4], p[5], p[6], p[7]]), mut a, at + below)
+}
+
 /// One pass of a moving average `2 r + 1` wide along the rows; `r` need not be whole. `hold` says which sides go on past the edge.
+/// A sum along a row has to wait for the one before it, so four rows go side by side.
 @overflow(wrap)
 fn pass_x(src: [f32], mut dst: [f32], w: u64, h: u64, r: f32, hold0: bool, hold1: bool) {
-    let ri = r.to_u64()
-    let a = r - ri.to_f32()
-    let k = 1.0f32 / (2.0 * r + 1.0)
-    let zero: f32 = 0.0
-    let none = std.simd.f32x4.splat(zero)
-    let kv = std.simd.f32x4.splat(k)
-    let av = std.simd.f32x4.splat(a)
-    for y in 0..h {
-        let s = src[y * w * 4..(y + 1) * w * 4]
-        let base = y * w * 4
-        let first = if hold0 { std.simd.f32x4.load_slice(s, 0) } else { none }
-        let last = if hold1 { std.simd.f32x4.load_slice(s, (w - 1) * 4) } else { none }
-        // `sum` holds pixels -ri .. ri-1; each step adds one and drops one.
-        let sum = first * std.simd.f32x4.splat(ri.to_f32())
-        for i in 0..ri { sum = sum + (if i < w { std.simd.f32x4.load_slice(s, i * 4) } else { last }) }
-        for x in 0..w {
-            sum = sum + (if x + ri < w { std.simd.f32x4.load_slice(s, (x + ri) * 4) } else { last })
-            let before = if x > ri { std.simd.f32x4.load_slice(s, (x - ri - 1) * 4) } else { first }
-            let after = if x + ri + 1 < w { std.simd.f32x4.load_slice(s, (x + ri + 1) * 4) } else { last }
-            std.simd.f32x4.store_slice((sum + av * (before + after)) * kv, mut dst, base + x * 4)
-            sum = sum - (if x >= ri { std.simd.f32x4.load_slice(s, (x - ri) * 4) } else { first })
-        }
+    let m = w * 4
+    let y: u64 = 0
+    while y < h {
+        // At the foot of the picture the last row stands in for the ones that are not there.
+        let o1 = std.num.min(h - 1, y + 1) * m
+        let o2 = std.num.min(h - 1, y + 2) * m
+        let o3 = std.num.min(h - 1, y + 3) * m
+        four_x(src[y * m..y * m + m], src[o1..o1 + m], src[o2..o2 + m], src[o3..o3 + m], mut dst[y * m..std.num.min(h, y + 4) * m], w, r, hold0, hold1)
+        y += 4
     }
 }
 
-/// The same along the columns, a whole row at a time.
 @overflow(wrap)
-fn pass_y(src: [f32], mut dst: [f32], w: u64, h: u64, r: f32, hold0: bool, hold1: bool, mut sum: Vec<f32>) {
+fn four_x(s0: [f32], s1: [f32], s2: [f32], s3: [f32], mut d: [f32], w: u64, r: f32, hold0: bool, hold1: bool) requires s1.len == s0.len && s2.len == s0.len && s3.len == s0.len {
+    let ri = r.to_u64()
+    let none = all(0.0)
+    let kv = all(1.0f32 / (2.0 * r + 1.0))
+    let av = all(r - ri.to_f32())
+    let m = w * 4
+    let many = d.len()
+    let first = if hold0 { two_in(s0, s1, 0) } else { none }
+    let last = if hold1 { two_in(s0, s1, m - 4) } else { none }
+    let first2 = if hold0 { two_in(s2, s3, 0) } else { none }
+    let last2 = if hold1 { two_in(s2, s3, m - 4) } else { none }
+    // `sum` holds pixels -ri .. ri-1; each step adds one and drops one.
+    let sum = first * all(ri.to_f32())
+    let sum2 = first2 * all(ri.to_f32())
+    for i in 0..ri { sum = sum + (if i < w { two_in(s0, s1, i * 4) } else { last }); sum2 = sum2 + (if i < w { two_in(s2, s3, i * 4) } else { last2 }) }
+    for x in 0..w {
+        let (add, add2) = if x + ri < w { (two_in(s0, s1, (x + ri) * 4), two_in(s2, s3, (x + ri) * 4)) } else { (last, last2) }
+        let (before, before2) = if x > ri { (two_in(s0, s1, (x - ri - 1) * 4), two_in(s2, s3, (x - ri - 1) * 4)) } else { (first, first2) }
+        let (after, after2) = if x + ri + 1 < w { (two_in(s0, s1, (x + ri + 1) * 4), two_in(s2, s3, (x + ri + 1) * 4)) } else { (last, last2) }
+        let (drop, drop2) = if x >= ri { (two_in(s0, s1, (x - ri) * 4), two_in(s2, s3, (x - ri) * 4)) } else { (first, first2) }
+        sum = sum + add
+        sum2 = sum2 + add2
+        let v = (sum + av * (before + after)) * kv
+        let v2 = (sum2 + av * (before2 + after2)) * kv
+        if many == 4 * m { two_out(v, mut d, x * 4, m); two_out(v2, mut d, m * 2 + x * 4, m) } else {
+            let p = std.simd.f32x8.to_array(v)
+            let p2 = std.simd.f32x8.to_array(v2)
+            for c in 0..4u64 { d[x * 4 + c] = p[c]; if many > m { d[m + x * 4 + c] = p[4 + c] }; if many > 2 * m { d[2 * m + x * 4 + c] = p2[c] } }
+        }
+        sum = sum - drop
+        sum2 = sum2 - drop2
+    }
+}
+
+/// The same along the columns, a whole row at a time. `none` is a row of nothing.
+@overflow(wrap)
+fn pass_y(src: [f32], mut dst: [f32], w: u64, h: u64, r: f32, hold0: bool, hold1: bool, mut sum: [f32], none: [f32]) {
     let ri = r.to_u64()
     let a = r - ri.to_f32()
     let k = 1.0f32 / (2.0 * r + 1.0)
     let m = w * 4
-    let zero: Vec<f32> = Vec.filled<f32>(m, 0.0)
-    if sum.len() < m { sum = Vec.filled<f32>(m, 0.0) }
-    let v = sum.items.slice_mut(0, m)
-    let first = if hold0 { src[0..m] } else { zero.view_of() }
-    let last = if hold1 { src[(h - 1) * m..h * m] } else { zero.view_of() }
+    let first = if hold0 { src[0..m] } else { none[0..m] }
+    let last = if hold1 { src[(h - 1) * m..h * m] } else { none[0..m] }
     let times = ri.to_f32()
-    for i in 0..m { v[i] = first[i] * times }
-    for y in 0..ri { let row = if y < h { src[y * m..(y + 1) * m] } else { last }; for i in 0..m { v[i] += row[i] } }
+    for i in 0..m { sum[i] = first[i] * times }
+    for y in 0..ri { add_row(mut sum[0..m], if y < h { src[y * m..(y + 1) * m] } else { last }) }
     for y in 0..h {
         let add = if y + ri < h { src[(y + ri) * m..(y + ri + 1) * m] } else { last }
         let before = if y > ri { src[(y - ri - 1) * m..(y - ri) * m] } else { first }
         let after = if y + ri + 1 < h { src[(y + ri + 1) * m..(y + ri + 2) * m] } else { last }
         let drop = if y >= ri { src[(y - ri) * m..(y - ri + 1) * m] } else { first }
-        let o = y * m
-        for i in 0..m { let q = v[i] + add[i]; dst[o + i] = (q + a * (before[i] + after[i])) * k; v[i] = q - drop[i] }
+        row_y(mut dst[y * m..(y + 1) * m], mut sum[0..m], add, before, after, drop, a, k)
     }
+}
+
+@overflow(wrap)
+fn add_row(mut v: [f32], row: [f32]) requires row.len == v.len {
+    let i: u64 = 0
+    while i + 8 <= v.len { std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(v, i) + std.simd.f32x8.load_slice(row, i), mut v, i); i += 8 }
+    for i in i..v.len { v[i] += row[i] }
+}
+
+@overflow(wrap)
+fn row_y(mut o: [f32], mut v: [f32], add: [f32], before: [f32], after: [f32], drop: [f32], a: f32, k: f32) requires v.len == o.len && add.len == o.len && before.len == o.len && after.len == o.len && drop.len == o.len {
+    let av = all(a)
+    let kv = all(k)
+    let i: u64 = 0
+    while i + 8 <= o.len {
+        let q = std.simd.f32x8.load_slice(v, i) + std.simd.f32x8.load_slice(add, i)
+        std.simd.f32x8.store_slice((q + av * (std.simd.f32x8.load_slice(before, i) + std.simd.f32x8.load_slice(after, i))) * kv, mut o, i)
+        std.simd.f32x8.store_slice(q - std.simd.f32x8.load_slice(drop, i), mut v, i)
+        i += 8
+    }
+    for i in i..o.len { let q = v[i] + add[i]; o[i] = (q + a * (before[i] + after[i])) * k; v[i] = q - drop[i] }
 }
 
 /// Blurs by `sigma` pixels of the frame. A side marked in `hold` goes on past the edge instead of fading out.
@@ -209,12 +452,13 @@ pub fn Soft.blur(mut s: Soft, sigma: f64, hold: [bool; 4]) {
     let r = ((std.f64.sqrt(4.0 * g * g + 1.0) - 1.0) / 2.0).to_f32()
     let n = s.w * s.h * 4
     let Soft { w, h, .. } = s
+    if s.sum.len() < w * 4 { s.sum = Vec.filled<f32>(w * 4, 0.0); s.none = Vec.filled<f32>(w * 4, 0.0) }
     pass_x(s.px.view_of()[0..n], mut s.far.view_of_mut(), w, h, r, hold[0], hold[1])
     pass_x(s.far.view_of()[0..n], mut s.px.view_of_mut(), w, h, r, hold[0], hold[1])
     pass_x(s.px.view_of()[0..n], mut s.far.view_of_mut(), w, h, r, hold[0], hold[1])
-    pass_y(s.far.view_of()[0..n], mut s.px.view_of_mut(), w, h, r, hold[2], hold[3], mut s.sum)
-    pass_y(s.px.view_of()[0..n], mut s.far.view_of_mut(), w, h, r, hold[2], hold[3], mut s.sum)
-    pass_y(s.far.view_of()[0..n], mut s.px.view_of_mut(), w, h, r, hold[2], hold[3], mut s.sum)
+    pass_y(s.far.view_of()[0..n], mut s.px.view_of_mut(), w, h, r, hold[2], hold[3], mut s.sum.view_of_mut(), s.none.view_of())
+    pass_y(s.px.view_of()[0..n], mut s.far.view_of_mut(), w, h, r, hold[2], hold[3], mut s.sum.view_of_mut(), s.none.view_of())
+    pass_y(s.far.view_of()[0..n], mut s.px.view_of_mut(), w, h, r, hold[2], hold[3], mut s.sum.view_of_mut(), s.none.view_of())
 }
 
 /// Eight numbers from 0 to 255 as whole ones. Added to 2^23 a number keeps its whole part in its lowest bits; asking for a conversion goes lane by lane.
@@ -224,133 +468,157 @@ fn whole8(v: simd<f32, 8>, mut b: [u8; 32]) -> simd<u32, 8> { std.simd.f32x8.sto
 /// How many times smaller a blur of `sigma` can be worked out without anyone noticing.
 pub fn shrink_for(sigma: f64) -> u64 { if sigma < 5.0 { 1 } else if sigma < 11.0 { 2 } else if sigma < 24.0 { 4 } else if sigma < 60.0 { 8 } else { 16 } }
 
+/// How many pixels of a row `lay_soft` does before it looks again whether there is anything to lay.
+const SOFT_RUN: u64 = 256
+
+/// Two pixels in one: `a` for the first, `b` for the second.
+@inline(always)
+fn px_twin(a: f32, b: f32) -> simd<f32, 8> { std.simd.f32x8.from_array([a, a, a, a, b, b, b, b]) }
+/// The opacity of two pixels, for each of their channels.
+@inline(always)
+fn px_twin_alpha(v: simd<f32, 8>) -> simd<f32, 8> { let q = std.simd.f32x8.to_array(v); px_twin(q[3], q[7]) }
+
+/// Two pixels of light `s` on `d`, from 0 to 255. Their opacity goes last, as in `d`.
+@inline(always)
+fn px_lay_f(d: simd<f32, 8>, s: simd<f32, 8>, b: Blend) -> simd<f32, 8> {
+    let one = all(1.0)
+    let zero = all(0.0)
+    let top = all(255.0)
+    let q = all(1.0f32 / 255.0f32)
+    if b == .Add { return s + d }
+    if b == .Screen { return s + d - std.simd.f32x8.min(s, top) * d * q }
+    let sa = px_twin_alpha(s)
+    let left = std.simd.f32x8.max(zero, one - sa * q)
+    if b == .Normal { return s + d * left }
+    let da = px_twin_alpha(d)
+    let base = s * (one - da * q) + d * left
+    let v = if b == .Multiply { s * d * q + s * (one - da * q) + d * left } else if b == .Difference { s + d - all(2.0) * std.simd.f32x8.min(s * da * q, d * sa * q) } else {
+        let cb = std.simd.f32x8.select(da > zero, d / std.simd.f32x8.max(da, all(0.000001)), zero)
+        let cs = std.simd.f32x8.select(sa > zero, s / std.simd.f32x8.max(sa, all(0.000001)), zero)
+        if b == .Lighten { base + std.simd.f32x8.select(cb >= cs, sa * d * q, da * s * q) } else if b == .Darken { base + std.simd.f32x8.select(cb <= cs, sa * d * q, da * s * q) } else {
+            let cb = std.simd.f32x8.min(one, cb)
+            let cs = std.simd.f32x8.min(one, cs)
+            let bv = if b == .Overlay { std.simd.f32x8.select(cb <= all(0.5), all(2.0) * cb * cs, one - all(2.0) * (one - cb) * (one - cs)) } else {
+                let dk = std.simd.f32x8.select(cb <= all(0.25), ((all(16.0) * cb - all(12.0)) * cb + all(4.0)) * cb, std.simd.f32x8.sqrt(cb))
+                std.simd.f32x8.select(cs <= all(0.5), cb - (one - all(2.0) * cs) * cb * (one - cb), cb + (all(2.0) * cs - one) * (dk - cb))
+            }
+            base + sa * da * q * bv
+        }
+    }
+    let last = std.simd.f32x8.from_array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]) > zero
+    // Divided and not multiplied by a 255th: what is opaque has to come out at 255 and not a hair under it.
+    std.simd.f32x8.select(last, sa + da * std.simd.f32x8.max(zero, one - sa / all(255.0)), v)
+}
+
+/// Pixels `n` and `n + 1` of eight: the light between the columns of `l` where they fall, laid on what they were.
+@overflow(wrap)
+@inline(always)
+fn soft_two(l: [f32; 1048], at: [u32; 8], part: [f32; 8], was: [u32; 8], n: u64, noise: simd<f32, 8>, dye: simd<f32, 8>, dyed: bool, b: Blend) -> simd<u32, 8> {
+    // A column and the one after it lie side by side: one load brings both. A run reaches no further than its own length in columns, 1020 numbers on: the mask only says so to the compiler.
+    let p = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(l, (at[n] & 1023).to_u64()))
+    let q = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(l, (at[n + 1] & 1023).to_u64()))
+    let u = std.simd.f32x8.from_array([p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3]])
+    let v = u + (std.simd.f32x8.from_array([p[4], p[5], p[6], p[7], q[4], q[5], q[6], q[7]]) - u) * px_twin(part[n], part[n + 1])
+    if dyed { v = px_twin_alpha(v) * dye }
+    let d = px_float(px_deal(was[n].to_u64() | (was[n + 1].to_u64() << 32), PX_ONE))
+    let r = px_lay_f(d, v, b) + noise
+    let top = all(255.0)
+    if b == .Normal || b == .Add || b == .Screen { return raw_bits(std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(r, top)) + all(8388608.0)) }
+    // The blends that ask how opaque things are cut what is after the point off; where there is next to nothing they leave what is there.
+    px_trunc(std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(std.simd.f32x8.select(px_twin_alpha(v) < all(0.02), d, r), top)))
+}
+
+/// Up to `SOFT_RUN` pixels of `lay_soft`. `l` is the row of the copy they come from, `at` and `part` where in it each falls, `skip` where `l` starts.
+@overflow(wrap)
+@inline(always)
+fn lay_soft_run(mut d: [u8], l: [f32; 1048], at: [u32], part: [f32], skip: u64, bay: u64, dye: simd<f32, 8>, dyed: bool, b: Blend) {
+    let half = if b == .Normal || b == .Add || b == .Screen { 0.5f32 } else { 0.0f32 }
+    let g: [f32; 8] = [0.0; 8]
+    for j in 0..8u64 { g[j] = BAYER[bay + j].to_f32() / 256.0f32 - half }
+    let (n0, n1, n2, n3) = (px_twin(g[0], g[1]), px_twin(g[2], g[3]), px_twin(g[4], g[5]), px_twin(g[6], g[7]))
+    let from = px_all(skip.to_u32())
+    let rest: [u8; 32] = [0; 32]
+    let n = d.len() / 4
+    let i: u64 = 0
+    while i < n {
+        let whole = i + 8 <= n
+        if !whole { for j in 0..(n - i) * 4 { rest[j] = d[i * 4 + j] } }
+        let was = std.simd.u32x8.to_array(if whole { std.simd.u32x8.load(d, i * 4) } else { std.simd.u32x8.load(rest, 0) })
+        let o = std.simd.u32x8.to_array(std.simd.u32x8.load_slice(at, i) - from)
+        let t = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(part, i))
+        let v = px_pack(soft_two(l, o, t, was, 0, n0, dye, dyed, b), soft_two(l, o, t, was, 2, n1, dye, dyed, b), soft_two(l, o, t, was, 4, n2, dye, dyed, b), soft_two(l, o, t, was, 6, n3, dye, dyed, b))
+        if whole { std.simd.u32x8.store(v, mut d, i * 4) } else { std.simd.u32x8.store(v, mut rest, 0); for j in 0..(n - i) * 4 { d[i * 4 + j] = rest[j] } }
+        i += 8
+    }
+}
+
 /// Lays the blurred copy on `cv` inside `q`, as large as it was. `c` gives all of it one colour.
 @overflow(wrap)
 pub fn Canvas.lay_soft(mut cv: Canvas, s: Soft, q: Clip, alpha: f64, b: Blend, c: Option<Rgba>) {
     if q.empty() || alpha <= 0.0 { return }
     cv.touch(q.x0.to_u64(), q.y0.to_u64(), q.x1.to_u64(), q.y1.to_u64())
     let w = (q.x1 - q.x0).to_u64()
-    let line: Vec<f32> = Vec.filled<f32>(s.w * 4 + 8, 0.0)
     let f = s.f.to_f32()
     let k = alpha.to_f32()
-    let (tr, tg, tb) = match c { .Some(x) => (x.r.to_f32() / 255.0f32, x.g.to_f32() / 255.0f32, x.b.to_f32() / 255.0f32), .None => (0.0f32, 0.0f32, 0.0f32) }
+    let kv = all(k)
     let dyed = c is .Some(_)
-    // Where each column falls in the small copy: the same for every row.
-    let at: Vec<u32> = Vec.with_capacity<u32>(w)
-    let part: Vec<f32> = Vec.with_capacity<f32>(w)
-    for i in 0..w {
-        let u = ((q.x0.to_u64() + i - s.x).to_f32() + 0.5f32) / f - 0.5f32
-        let base = if u < 0.0f32 { 0.0f32 } else { u }
-        let i0 = std.num.min(s.w - 1, base.to_u64())
-        at.push((i0 * 4).to_u32())
-        part.push(if i0 + 1 >= s.w { 0.0f32 } else { base - i0.to_f32() })
-    }
+    let dye = match c { .Some(x) => std.simd.f32x8.from_array([x.r.to_f32() / 255.0f32, x.g.to_f32() / 255.0f32, x.b.to_f32() / 255.0f32, 1.0, x.r.to_f32() / 255.0f32, x.g.to_f32() / 255.0f32, x.b.to_f32() / 255.0f32, 1.0]), .None => all(1.0) }
     let src = s.px.view_of()
-    let wide: Vec<f32> = Vec.filled<f32>(w * 4 + 8, 0.0)
-    let under: Vec<f32> = Vec.filled<f32>(w * 4 + 8, 0.0)
-    let left: Vec<f32> = Vec.filled<f32>(w * 4 + 8, 0.0)
-    let whole: Vec<u8> = Vec.filled<u8>(w * 16 + 32, 0)
-    let magic = std.simd.f32x8.splat(8388608.0)
-    let zero8 = std.simd.f32x8.splat(0.0)
-    let noise: Vec<f32> = Vec.filled<f32>(32, 0.0)
-    let dye = std.simd.f32x4.from_array([tr, tg, tb, 1.0])
-    let quick = b == .Normal || b == .Add || b == .Screen
+    let m = s.w * 4
+    let x0 = q.x0.to_u64() - s.x
+    // Nobody lays more than was taken. Whoever does gets the last column again and again.
+    let more_at: Vec<u32> = []
+    let more_part: Vec<f32> = []
+    let over = x0 + w + 8 > s.at.len()
+    if over { for i in 0..x0 + w + 8 { let (a, t) = soft_at(i, f, s.w); more_at.push((a * 4).to_u32()); more_part.push(t) } }
+    let all_at = if over { more_at.view_of() } else { s.at.view_of() }
+    let all_part = if over { more_part.view_of() } else { s.part.view_of() }
+    let line: [f32; 1048] = [0.0; 1048]
+    let faint = all(FAINT)
     for y in q.y0.to_u64()..q.y1.to_u64() {
         let v0 = ((y - s.y).to_f32() + 0.5f32) / f - 0.5f32
         let v = if v0 < 0.0f32 { 0.0f32 } else { v0 }
         let r0 = std.num.min(s.h - 1, v.to_u64())
         let r1 = std.num.min(s.h - 1, r0 + 1)
-        let fy = v - r0.to_f32()
-        let a = src[r0 * s.w * 4..(r0 + 1) * s.w * 4]
-        let z = src[r1 * s.w * 4..(r1 + 1) * s.w * 4]
-        let l = line.view_of_mut()
-        for i in 0..a.len { l[i] = (a[i] + (z[i] - a[i]) * fy) * k }
+        let fy = all(v - r0.to_f32())
+        let up = src[r0 * m..(r0 + 1) * m]
+        let low = src[r1 * m..(r1 + 1) * m]
         let from = (y * cv.w + q.x0.to_u64()) * 4
         let d = cv.px.items.slice_mut(from, from + w * 4)
         let bay = (y & 7) * 8
-        if quick {
-            let g = wide.view_of_mut()
-            for i in 0..w {
-                let o = at[i].to_u64()
-                let u = std.simd.f32x4.load_slice(l, o)
-                let v = u + (std.simd.f32x4.load_slice(l, o + 4) - u) * std.simd.f32x4.splat(part[i])
-                if dyed { v = std.simd.f32x4.splat(std.simd.f32x4.lane(v, 3)) * dye }
-                std.simd.f32x4.store_slice(v, mut g, i * 4)
-            }
-            for i in 0..32u64 { noise[i] = BAYER[bay + i / 4].to_f32() / 256.0f32 - 0.5f32 }
-            let e = under.view_of_mut()
-            for i in 0..d.len() { e[i] = d[i].to_f32() }
-            let z = whole.view_of_mut()
-            let top = std.simd.f32x8.splat(255.0)
-            let part255 = std.simd.f32x8.splat(1.0f32 / 255.0f32)
-            if b == .Normal { let f1 = left.view_of_mut(); for i in 0..w { let sa = 1.0f32 - g[i * 4 + 3] * (1.0f32 / 255.0f32); std.simd.f32x4.store_slice(std.simd.f32x4.splat(if sa < 0.0f32 { 0.0f32 } else { sa }), mut f1, i * 4) } }
+        let i: u64 = 0
+        while i < w {
+            let n = std.num.min(SOFT_RUN, w - i)
+            let at = all_at[x0 + i..x0 + i + (n + 7) / 8 * 8]
+            let part = all_part[x0 + i..x0 + i + (n + 7) / 8 * 8]
+            // The columns of the copy these pixels lie between, and one more: past its end there is nothing.
+            let skip = at[0].to_u64()
+            let many = at[at.len() - 1].to_u64() - skip + 8
+            let most = faint
             let j: u64 = 0
-            while j < d.len() {
-                let s1 = std.simd.f32x8.load_slice(g, j)
-                let d1 = std.simd.f32x8.load_slice(e, j)
-                let v = if b == .Add { s1 + d1 } else if b == .Screen { s1 + d1 - std.simd.f32x8.min(s1, top) * d1 * part255 } else { s1 + d1 * std.simd.f32x8.load_slice(left.view_of(), j) }
-                std.simd.f32x8.store(std.simd.f32x8.max(zero8, std.simd.f32x8.min(v + std.simd.f32x8.load_slice(noise.view_of(), j & 31), top)) + magic, mut z, j * 4)
+            while j < many {
+                let o = skip + j
+                let v = if o + 8 <= m { let a = std.simd.f32x8.load_slice(up, o); (a + (std.simd.f32x8.load_slice(low, o) - a) * fy) * kv } else {
+                    let a: [f32; 8] = [0.0; 8]
+                    for e in o..m { a[e - o] = (up[e] + (low[e] - up[e]) * std.simd.f32x8.lane(fy, 0)) * k }
+                    std.simd.f32x8.from_array(a)
+                }
+                most = std.simd.f32x8.max(most, abs8(v))
+                std.simd.f32x8.store_slice(v, mut line, j)
                 j += 8
             }
-            for i in 0..d.len() { d[i] = z[i * 4] }
-            continue
-        }
-        for i in 0..w {
-            let o = at[i].to_u64()
-            let t = part[i]
-            let sa = l[o + 3] + (l[o + 7] - l[o + 3]) * t
-            if sa < 0.02f32 { continue }
-            let r = if dyed { sa * tr } else { l[o] + (l[o + 4] - l[o]) * t }
-            let g = if dyed { sa * tg } else { l[o + 1] + (l[o + 5] - l[o + 1]) * t }
-            let e = if dyed { sa * tb } else { l[o + 2] + (l[o + 6] - l[o + 2]) * t }
-            // A little ordered noise hides the steps.
-            let n = BAYER[bay + (i & 7)].to_f32() / 256.0f32
-            let x = i * 4
-            let da = d[x + 3].to_f32()
-            d[x] = lay_f(d[x].to_f32(), da, r, sa, b, n)
-            d[x + 1] = lay_f(d[x + 1].to_f32(), da, g, sa, b, n)
-            d[x + 2] = lay_f(d[x + 2].to_f32(), da, e, sa, b, n)
-            d[x + 3] = std.f32.min(255.0, sa + da * (1.0 - std.f32.min(1.0, sa / 255.0)) + n).to_u8()
+            // Where no light falls the pixels stay as they are, but for the one place in 64 where the noise is a whole half step down.
+            if y & 7 == 0 || !std.simd.boolx8.all(most <= faint) {
+                // A loop for each way that is common, so that none has to ask.
+                if b == .Screen && !dyed { lay_soft_run(mut d[i * 4..(i + n) * 4], line, at, part, skip, bay, dye, false, .Screen) } else if b == .Normal && !dyed { lay_soft_run(mut d[i * 4..(i + n) * 4], line, at, part, skip, bay, dye, false, .Normal) } else if b == .Add && !dyed { lay_soft_run(mut d[i * 4..(i + n) * 4], line, at, part, skip, bay, dye, false, .Add) } else if b == .Add { lay_soft_run(mut d[i * 4..(i + n) * 4], line, at, part, skip, bay, dye, true, .Add) } else { lay_soft_run(mut d[i * 4..(i + n) * 4], line, at, part, skip, bay, dye, dyed, b) }
+            }
+            i += n
         }
     }
 }
 
-@inline
-fn lay_f(d: f32, da: f32, s: f32, sa: f32, b: Blend, n: f32) -> u8 {
-    let q: f32 = 1.0 / 255.0
-    let left = 1.0f32 - std.f32.min(1.0, sa * q)
-    let v = match b {
-        .Normal => s + d * left
-        .Add => s + d
-        .Screen => s + d - std.f32.min(255.0, s) * d * q
-        .Multiply => s * d * q + s * (1.0f32 - da * q) + d * left
-        .Difference => s + d - 2.0f32 * std.f32.min(s * da * q, d * sa * q)
-        .Overlay => {
-            let cb = if da > 0.0f32 { std.f32.min(1.0f32, d / da) } else { 0.0f32 }
-            let cs = if sa > 0.0f32 { std.f32.min(1.0f32, s / sa) } else { 0.0f32 }
-            let bv = if cb <= 0.5f32 { 2.0f32 * cb * cs } else { 1.0f32 - 2.0f32 * (1.0f32 - cb) * (1.0f32 - cs) }
-            s * (1.0f32 - da * q) + d * left + sa * da * q * bv
-        }
-        .SoftLight => {
-            let cb = if da > 0.0f32 { std.f32.min(1.0f32, d / da) } else { 0.0f32 }
-            let cs = if sa > 0.0f32 { std.f32.min(1.0f32, s / sa) } else { 0.0f32 }
-            let bv = if cs <= 0.5f32 { cb - (1.0f32 - 2.0f32 * cs) * cb * (1.0f32 - cb) } else { let dk = if cb <= 0.25f32 { ((16.0f32 * cb - 12.0f32) * cb + 4.0f32) * cb } else { std.f32.sqrt(cb) }; cb + (2.0f32 * cs - 1.0f32) * (dk - cb) }
-            s * (1.0f32 - da * q) + d * left + sa * da * q * bv
-        }
-        .Lighten => {
-            let cb = if da > 0.0f32 { d / da } else { 0.0f32 }
-            let cs = if sa > 0.0f32 { s / sa } else { 0.0f32 }
-            s * (1.0f32 - da * q) + d * left + (if cb >= cs { sa * d * q } else { da * s * q })
-        }
-        .Darken => {
-            let cb = if da > 0.0f32 { d / da } else { 0.0f32 }
-            let cs = if sa > 0.0f32 { s / sa } else { 0.0f32 }
-            s * (1.0f32 - da * q) + d * left + (if cb <= cs { sa * d * q } else { da * s * q })
-        }
-    }
-    let m = v + n
-    (if m <= 0.0f32 { 0.0f32 } else if m >= 255.0f32 { 255.0f32 } else { m }).to_u8()
-}
+/// Light too weak to move a pixel: what a blur leaves behind where there was none.
+const FAINT: f32 = 0.002
 
 /// Lays a shadow from a blurred copy of a layer: moved by `dx, dy`, grown by `grow` around the box `bx, by, bw, bh`, tinted with `c` and faded by `alpha`. Only the copy's alpha is used.
 @overflow(wrap)
@@ -361,45 +629,155 @@ pub fn Canvas.lay_shadow(mut cv: Canvas, s: Soft, q: Clip, alpha: f64, c: Rgba, 
     let f = s.f.to_f64()
     let sx = if bw > 0.0 { std.f64.max(1.0, bw + 2.0 * grow) / bw } else { 1.0 }
     let sy = if bh > 0.0 { std.f64.max(1.0, bh + 2.0 * grow) / bh } else { 1.0 }
-    let cr = c.r.to_f32(); let cg = c.g.to_f32(); let cb = c.b.to_f32()
-    cv.touch(q.x0.to_u64(), q.y0.to_u64(), q.x1.to_u64(), q.y1.to_u64())
-    let src = s.px.view_of()
+    let cx = bx + bw * 0.5
+    let cy = by + bh * 0.5
+    // Tighten destination clip to where the blurred source `s` actually lands after scale + shift.
+    let s_x0 = s.x.to_f64() - 0.5 * f
+    let s_x1 = s.x.to_f64() + (s.w.to_f64() + 0.5) * f
+    let s_y0 = s.y.to_f64() - 0.5 * f
+    let s_y1 = s.y.to_f64() + (s.h.to_f64() + 0.5) * f
+    let dst = q.meet(Clip {
+        x0: std.f64.floor(cx + (s_x0 - cx) * sx + dx).to_i64(),
+        y0: std.f64.floor(cy + (s_y0 - cy) * sy + dy).to_i64(),
+        x1: std.f64.ceil(cx + (s_x1 - cx) * sx + dx).to_i64() + 1,
+        y1: std.f64.ceil(cy + (s_y1 - cy) * sy + dy).to_i64() + 1,
+    })
+    if dst.empty() { return }
+    cv.touch(dst.x0.to_u64(), dst.y0.to_u64(), dst.x1.to_u64(), dst.y1.to_u64())
+    let w = (dst.x1 - dst.x0).to_u64()
     let sw = s.w.to_i64()
     let sh = s.h.to_i64()
-    for y in q.y0.to_u64()..q.y1.to_u64() {
-        let yout = y.to_f64() + 0.5
-        let yo = by + bh / 2.0 + (yout - dy - (by + bh / 2.0)) / sy
-        let v = (yo - s.y.to_f64()) / f - 0.5
+    let src = s.px.view_of()
+    // Precompute horizontal bilinear coordinates once (invariant across rows).
+    let u0_tab: Vec<i32> = Vec.with_capacity<i32>(w)
+    let fu_tab: Vec<f32> = Vec.with_capacity<f32>(w)
+    let inv_sx_f = 1.0 / (sx * f)
+    let u_base = (cx + (dst.x0.to_f64() + 0.5 - dx - cx) / sx - s.x.to_f64()) / f - 0.5
+    for i in 0..w {
+        let u = u_base + i.to_f64() * inv_sx_f
+        let u0 = std.f64.floor(u).to_i64()
+        u0_tab.push(u0.to_i32())
+        fu_tab.push((u - u0.to_f64()).to_f32())
+    }
+    // Extract a compact 1-channel alpha strip (padded with 0 on left/right so no per-pixel bounds check).
+    let swp = s.w + 2
+    let arow: Vec<f32> = Vec.filled<f32>(swp, 0.0)
+    let cr = c.r.to_f32(); let cg = c.g.to_f32(); let cb = c.b.to_f32()
+    let cr8 = all(cr); let cg8 = all(cg); let cb8 = all(cb)
+    let inv255 = all(1.0f32 / 255.0f32)
+    let one8 = all(1.0f32)
+    let top8 = all(255.0f32)
+    let zero8 = all(0.0f32)
+    let faint8 = all(0.5f32)
+    let low = px_all(255)
+    let u0_s = u0_tab.view_of()
+    let fu_s = fu_tab.view_of()
+    let inv_sy_f = 1.0 / (sy * f)
+    let v_base = (cy + (dst.y0.to_f64() + 0.5 - dy - cy) / sy - s.y.to_f64()) / f - 0.5
+    let shift = dst.x0.to_u64() & 7
+    for ry in 0..(dst.y1 - dst.y0).to_u64() {
+        let y = dst.y0.to_u64() + ry
+        let v = v_base + ry.to_f64() * inv_sy_f
         let v0 = std.f64.floor(v).to_i64()
         let fv = (v - v0.to_f64()).to_f32()
         let row0 = v0 >= 0 && v0 < sh
         let row1 = v0 + 1 >= 0 && v0 + 1 < sh
-        let d = cv.px.items.slice_mut((y * cv.w + q.x0.to_u64()) * 4, (y * cv.w + q.x1.to_u64()) * 4)
-        for i in 0..d.len() / 4 {
-            let xout = q.x0.to_f64() + i.to_f64() + 0.5
-            let xo = bx + bw / 2.0 + (xout - dx - (bx + bw / 2.0)) / sx
-            let u = (xo - s.x.to_f64()) / f - 0.5
-            let u0 = std.f64.floor(u).to_i64()
-            let fu = (u - u0.to_f64()).to_f32()
-            let c0 = u0 >= 0 && u0 < sw
-            let c1 = u0 + 1 >= 0 && u0 + 1 < sw
-            let a0: f32 = if c0 && row0 { src[((v0 * sw + u0) * 4 + 3).to_u64()] } else { 0.0f32 }
-            let a1: f32 = if c1 && row0 { src[((v0 * sw + u0 + 1) * 4 + 3).to_u64()] } else { 0.0f32 }
-            let a2: f32 = if c0 && row1 { src[(((v0 + 1) * sw + u0) * 4 + 3).to_u64()] } else { 0.0f32 }
-            let a3: f32 = if c1 && row1 { src[(((v0 + 1) * sw + u0 + 1) * 4 + 3).to_u64()] } else { 0.0f32 }
-            let top = a0 + (a1 - a0) * fu
-            let low = a2 + (a3 - a2) * fu
-            let sa = (top + (low - top) * fv) * k
-            if sa <= 0.5f32 { continue }
-            let sn = sa * (1.0 / 255.0)
-            let left = 1.0f32 - sn
-            d[i * 4] = std.f32.min(255.0f32, cr * sn + d[i * 4].to_f32() * left + 0.5f32).to_u8()
-            d[i * 4 + 1] = std.f32.min(255.0f32, cg * sn + d[i * 4 + 1].to_f32() * left + 0.5f32).to_u8()
-            d[i * 4 + 2] = std.f32.min(255.0f32, cb * sn + d[i * 4 + 2].to_f32() * left + 0.5f32).to_u8()
-            d[i * 4 + 3] = std.f32.min(255.0f32, sa + d[i * 4 + 3].to_f32() * left + 0.5f32).to_u8()
+        if !row0 && !row1 { continue }
+        let any_a = false
+        let ar = arow.view_of_mut()
+        ar[0] = 0.0f32
+        ar[s.w + 1] = 0.0f32
+        let k0 = (1.0f32 - fv) * k
+        let k1 = fv * k
+        if row0 && row1 {
+            let b0 = v0.to_u64() * s.w * 4
+            let b1 = (v0 + 1).to_u64() * s.w * 4
+            for x in 0..s.w {
+                let a = src[b0 + x * 4 + 3] * k0 + src[b1 + x * 4 + 3] * k1
+                ar[x + 1] = a
+                if a > 0.25f32 { any_a = true }
+            }
+        } else if row0 {
+            let b0 = v0.to_u64() * s.w * 4
+            for x in 0..s.w {
+                let a = src[b0 + x * 4 + 3] * k0
+                ar[x + 1] = a
+                if a > 0.25f32 { any_a = true }
+            }
+        } else {
+            let b1 = (v0 + 1).to_u64() * s.w * 4
+            for x in 0..s.w {
+                let a = src[b1 + x * 4 + 3] * k1
+                ar[x + 1] = a
+                if a > 0.25f32 { any_a = true }
+            }
+        }
+        if !any_a { continue }
+        let d = cv.px.items.slice_mut((y * cv.w + dst.x0.to_u64()) * 4, (y * cv.w + dst.x1.to_u64()) * 4)
+        let bay = (y & 7) * 8
+        let noise_arr: [f32; 8] = [
+            BAYER[bay + ((shift + 0) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 1) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 2) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 3) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 4) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 5) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 6) & 7)].to_f32() * (1.0f32 / 256.0f32),
+            BAYER[bay + ((shift + 7) & 7)].to_f32() * (1.0f32 / 256.0f32),
+        ]
+        let noise8 = std.simd.f32x8.from_array(noise_arr)
+        let i: u64 = 0
+        while i + 8 <= w {
+            let sa_a: [f32; 8] = [0.0; 8]
+            for q0 in 0..8u64 {
+                let u0 = u0_s[i + q0].to_i64()
+                if u0 >= -1 && u0 < sw {
+                    let idx = (u0 + 1).to_u64()
+                    let a0 = ar[idx]
+                    sa_a[q0] = a0 + (ar[idx + 1] - a0) * fu_s[i + q0]
+                }
+            }
+            let sa = std.simd.f32x8.from_array(sa_a)
+            if !std.simd.boolx8.all(sa <= faint8) {
+                let sn = sa * inv255
+                let left = one8 - sn
+                let p = std.simd.u32x8.load(d, i * 4)
+                let dr = px_float(p & low)
+                let dg = px_float((p >> 8) & low)
+                let db = px_float((p >> 16) & low)
+                let da = px_float(p >> 24)
+                let ro = px_trunc(std.simd.f32x8.max(zero8, std.simd.f32x8.min(top8, cr8 * sn + dr * left + noise8)))
+                let go = px_trunc(std.simd.f32x8.max(zero8, std.simd.f32x8.min(top8, cg8 * sn + dg * left + noise8)))
+                let bo = px_trunc(std.simd.f32x8.max(zero8, std.simd.f32x8.min(top8, cb8 * sn + db * left + noise8)))
+                let ao = px_trunc(std.simd.f32x8.max(zero8, std.simd.f32x8.min(top8, sa + da * left + noise8)))
+                let out = ro | (go << 8) | (bo << 16) | (ao << 24)
+                std.simd.u32x8.store(std.simd.u32x8.select(sa > faint8, out, p), mut d, i * 4)
+            }
+            i += 8
+        }
+        while i < w {
+            let u0 = u0_s[i].to_i64()
+            if u0 >= -1 && u0 < sw {
+                let idx = (u0 + 1).to_u64()
+                let a0 = ar[idx]
+                let sa = a0 + (ar[idx + 1] - a0) * fu_s[i]
+                if sa > 0.5f32 {
+                    let sn = sa * (1.0f32 / 255.0f32)
+                    let left = 1.0f32 - sn
+                    let n = BAYER[bay + ((shift + i) & 7)].to_f32() * (1.0f32 / 256.0f32)
+                    d[i * 4] = std.f32.min(255.0f32, cr * sn + d[i * 4].to_f32() * left + n).to_u8()
+                    d[i * 4 + 1] = std.f32.min(255.0f32, cg * sn + d[i * 4 + 1].to_f32() * left + n).to_u8()
+                    d[i * 4 + 2] = std.f32.min(255.0f32, cb * sn + d[i * 4 + 2].to_f32() * left + n).to_u8()
+                    d[i * 4 + 3] = std.f32.min(255.0f32, sa + d[i * 4 + 3].to_f32() * left + n).to_u8()
+                }
+            }
+            i += 1
         }
     }
 }
+
+@inline(always)
+fn px_un16(v: simd<i16, 16>) -> simd<u16, 16> { let b: [u8; 32] = [0u8; 32]; std.simd.i16x16.store(v, mut b, 0); std.simd.u16x16.load(b, 0) }
 
 /// Adds frames up, to average them: how motion blur is made.
 pub struct Pile { sum: Vec<u16>, w: u64, area: Clip, n: u32 }
@@ -428,7 +806,14 @@ pub fn Pile.add(mut p: Pile, cv: Canvas) {
         let b = (y * p.w + q.x1.to_u64()) * 4
         let d = p.sum.items.slice_mut(a, b)
         let s = cv.px.view_of()[a..b]
-        for i in 0..s.len { d[i] += s[i].to_u16() }
+        let i: u64 = 0
+        while i + 32 <= s.len {
+            let (u, v) = (std.simd.i16x16.widen_u8(std.simd.u8x16.load_slice(s, i)), std.simd.i16x16.widen_u8(std.simd.u8x16.load_slice(s, i + 16)))
+            std.simd.u16x16.store_slice(std.simd.u16x16.load_slice(d, i) + px_un16(u), mut d, i)
+            std.simd.u16x16.store_slice(std.simd.u16x16.load_slice(d, i + 16) + px_un16(v), mut d, i + 16)
+            i += 32
+        }
+        for i in i..s.len { d[i] += s[i].to_u16() }
     }
 }
 
@@ -439,12 +824,24 @@ pub fn Pile.settle(p: Pile, mut cv: Canvas) {
     if q.empty() || p.n == 0 { return }
     cv.touch(q.x0.to_u64(), q.y0.to_u64(), q.x1.to_u64(), q.y1.to_u64())
     let k = 65536u32 / p.n + 1
+    let (half, kv, round, top) = (px_all(0xFFFF), px_all(k), px_all(32768), px_all(255))
+    let order = std.simd.u8x32.from_array([0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15])
     for y in q.y0.to_u64()..q.y1.to_u64() {
         let a = (y * p.w + q.x0.to_u64()) * 4
         let b = (y * p.w + q.x1.to_u64()) * 4
         let s = p.sum.view_of()[a..b]
         let d = cv.px.items.slice_mut(a, b)
-        for i in 0..s.len { d[i] = std.num.min(255u32, (s[i].to_u32() * k + 32768) >> 16).to_u8() }
+        let i: u64 = 0
+        while i + 32 <= s.len {
+            // The even sums and the odd ones, eight at a time, each back in its half.
+            let (u, v) = (px_32(std.simd.u16x16.load_slice(s, i)), px_32(std.simd.u16x16.load_slice(s, i + 16)))
+            let even = std.simd.u32x8.min((((u & half) * kv + round) >> 16), top) | (std.simd.u32x8.min((((v & half) * kv + round) >> 16), top) << 16)
+            let odd = std.simd.u32x8.min((((u >> 16) * kv + round) >> 16), top) | (std.simd.u32x8.min((((v >> 16) * kv + round) >> 16), top) << 16)
+            let r = std.simd.u32x8.to_array(px_of8(std.simd.u8x32.swizzle(px_8(even | (odd << 8)), order)))
+            std.simd.u32x8.store(std.simd.u32x8.from_array([r[0], r[1], r[4], r[5], r[2], r[3], r[6], r[7]]), mut d, i)
+            i += 32
+        }
+        for i in i..s.len { d[i] = std.num.min(255u32, (s[i].to_u32() * k + 32768) >> 16).to_u8() }
     }
 }
 
@@ -454,7 +851,17 @@ pub fn Canvas.vignette(mut cv: Canvas, map: [u8]) {
     let d = cv.px.view_of_mut()
     let n = cv.w * cv.h
     if map.len() != n { return }
-    for i in 0..n { let k = map[i].to_u64(); if k != 255 { std.bytes.store_u32_le_slice(mut d, i * 4, pack(lerp4(0, spread(d, i * 4), k + (k >> 7))) | 0xFF000000) } }
+    let i: u64 = 0
+    while i + 8 <= n {
+        let m = std.bytes.load_u64_le(map, i)
+        if m != 0xFFFFFFFFFFFFFFFF {
+            let k = px_deal(m, PX_TWO)
+            let solid = std.simd.u32x8.select(k == px_all(0x00FF00FF), px_all(0), px_all(0xFF000000))
+            std.simd.u32x8.store(px_fade(std.simd.u32x8.load(d, i * 4), px_full(px_16(k))) | solid, mut d, i * 4)
+        }
+        i += 8
+    }
+    for i in i..n { let k = map[i].to_u64(); if k != 255 { std.bytes.store_u32_le_slice(mut d, i * 4, pack(lerp4(0, spread(d, i * 4), k + (k >> 7))) | 0xFF000000) } }
 }
 
 pub fn vignette_map(w: u64, h: u64, k: f64) -> Vec<u8> {
@@ -467,6 +874,23 @@ pub fn vignette_map(w: u64, h: u64, k: f64) -> Vec<u8> {
         out.push(std.f64.min(255.0, (1.0 - k * r * r * (3.0 - 2.0 * r)) * 255.0 + n).to_u8())
     } }
     out
+}
+
+/// Green and opacity from `e`, red from `a` and blue from `b`.
+@overflow(wrap)
+fn split_run(mut d: [u8], e: [u8], a: [u8], b: [u8]) requires e.len == d.len && a.len == d.len && b.len == d.len {
+    let i: u64 = 0
+    while i + 32 <= d.len {
+        std.simd.u32x8.store((std.simd.u32x8.load(e, i) & px_all(0xFF00FF00)) | (std.simd.u32x8.load(a, i) & px_all(0xFF)) | (std.simd.u32x8.load(b, i) & px_all(0xFF0000)), mut d, i)
+        i += 32
+    }
+    while i + 4 <= d.len { std.bytes.store_u32_le_slice(mut d, i, std.bytes.load_u32_le(e, i) & 0xFF00FF00 | (std.bytes.load_u32_le(a, i) & 0xFF) | (std.bytes.load_u32_le(b, i) & 0xFF0000)); i += 4 }
+}
+
+@overflow(wrap)
+fn split_one(mut d: [u8], s: [u8], i: u64, q: i64, w: u64) {
+    d[i * 4] = s[std.num.max(0i64, std.num.min(w.to_i64() - 1, i.to_i64() + q)).to_u64() * 4]
+    d[i * 4 + 2] = s[std.num.max(0i64, std.num.min(w.to_i64() - 1, i.to_i64() - q)).to_u64() * 4 + 2]
 }
 
 /// Moves red to one side and blue to the other, `px` pixels at the edges of the frame and none in the middle.
@@ -486,17 +910,16 @@ pub fn Canvas.split(mut cv: Canvas, px: f64, mut row: Vec<u8>) {
             let q = (k * (x.to_i64() - (w / 2).to_i64())) >> 16
             let end = if k == 0 { w } else { std.num.min(w, std.num.max(x + 1, ((((q + 1) << 16) + k - 1) / k + (w / 2).to_i64()).to_u64())) }
             let far = if q < 0 { 0 - q } else { q }
-            if x.to_i64() >= far && end.to_i64() + far <= w.to_i64() {
-                let a = s[(x.to_i64() + q).to_u64() * 4..(end.to_i64() + q).to_u64() * 4]
-                let b = s[(x.to_i64() - q).to_u64() * 4..(end.to_i64() - q).to_u64() * 4]
-                let e = s[x * 4..end * 4]
-                let n = end - x
-                for i in 0..n { let v = std.bytes.load_u32_le(e, i * 4) & 0xFF00FF00 | (std.bytes.load_u32_le(a, i * 4) & 0xFF) | (std.bytes.load_u32_le(b, i * 4) & 0xFF0000); std.bytes.store_u32_le_slice(mut d, (x + i) * 4, v) }
-            } else {
-                for i in x..end {
-                    d[i * 4] = s[std.num.max(0i64, std.num.min(w.to_i64() - 1, i.to_i64() + q)).to_u64() * 4]
-                    d[i * 4 + 2] = s[std.num.max(0i64, std.num.min(w.to_i64() - 1, i.to_i64() - q)).to_u64() * 4 + 2]
+            // Nothing moves in the very middle. Only the pixels that would reach past a side are taken one by one.
+            if q != 0 {
+                let lo = std.num.min(end, std.num.max(x, far.to_u64()))
+                let hi = std.num.max(lo, std.num.min(end, w - std.num.min(w, far.to_u64())))
+                for i in x..lo { split_one(mut d, s, i, q, w) }
+                if hi > lo {
+                    let n = hi - lo
+                    split_run(mut d[lo * 4..hi * 4], s[lo * 4..hi * 4], s[(lo.to_i64() + q).to_u64() * 4..((lo.to_i64() + q).to_u64() + n) * 4], s[(lo.to_i64() - q).to_u64() * 4..((lo.to_i64() - q).to_u64() + n) * 4])
                 }
+                for i in hi..end { split_one(mut d, s, i, q, w) }
             }
             x = end
         }
@@ -529,6 +952,14 @@ pub fn Canvas.grain(mut cv: Canvas, k: f64, frame: u64) {
     }
 }
 
+/// Eight numbers from 0 to 1 through a curve of 1025 steps.
+@overflow(wrap)
+@inline(always)
+fn grade_curve(v: simd<f32, 8>, curve: [f32; 2048]) -> simd<f32, 8> {
+    let t = std.simd.u32x8.to_array(px_trunc(v * all(1024.0) + all(0.5)))
+    std.simd.f32x8.from_array([curve[(t[0] & 2047).to_u64()], curve[(t[1] & 2047).to_u64()], curve[(t[2] & 2047).to_u64()], curve[(t[3] & 2047).to_u64()], curve[(t[4] & 2047).to_u64()], curve[(t[5] & 2047).to_u64()], curve[(t[6] & 2047).to_u64()], curve[(t[7] & 2047).to_u64()]])
+}
+
 /// Colour grading for the finished frame: exposure in stops, contrast and saturation about 1, temperature and tint from -1 to 1, gamma above or below 1. Works on straight colour and keeps premultiplied alpha.
 @overflow(wrap)
 pub fn Canvas.grade(mut cv: Canvas, exposure: f64, contrast: f64, saturation: f64, temperature: f64, tint: f64, gamma: f64) {
@@ -539,35 +970,166 @@ pub fn Canvas.grade(mut cv: Canvas, exposure: f64, contrast: f64, saturation: f6
     let warm = temperature.to_f32()
     let tintf = tint.to_f32()
     let use_gamma = gamma != 1.0
-    let lut: Vec<f32> = []
-    if use_gamma {
-        let g = std.f64.max(0.01, gamma)
-        let inv = 1.0 / g
-        for i in 0..1025u64 { lut.push(std.f64.pow(i.to_f64() / 1024.0, inv).to_f32()) }
-    }
+    let inv = 1.0 / std.f64.max(0.01, gamma)
     let d = cv.px.view_of_mut()
     let n = cv.w * cv.h
-    for i in 0..n {
+    // Independent 1D per-channel LUT when saturation == 1.0.
+    if sat == 1.0f32 {
+        let lr_lut: [u8; 256] = [0; 256]
+        let lg_lut: [u8; 256] = [0; 256]
+        let lb_lut: [u8; 256] = [0; 256]
+        let gd = gain.to_f64(); let cd = con.to_f64(); let wd = warm.to_f64(); let td = tintf.to_f64()
+        for v in 0..256u64 {
+            let x = v.to_f64() / 255.0
+            let r = std.f64.max(0.0, std.f64.min(1.0, ((x * gd + 0.16 * wd + 0.08 * td) - 0.5) * cd + 0.5))
+            let g = std.f64.max(0.0, std.f64.min(1.0, ((x * gd - 0.16 * td) - 0.5) * cd + 0.5))
+            let b = std.f64.max(0.0, std.f64.min(1.0, ((x * gd - 0.16 * wd - 0.08 * td) - 0.5) * cd + 0.5))
+            let r1 = if use_gamma { std.f64.pow(r, inv) } else { r }
+            let g1 = if use_gamma { std.f64.pow(g, inv) } else { g }
+            let b1 = if use_gamma { std.f64.pow(b, inv) } else { b }
+            lr_lut[v] = std.f64.min(255.0, r1 * 255.0 + 0.5).to_u8()
+            lg_lut[v] = std.f64.min(255.0, g1 * 255.0 + 0.5).to_u8()
+            lb_lut[v] = std.f64.min(255.0, b1 * 255.0 + 0.5).to_u8()
+        }
+        for i in 0..n {
+            let base = i * 4
+            let a = d[base + 3]
+            if a == 255 {
+                d[base] = lr_lut[d[base].to_u64()]
+                d[base + 1] = lg_lut[d[base + 1].to_u64()]
+                d[base + 2] = lb_lut[d[base + 2].to_u64()]
+            } else if a != 0 {
+                let inva = 1.0f32 / a.to_f32()
+                let r = std.f32.max(0.0f32, std.f32.min(1.0f32, ((d[base].to_f32() * inva * gain + 0.16f32 * warm + 0.08f32 * tintf) - 0.5f32) * con + 0.5f32))
+                let g = std.f32.max(0.0f32, std.f32.min(1.0f32, ((d[base + 1].to_f32() * inva * gain - 0.16f32 * tintf) - 0.5f32) * con + 0.5f32))
+                let b = std.f32.max(0.0f32, std.f32.min(1.0f32, ((d[base + 2].to_f32() * inva * gain - 0.16f32 * warm - 0.08f32 * tintf) - 0.5f32) * con + 0.5f32))
+                let r1 = if use_gamma { std.f64.pow(r.to_f64(), inv).to_f32() } else { r }
+                let g1 = if use_gamma { std.f64.pow(g.to_f64(), inv).to_f32() } else { g }
+                let b1 = if use_gamma { std.f64.pow(b.to_f64(), inv).to_f32() } else { b }
+                let af = a.to_f32()
+                d[base] = std.f32.min(255.0f32, r1 * af + 0.5f32).to_u8()
+                d[base + 1] = std.f32.min(255.0f32, g1 * af + 0.5f32).to_u8()
+                d[base + 2] = std.f32.min(255.0f32, b1 * af + 0.5f32).to_u8()
+            }
+        }
+        return
+    }
+    // Fold exposure, temperature, tint, contrast, and saturation into a single 3x3 affine colour matrix.
+    let gc = gain * con
+    let cr = (0.16f32 * warm + 0.08f32 * tintf - 0.5f32) * con + 0.5f32
+    let cg = (-0.16f32 * tintf - 0.5f32) * con + 0.5f32
+    let cb = (-0.16f32 * warm - 0.08f32 * tintf - 0.5f32) * con + 0.5f32
+    let s1 = 1.0f32 - sat
+    let lrs = 0.2126f32 * s1
+    let lgs = 0.7152f32 * s1
+    let lbs = 0.0722f32 * s1
+    let lumac = 0.2126f32 * cr + 0.7152f32 * cg + 0.0722f32 * cb
+    let mrr = (lrs + sat) * gc; let mrg = lgs * gc; let mrb = lbs * gc
+    let mgr = lrs * gc; let mgg = (lgs + sat) * gc; let mgb = lbs * gc
+    let mbr = lrs * gc; let mbg = lgs * gc; let mbb = (lbs + sat) * gc
+    let offr = lumac * s1 + cr * sat
+    let offg = lumac * s1 + cg * sat
+    let offb = lumac * s1 + cb * sat
+    let inv255 = 1.0f32 / 255.0f32
+    let scale_o = if use_gamma { 1024.0f32 * inv255 } else { 255.0f32 * inv255 }
+    let off_scale = if use_gamma { 1024.0f32 } else { 255.0f32 }
+    // Pre-scaled matrix for opaque pixels: maps u8 [0..255] directly to [0..1024] (gamma) or [0..255] (linear).
+    let (orr, org, orb) = (all(mrr * scale_o), all(mrg * scale_o), all(mrb * scale_o))
+    let (ogr, ogg, ogb) = (all(mgr * scale_o), all(mgg * scale_o), all(mgb * scale_o))
+    let (obr, obg, obb) = (all(mbr * scale_o), all(mbg * scale_o), all(mbb * scale_o))
+    let (ooffr, ooffg, ooffb) = (all(offr * off_scale + 0.5f32), all(offg * off_scale + 0.5f32), all(offb * off_scale + 0.5f32))
+    let (mrr8, mrg8, mrb8) = (all(mrr), all(mrg), all(mrb))
+    let (mgr8, mgg8, mgb8) = (all(mgr), all(mgg), all(mgb))
+    let (mbr8, mbg8, mbb8) = (all(mbr), all(mbg), all(mbb))
+    let (offr8, offg8, offb8) = (all(offr), all(offg), all(offb))
+    // 1025 steps are what it needs: with 2048 the compiler sees by itself that none is past the end.
+    let lut: [f32; 2048] = [0.0; 2048]
+    let lut_u8: [u8; 2048] = [0; 2048]
+    if use_gamma {
+        for q in 0..1025u64 {
+            let v = std.f64.pow(q.to_f64() / 1024.0, inv)
+            lut[q] = v.to_f32()
+            lut_u8[q] = std.f64.min(255.0, v * 255.0 + 0.5).to_u8()
+        }
+    }
+    let one = all(1.0)
+    let zero = all(0.0)
+    let half = all(0.5)
+    let top = all(255.0)
+    let k1024 = all(1024.0)
+    let low = px_all(255)
+    let alpha_ff = px_all(0xFF000000)
+    let i: u64 = 0
+    if use_gamma {
+        while i + 8 <= n {
+            let j = i * 4
+            let v = std.simd.u32x8.load(d, j)
+            let alpha = v >> 24
+            if std.simd.boolx8.all(alpha == low) {
+                let ru = px_float(v & low)
+                let gu = px_float((v >> 8) & low)
+                let bu = px_float((v >> 16) & low)
+                let ir = std.simd.u32x8.to_array(px_trunc(std.simd.f32x8.max(zero, std.simd.f32x8.min(k1024, ru * orr + gu * org + bu * orb + ooffr))))
+                let ig = std.simd.u32x8.to_array(px_trunc(std.simd.f32x8.max(zero, std.simd.f32x8.min(k1024, ru * ogr + gu * ogg + bu * ogb + ooffg))))
+                let ib = std.simd.u32x8.to_array(px_trunc(std.simd.f32x8.max(zero, std.simd.f32x8.min(k1024, ru * obr + gu * obg + bu * obb + ooffb))))
+                for q in 0..8u64 {
+                    let b0 = j + q * 4
+                    d[b0] = lut_u8[(ir[q] & 2047).to_u64()]
+                    d[b0 + 1] = lut_u8[(ig[q] & 2047).to_u64()]
+                    d[b0 + 2] = lut_u8[(ib[q] & 2047).to_u64()]
+                }
+            } else if !std.simd.boolx8.all(alpha == px_all(0)) {
+                let af = px_float(alpha)
+                let inva = one / std.simd.f32x8.max(af, one)
+                let r0 = px_float(v & low) * inva
+                let g0 = px_float((v >> 8) & low) * inva
+                let b0 = px_float((v >> 16) & low) * inva
+                let r = grade_curve(std.simd.f32x8.max(zero, std.simd.f32x8.min(one, r0 * mrr8 + g0 * mrg8 + b0 * mrb8 + offr8)), lut)
+                let g = grade_curve(std.simd.f32x8.max(zero, std.simd.f32x8.min(one, r0 * mgr8 + g0 * mgg8 + b0 * mgb8 + offg8)), lut)
+                let b = grade_curve(std.simd.f32x8.max(zero, std.simd.f32x8.min(one, r0 * mbr8 + g0 * mbg8 + b0 * mbb8 + offb8)), lut)
+                let out = px_trunc(std.simd.f32x8.min(top, r * af + half)) | (px_trunc(std.simd.f32x8.min(top, g * af + half)) << 8) | (px_trunc(std.simd.f32x8.min(top, b * af + half)) << 16) | (alpha << 24)
+                std.simd.u32x8.store(std.simd.u32x8.select(alpha == px_all(0), v, out), mut d, j)
+            }
+            i += 8
+        }
+    } else {
+        while i + 8 <= n {
+            let j = i * 4
+            let v = std.simd.u32x8.load(d, j)
+            let alpha = v >> 24
+            if std.simd.boolx8.all(alpha == low) {
+                let ru = px_float(v & low)
+                let gu = px_float((v >> 8) & low)
+                let bu = px_float((v >> 16) & low)
+                let ro = px_trunc(std.simd.f32x8.max(zero, std.simd.f32x8.min(top, ru * orr + gu * org + bu * orb + ooffr)))
+                let go = px_trunc(std.simd.f32x8.max(zero, std.simd.f32x8.min(top, ru * ogr + gu * ogg + bu * ogb + ooffg)))
+                let bo = px_trunc(std.simd.f32x8.max(zero, std.simd.f32x8.min(top, ru * obr + gu * obg + bu * obb + ooffb)))
+                std.simd.u32x8.store(ro | (go << 8) | (bo << 16) | alpha_ff, mut d, j)
+            } else if !std.simd.boolx8.all(alpha == px_all(0)) {
+                let af = px_float(alpha)
+                let inva = one / std.simd.f32x8.max(af, one)
+                let r0 = px_float(v & low) * inva
+                let g0 = px_float((v >> 8) & low) * inva
+                let b0 = px_float((v >> 16) & low) * inva
+                let r = std.simd.f32x8.max(zero, std.simd.f32x8.min(one, r0 * mrr8 + g0 * mrg8 + b0 * mrb8 + offr8))
+                let g = std.simd.f32x8.max(zero, std.simd.f32x8.min(one, r0 * mgr8 + g0 * mgg8 + b0 * mgb8 + offg8))
+                let b = std.simd.f32x8.max(zero, std.simd.f32x8.min(one, r0 * mbr8 + g0 * mbg8 + b0 * mbb8 + offb8))
+                let out = px_trunc(std.simd.f32x8.min(top, r * af + half)) | (px_trunc(std.simd.f32x8.min(top, g * af + half)) << 8) | (px_trunc(std.simd.f32x8.min(top, b * af + half)) << 16) | (alpha << 24)
+                std.simd.u32x8.store(std.simd.u32x8.select(alpha == px_all(0), v, out), mut d, j)
+            }
+            i += 8
+        }
+    }
+    for i in i..n {
         let a = d[i * 4 + 3]
         if a == 0 { continue }
         let inva = 1.0f32 / a.to_f32()
-        let r = d[i * 4].to_f32() * inva
-        let g = d[i * 4 + 1].to_f32() * inva
-        let b = d[i * 4 + 2].to_f32() * inva
-        r *= gain; g *= gain; b *= gain
-        r = r + 0.16f32 * warm + 0.08f32 * tintf
-        g = g - 0.16f32 * tintf
-        b = b - 0.16f32 * warm - 0.08f32 * tintf
-        r = (r - 0.5f32) * con + 0.5f32
-        g = (g - 0.5f32) * con + 0.5f32
-        b = (b - 0.5f32) * con + 0.5f32
-        let luma = 0.2126f32 * r + 0.7152f32 * g + 0.0722f32 * b
-        r = luma + (r - luma) * sat
-        g = luma + (g - luma) * sat
-        b = luma + (b - luma) * sat
-        r = if r < 0.0f32 { 0.0f32 } else if r > 1.0f32 { 1.0f32 } else { r }
-        g = if g < 0.0f32 { 0.0f32 } else if g > 1.0f32 { 1.0f32 } else { g }
-        b = if b < 0.0f32 { 0.0f32 } else if b > 1.0f32 { 1.0f32 } else { b }
+        let r0 = d[i * 4].to_f32() * inva
+        let g0 = d[i * 4 + 1].to_f32() * inva
+        let b0 = d[i * 4 + 2].to_f32() * inva
+        let r = std.f32.max(0.0f32, std.f32.min(1.0f32, r0 * mrr + g0 * mrg + b0 * mrb + offr))
+        let g = std.f32.max(0.0f32, std.f32.min(1.0f32, r0 * mgr + g0 * mgg + b0 * mgb + offg))
+        let b = std.f32.max(0.0f32, std.f32.min(1.0f32, r0 * mbr + g0 * mbg + b0 * mbb + offb))
         if use_gamma {
             r = lut[std.num.min(1024u64, (r * 1024.0f32 + 0.5f32).to_u64())]
             g = lut[std.num.min(1024u64, (g * 1024.0f32 + 0.5f32).to_u64())]
@@ -596,6 +1158,38 @@ pub fn Canvas.dot(mut cv: Canvas, clip: Clip, x: f64, y: f64, r: f64, c: Rgba, a
     let cr = c.r.to_f32()
     let cg = c.g.to_f32()
     let cb = c.b.to_f32()
+    if hollow <= 0.0 {
+        let ink = px_all(c.r.to_u32() | (c.g.to_u32() << 8) | (c.b.to_u32() << 16) | 0xFF000000)
+        let steps = std.simd.f32x8.from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+        let numbers = std.simd.u32x8.from_array([0, 1, 2, 3, 4, 5, 6, 7])
+        let left = (q.x0.to_f64() + 0.5 - x).to_f32()
+        let much = all(a.to_f32())
+        let wide = (q.x1 - q.x0).to_u64()
+        let spare: [u8; 32] = [0; 32]
+        for py in q.y0.to_u64()..q.y1.to_u64() {
+            let dy = (py.to_f64() + 0.5 - y).to_f32()
+            if dy * dy >= rf * rf { continue }
+            let from = (py * cv.w + q.x0.to_u64()) * 4
+            // The last eight of a row may go past the dot: what is there is written back as it was. Only the end of the picture needs a copy.
+            let d = cv.px.items.slice_mut(from, std.num.min(cv.px.len(), from + (wide + 7) / 8 * 32))
+            let i: u64 = 0
+            while i < wide {
+                let dx = all(left) + (steps + all(i.to_f32()))
+                let t = (all(rf) - std.simd.f32x8.sqrt(dx * dx + all(dy * dy))) * all(edge)
+                let k = px_trunc(std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(all(1.0), t)) * much * all(256.0) + all(0.5))
+                if wide - i < 8 { k = std.simd.u32x8.select(numbers < px_all((wide - i).to_u32()), k, px_all(0)) }
+                let k16 = px_16(k | (k << 16))
+                if i * 4 + 32 <= d.len() { std.simd.u32x8.store(px_lerp(std.simd.u32x8.load(d, i * 4), ink, k16), mut d, i * 4) } else {
+                    let n = d.len() - i * 4
+                    for j in 0..n { spare[j] = d[i * 4 + j] }
+                    std.simd.u32x8.store(px_lerp(std.simd.u32x8.load(spare, 0), ink, k16), mut spare, 0)
+                    for j in 0..n { d[i * 4 + j] = spare[j] }
+                }
+                i += 8
+            }
+        }
+        return
+    }
     for py in q.y0.to_u64()..q.y1.to_u64() {
         let dy = (py.to_f64() + 0.5 - y).to_f32()
         let d = cv.px.items.slice_mut((py * cv.w + q.x0.to_u64()) * 4, (py * cv.w + q.x1.to_u64()) * 4)
@@ -648,6 +1242,7 @@ pub fn Canvas.cell(mut cv: Canvas, clip: Clip, x: f64, y: f64, r: f64, tip: f64,
     let qa = ax.to_f64() * ax.to_f64() + bx.to_f64() * bx.to_f64()
     let qb = ax.to_f64() * ay.to_f64() + bx.to_f64() * by.to_f64()
     let qc = ay.to_f64() * ay.to_f64() + by.to_f64() * by.to_f64()
+    let numbers = std.simd.u32x8.from_array([0, 1, 2, 3, 4, 5, 6, 7])
     let buf: [u8; 32] = [0; 32]
     let tmp: [u8; 32] = [0; 32]
     for py in q.y0.to_u64()..q.y1.to_u64() {
@@ -658,8 +1253,8 @@ pub fn Canvas.cell(mut cv: Canvas, clip: Clip, x: f64, y: f64, r: f64, tip: f64,
         let from = std.num.max(q.x0, std.f64.floor(x + (0.0 - qb * dy - span) / qa - 0.5).to_i64()).to_u64()
         let to = std.num.min(q.x1, std.f64.ceil(x + (0.0 - qb * dy + span) / qa + 0.5).to_i64())
         if to <= from.to_i64() { continue }
-        let d = cv.px.items.slice_mut((py * cv.w + from) * 4, (py * cv.w + to.to_u64()) * 4)
-        let n = d.len() / 4
+        let n = to.to_u64() - from
+        let d = cv.px.items.slice_mut((py * cv.w + from) * 4, std.num.min(cv.px.len(), (py * cv.w + from + (n + 7) / 8 * 8) * 4))
         let i: u64 = 0
         while i < n {
             let dx = steps + std.simd.f32x8.splat((from.to_f64() + i.to_f64() + 0.5 - x).to_f32())
@@ -685,8 +1280,9 @@ pub fn Canvas.cell(mut cv: Canvas, clip: Clip, x: f64, y: f64, r: f64, tip: f64,
             let ir = std.simd.f32x8.min(top, cr * g + hot)
             let ig = std.simd.f32x8.min(top, cg * g + hot * std.simd.f32x8.splat(0.8))
             let ib = std.simd.f32x8.min(top, cb * g + hot * std.simd.f32x8.splat(0.8))
-            let part = n - i < 8
-            if part { for k in 0..(n - i) * 4 { buf[k] = d[i * 4 + k] } }
+            // The last eight of a row may go past the cell: what is there is written back as it was. Only the end of the picture needs a copy.
+            let part = i * 4 + 32 > d.len()
+            if part { for k in 0..d.len() - i * 4 { buf[k] = d[i * 4 + k] } }
             let old = if part { std.simd.u32x8.load(buf, 0) } else { std.simd.u32x8.load(d, i * 4) }
             let o0 = std.simd.u32x8.to_f32(old & low)
             let o1 = std.simd.u32x8.to_f32((old >> 8) & low)
@@ -697,19 +1293,25 @@ pub fn Canvas.cell(mut cv: Canvas, clip: Clip, x: f64, y: f64, r: f64, tip: f64,
             let r2 = whole8(o2 + (ib - o2) * m, mut tmp)
             let r3 = whole8(o3 + (top - o3) * m, mut tmp)
             let out = r0 | (r1 << 8) | (r2 << 16) | (r3 << 24)
-            if part { std.simd.u32x8.store(out, mut buf, 0); for k in 0..(n - i) * 4 { d[i * 4 + k] = buf[k] } } else { std.simd.u32x8.store(out, mut d, i * 4) }
+            if n - i < 8 { out = std.simd.u32x8.select(numbers < px_all((n - i).to_u32()), out, old) }
+            if part { std.simd.u32x8.store(out, mut buf, 0); for k in 0..d.len() - i * 4 { d[i * 4 + k] = buf[k] } } else { std.simd.u32x8.store(out, mut d, i * 4) }
             i += 8
         }
     }
 }
 
 /// Lays `over` on `cv` where an outline is: how a scene comes in through a shape.
-pub fn Canvas.through(mut cv: Canvas, mut b: Brush, over: Canvas, o: Outline, clip: Clip) {
-    if !b.ras.trace(o, Affine.id(), clip) { return }
+pub fn Canvas.through(mut cv: Canvas, mut b: Brush, over: Canvas, o: Outline, clip: Clip) { cv.glaze(mut b, over, o, Affine.id(), clip, 1.0) }
+
+/// The same with the outline drawn through `m`, and only as much of `over` as `alpha` says: how glass shows what is behind it.
+pub fn Canvas.glaze(mut cv: Canvas, mut b: Brush, over: Canvas, o: Outline, m: Affine, clip: Clip, alpha: f64) {
+    let k = level(alpha)
+    if k == 0 || !b.ras.trace(o, m, clip) { return }
+    cv.touch(b.ras.x.to_u64(), b.ras.y.to_u64(), b.ras.x.to_u64() + b.ras.w, b.ras.y.to_u64() + b.ras.h)
     for y in 0..b.ras.h {
         let (lo, hi) = b.ras.row(y, mut b.cov)
         if hi <= lo { continue }
         let at = ((b.ras.y.to_u64() + y) * cv.w + b.ras.x.to_u64()) * 4
-        row_src(mut cv.px.items.slice_mut(at + lo * 4, at + hi * 4), over.px.view_of()[at + lo * 4..at + hi * 4], b.cov.view_of()[lo..hi], 256)
+        row_src(mut cv.px.items.slice_mut(at + lo * 4, at + hi * 4), over.px.view_of()[at + lo * 4..at + hi * 4], b.cov.view_of()[lo..hi], k)
     }
 }

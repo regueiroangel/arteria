@@ -66,11 +66,58 @@ test "text is centred on its capitals" {
     }
 }
 
+/// The brightest and the darkest pixel of a row between two columns.
+fn span(c: Canvas, y: u64, x0: u64, x1: u64) -> (u8, u8) { let lo: u8 = 255; let hi: u8 = 0; for x in x0..x1 { let v = at(c, x, y).0; lo = std.num.min(lo, v); hi = std.num.max(hi, v) }; (lo, hi) }
+
+test "a stroke draws letters hollow, sharp on both sides" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // The stem of an I, heavy enough to be empty in the middle.
+        let word = "{\"type\": \"text\", \"text\": \"I\", \"font\": \"flex\", \"weight\": 900, \"width\": 125, \"size\": 70, MORE}"
+        let solid = shot("[{\"duration\": 1, \"layers\": [${word.replace("MORE", "\"color\": \"#ffffff\"")}]}]", 0)
+        let left: u64 = 0
+        while at(solid, left, 32).0 == 0 { left += 1 }
+        let right: u64 = 63
+        while at(solid, right, 32).0 == 0 { right -= 1 }
+        assert right - left > 14
+        let c = shot("[{\"duration\": 1, \"layers\": [${word.replace("MORE", "\"color\": \"#00000000\", \"stroke\": \"#ffffff\", \"strokeWidth\": 4")}]}]", 0)
+        assert span(c, 32, left + 3, right - 2) == (0, 0)
+        assert span(c, 32, left - 3, left + 3).1 == 255 && span(c, 32, right - 2, right + 4).1 == 255
+        assert span(c, 32, 0, left - 3) == (0, 0) && span(c, 32, right + 4, 64) == (0, 0)
+        // Each side is four pixels of light: no more, no less, and no soft skirts.
+        let light: u64 = 0
+        let edge: u64 = 0
+        for x in 0..32u64 { let v = at(c, x, 32).0; light += v.to_u64(); if v > 0 && v < 255 { edge += 1 } }
+        assert light > 4 * 255 - 6 && light < 4 * 255 + 6 && edge <= 2
+        // Filled, the line lies over the edge and the middle keeps its colour.
+        let both = shot("[{\"duration\": 1, \"layers\": [${word.replace("MORE", "\"color\": \"#ff0000\", \"stroke\": \"#0000ff\", \"strokeWidth\": 4")}]}]", 0)
+        assert at(both, 32, 32) == (255, 0, 0) && at(both, left, 32) == (0, 0, 255)
+        // No width, no line.
+        let none = shot("[{\"duration\": 1, \"layers\": [${word.replace("MORE", "\"color\": \"#ffffff\", \"stroke\": \"#0000ff\", \"strokeWidth\": 0")}]}]", 0)
+        assert none.px == solid.px
+    }
+}
+
+test "letters made of several shapes have no lines inside, and a stroke can grow" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // In this font the bar of a 4 is laid over its stem.
+        let c = shot("[{\"duration\": 2, \"layers\": [{\"type\": \"text\", \"text\": \"+\", \"font\": \"sans-bold\", \"size\": 90, \"color\": \"#00000000\", \"stroke\": \"#ffffff\", \"animate\": {\"strokeWidth\": [[0, 0], [1, 2, \"linear\"]]}}]}]", 10)
+        let x0: u64 = 64; let x1: u64 = 0; let y0: u64 = 64; let y1: u64 = 0
+        for y in 0..64u64 { for x in 0..64u64 { if at(c, x, y).0 > 128 { x0 = std.num.min(x0, x); x1 = std.num.max(x1, x); y0 = std.num.min(y0, y); y1 = std.num.max(y1, y) } } }
+        let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2)
+        assert x1 > x0 + 20 && span(c, my, x0 + 4, x1 - 4) == (0, 0)
+        for y in y0 + 4..y1 - 4 { assert at(c, mx, y).0 == 0 }
+        let thin = shot("[{\"duration\": 2, \"layers\": [{\"type\": \"text\", \"text\": \"+\", \"font\": \"sans-bold\", \"size\": 90, \"color\": \"#00000000\", \"stroke\": \"#ffffff\", \"animate\": {\"strokeWidth\": [[0, 0], [1, 2, \"linear\"]]}}]}]", 5)
+        let (a, b) = (0u64, 0u64)
+        for i in 0..64 * 64u64 { a += c.px[i * 4].to_u64(); b += thin.px[i * 4].to_u64() }
+        assert b * 2 > a * 97 / 100 && b * 2 < a * 103 / 100
+    }
+}
+
 test "maxWidth breaks lines between words" {
     let f = test_font()
     let fonts: Vec<Font> = []
     fonts.push(move f)
-    let w = Words { spans: [Span { text: "HH HH HH", c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size: 10.0, align: 0.0, lead: 1.5, wide: 35.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }
+    let w = Words { spans: [Span { text: "HH HH HH", c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size: 10.0, align: 0.0, lead: 1.5, wide: 35.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], line: Rgba { r: 0, g: 0, b: 0, a: 0 }, flex: false, laid: Laid.none() }
     let l = lay(w, fonts, ["HH HH HH"], Wear.plain(), [])
     assert l.lines == 2 && l.words == 3 && l.letters == 6
     assert l.puts[4].line == 1 && l.puts[4].x == 0.0
@@ -128,4 +175,97 @@ test "a cursor with no text spans does not crash" {
         let c = shot("[{\"duration\": 1, \"layers\": [{\"type\": \"text\", \"text\": [], \"cursor\": true}]}]", 0)
         assert c.w == 64 && c.h == 64
     }
+}
+
+// ---- what goes eight pixels at a time against the same thing one at a time
+
+/// A canvas of any colours, with more or less opacity. `solid` leaves none of it see-through.
+fn noisy(w: u64, h: u64, seed: u64, solid: bool) -> Canvas {
+    let c = Canvas.clear(w, h)
+    for i in 0..w * h {
+        let q = chance(seed, i, 3)
+        let a = if solid || q > 0.7 { 255.0 } else if q < 0.2 { 0.0 } else { (chance(seed, i, 4) * 256.0).to_u8().to_f64() }
+        for k in 0..3u64 { c.px[i * 4 + k] = (chance(seed, i, k) * (a + 0.999)).to_u8() }
+        c.px[i * 4 + 3] = a.to_u8()
+    }
+    c.touch(0, 0, w, h)
+    c
+}
+
+/// The largest step between two canvases in any channel.
+fn apart(a: Canvas, b: Canvas) -> u64 { let most: u64 = 0; for i in 0..a.px.len() { let (x, y) = (a.px[i].to_u64(), b.px[i].to_u64()); most = std.num.max(most, if x > y { x - y } else { y - x }) }; most }
+fn part(x0: u64, x1: u64, h: u64) -> Clip { Clip { x0: x0.to_i64(), y0: 0, x1: x1.to_i64(), y1: h.to_i64() } }
+
+test "rows through a mask are the same eight at a time and one at a time" {
+    let under = noisy(67, 1, 1, false)
+    let over = noisy(67, 1, 2, false)
+    let cov: Vec<u8> = []
+    for i in 0..67u64 { cov.push(if i < 20 { 255u8 } else if i < 30 { 0u8 } else { (chance(3, i, 0) * 256.0).to_u8() }) }
+    for k in [0u32, 1, 77, 128, 255, 256] {
+        let a = under.clone()
+        let b = under.clone()
+        row_src(mut a.px.view_of_mut(), over.px.view_of(), cov.view_of(), k)
+        for i in 0..67u64 { row_src(mut b.px.items.slice_mut(i * 4, i * 4 + 4), over.px.view_of()[i * 4..i * 4 + 4], cov.view_of()[i..i + 1], k) }
+        assert a.px == b.px
+        let ink = Rgba { r: 200, g: 3, b: 90, a: 255 }
+        row_solid(mut a.px.view_of_mut(), cov.view_of(), ink, k)
+        for i in 0..67u64 { row_solid(mut b.px.items.slice_mut(i * 4, i * 4 + 4), cov.view_of()[i..i + 1], ink, k) }
+        assert a.px == b.px
+        let (c, d) = (under.clone(), under.clone())
+        c.mix(over, k.to_f64() / 256.0)
+        for i in 0..67u64 { lay_over(mut d.px.items.slice_mut(i * 4, i * 4 + 4), over.px.view_of()[i * 4..i * 4 + 4], k) }
+        assert c.px == d.px
+    }
+}
+
+test "a mix fades what the other frame leaves empty" {
+    let c = Canvas.new(16, 2)
+    let over = Canvas.clear(16, 2)
+    over.flood(part(0, 4, 2), Rgba { r: 0, g: 0, b: 255, a: 255 })
+    c.mix(over, 0.5)
+    assert c.px[0] == 128 && c.px[2] == 255
+    assert c.px[40] == 128
+}
+
+test "video planes are what BT.709 says, whatever the size" {
+    for size in [(70u64, 6u64), (2, 2), (34, 4), (64, 2)] {
+        let (w, h) = size
+        let c = noisy(w, h, 5, true)
+        let n = w * h
+        let out: Vec<u8> = Vec.filled<u8>(n * 3 / 2, 0)
+        c.yuv(mut out.view_of_mut())
+        for i in 0..n { assert out[i].to_u32() == (c.px[i * 4].to_u32() * 11966 + c.px[i * 4 + 1].to_u32() * 40254 + c.px[i * 4 + 2].to_u32() * 4064 + 1081344) >> 16 }
+        for y in 0..h / 2 { for x in 0..w / 2 {
+            let (r, g, b) = (0i32, 0i32, 0i32)
+            for q in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] { let i = ((y * 2 + q.1) * w + x * 2 + q.0) * 4; r += c.px[i].to_i32(); g += c.px[i + 1].to_i32(); b += c.px[i + 2].to_i32() }
+            assert out[n + y * (w / 2) + x].to_i32() == (33685504 + 28784 * b - 6596 * r - 22188 * g) >> 18
+            assert out[n + n / 4 + y * (w / 2) + x].to_i32() == (33685504 + 28784 * r - 26145 * g - 2639 * b) >> 18
+        } }
+        // Any bytes at all, for what a file holds need not be a colour.
+        for i in 0..out.len() { out[i] = (chance(6, i, 0) * 256.0).to_u8() }
+        let back: Vec<u8> = []
+        yuv_to_rgba(out.view_of(), w, h, mut back)
+        for y in 0..h { for x in 0..w {
+            let l = (out[y * w + x].to_i32() - 16) * 76309
+            let u = out[n + y / 2 * (w / 2) + x / 2].to_i32() - 128
+            let v = out[n + n / 4 + y / 2 * (w / 2) + x / 2].to_i32() - 128
+            let i = (y * w + x) * 4
+            assert back[i] == clamp8((l + 117489 * v + 32768) >> 16) && back[i + 1] == clamp8((l - 13975 * u - 34925 * v + 32768) >> 16) && back[i + 2] == clamp8((l + 138438 * u + 32768) >> 16) && back[i + 3] == 255
+        } }
+    }
+}
+
+test "a gradient is the same in one piece and column by column" {
+    for clear in [false, true] { for fill in [Fill.Linear, Fill.Radial, Fill.Conic] { for angle in [0.0f64, 37.0, 90.0] {
+        let p = Paint.solid(Rgba { r: 0, g: 0, b: 0, a: 255 })
+        p.fill = fill
+        p.angle = angle
+        for i in 0..1024u64 { let k = if i < 512 { i } else { 1023 - i }; for c in [k * 120, 50000 - k * 60, 20000u64, if clear { k * 127 } else { 65280u64 }] { p.lut.push(c.to_u16()) } }
+        let a = noisy(83, 41, 7, true)
+        let b = a.clone()
+        let k = Brush.new(83)
+        a.gradient(mut k, .None, Affine.id(), Affine.id(), 83.0, 41.0, part(0, 83, 41), p, 0.8)
+        for x in 0..83u64 { b.gradient(mut k, .None, Affine.id(), Affine.id(), 83.0, 41.0, part(x, x + 1, 41), p, 0.8) }
+        assert apart(a, b) <= 1
+    } } }
 }

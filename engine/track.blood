@@ -137,7 +137,7 @@ fn Desk.show_held(mut d: Desk, sh: Show, t: f64) {
         let wide = std.f64.hypot(h.x[1] - h.x[0], h.y[1] - h.y[0])
         let high = std.f64.hypot(h.x[3] - h.x[0], h.y[3] - h.y[0])
         let say = g.said.replace("{x}", fixed(h.x[0], 0)).replace("{y}", fixed(h.y[0], 0)).replace("{w}", fixed(wide, 0)).replace("{h}", fixed(high, 0))
-        let w = Words { spans: [Span { text: say.clone(), c: g.ink, font: g.font }], size: g.size, align: 0.0, lead: 1.0, wide: 0.0, tabular: true, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }
+        let w = Words { spans: [Span { text: say.clone(), c: g.ink, font: g.font }], size: g.size, align: 0.0, lead: 1.0, wide: 0.0, tabular: true, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], line: Rgba { r: 0, g: 0, b: 0, a: 0 }, flex: false, laid: Laid.none() }
         let turn = Affine.six((x[1] - x[0]) / far, (y[1] - y[0]) / far, (y[0] - y[1]) / far, (x[1] - x[0]) / far, x[0], y[0])
         let f = sh.fonts[g.font]
         // It counts itself in, letter by letter.

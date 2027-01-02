@@ -198,10 +198,11 @@ fn noise8(x: simd<f32, 8>, y: simd<f32, 8>, z: simd<f32, 8>) -> simd<f32, 8> {
 @overflow(wrap)
 fn field8(s: Field, px: [f32], x: simd<f32, 8>, y: simd<f32, 8>, past: f32) -> simd<f32, 8> {
     if s.w < 2 || s.h < 2 || px.len < s.w * s.h { return all(-1.0e6) }
-    let xs = x + all((s.w - 1).to_f32() * 0.5f32)
-    let ys = y + all((s.h - 1).to_f32() * 0.5f32)
-    let u = std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(all((s.w - 1).to_f32() - 0.001f32), xs))
-    let v = std.simd.f32x8.max(all(0.0), std.simd.f32x8.min(all((s.h - 1).to_f32() - 0.001f32), ys))
+    let zero = all(0.0)
+    let xs = std.simd.f32x8.select(x == x, x, zero) + all((s.w - 1).to_f32() * 0.5f32)
+    let ys = std.simd.f32x8.select(y == y, y, zero) + all((s.h - 1).to_f32() * 0.5f32)
+    let u = std.simd.f32x8.max(zero, std.simd.f32x8.min(all((s.w - 1).to_f32() - 0.001f32), xs))
+    let v = std.simd.f32x8.max(zero, std.simd.f32x8.min(all((s.h - 1).to_f32() - 0.001f32), ys))
     let fu = floor8(u)
     let fv = floor8(v)
     // A whole number plus the magic one has it in its lowest bits.

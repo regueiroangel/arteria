@@ -312,6 +312,13 @@ fn disc(mut o: Outline, x: f64, y: f64, r: f64, n: u64) {
     for i in 1..=n { let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64(); let qx = x + r * std.f64.cos(a); let qy = y + r * std.f64.sin(a); o.line(px, py, qx, qy); px = qx; py = qy }
 }
 
+fn disc_tbl(mut o: Outline, x: f64, y: f64, r: f64, n: u64, cx: [f64; 48], cy: [f64; 48]) {
+    let px = x + r
+    let py = y
+    for i in 1..n { let qx = x + r * cx[i]; let qy = y + r * cy[i]; o.line(px, py, qx, qy); px = qx; py = qy }
+    o.line(px, py, x + r, y)
+}
+
 /// The line as a band `wide` across. `tail` is how much of its width is left at the start, `head` at the end: 1 keeps it whole.
 /// `scale` is how much it will be enlarged, to know how round the corners must be.
 pub fn Line.band(l: Line, wide: f64, round: bool, tail: f64, head: f64, scale: f64, mut o: Outline) {
@@ -319,6 +326,16 @@ pub fn Line.band(l: Line, wide: f64, round: bool, tail: f64, head: f64, scale: f
     let from0 = if l.far.len() == 0 { 0.0 } else { l.far[0] }
     let half = wide / 2.0
     let fan = std.num.max(8u64, std.num.min(48u64, (std.f64.sqrt(half * scale) * 5.0).to_u64()))
+    let cx: [f64; 48] = [0.0; 48]
+    let cy: [f64; 48] = [0.0; 48]
+    let step = 2.0 * std.f64.PI / fan.to_f64()
+    for i in 0..fan { let a = step * i.to_f64(); cx[i] = std.f64.cos(a); cy[i] = std.f64.sin(a) }
+    if o.seg.len() == 0 && l.x.len() > 2 {
+        o.seg = Vec.with_capacity<f64>(l.x.len() * (4 + fan) * 4)
+    }
+    let flat = tail == 1.0 && head == 1.0
+    let inv_long = 1.0 / long
+    let delta = head - tail
     for k in 0..l.ends.len() {
         let from = l.first(k)
         let to = l.ends[k]
@@ -326,37 +343,38 @@ pub fn Line.band(l: Line, wide: f64, round: bool, tail: f64, head: f64, scale: f
         let lx = 0.0
         let ly = 0.0
         for i in from..to - 1 {
-            let dx = l.x[i + 1] - l.x[i]
-            let dy = l.y[i + 1] - l.y[i]
-            let d = std.f64.sqrt(dx * dx + dy * dy)
-            if d <= 0.0 { continue }
-            let ux = 0.0 - dy / d
-            let uy = dx / d
-            let t0 = (l.far[i] - from0) / long
-            let t1 = (l.far[i + 1] - from0) / long
-            let r0 = half * (tail + (head - tail) * t0)
-            let r1 = half * (tail + (head - tail) * t1)
             let ax = l.x[i]
             let ay = l.y[i]
             let bx = l.x[i + 1]
             let by = l.y[i + 1]
+            let dx = bx - ax
+            let dy = by - ay
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            if d <= 0.0 { continue }
+            let inv_d = 1.0 / d
+            let ux = 0.0 - dy * inv_d
+            let uy = dx * inv_d
+            let r0 = if flat { half } else { half * (tail + delta * ((l.far[i] - from0) * inv_long)) }
+            let r1 = if flat { half } else { half * (tail + delta * ((l.far[i + 1] - from0) * inv_long)) }
+            let ux0 = ux * r0; let uy0 = uy * r0
+            let ux1 = ux * r1; let uy1 = uy * r1
             // From the left side round to the right side: the same turn as `tri` gives.
-            o.line(ax - ux * r0, ay - uy * r0, bx - ux * r1, by - uy * r1)
-            o.line(bx - ux * r1, by - uy * r1, bx + ux * r1, by + uy * r1)
-            o.line(bx + ux * r1, by + uy * r1, ax + ux * r0, ay + uy * r0)
-            o.line(ax + ux * r0, ay + uy * r0, ax - ux * r0, ay - uy * r0)
+            o.line(ax - ux0, ay - uy0, bx - ux1, by - uy1)
+            o.line(bx - ux1, by - uy1, bx + ux1, by + uy1)
+            o.line(bx + ux1, by + uy1, ax + ux0, ay + uy0)
+            o.line(ax + ux0, ay + uy0, ax - ux0, ay - uy0)
             if i > from {
                 let turn = lx * uy - ly * ux
                 let same = lx * ux + ly * uy
-                if same > 0.94 { let s = if turn > 0.0 { -1.0 } else { 1.0 }; tri(mut o, ax, ay, ax + lx * r0 * s, ay + ly * r0 * s, ax + ux * r0 * s, ay + uy * r0 * s) } else { disc(mut o, ax, ay, r0, fan) }
+                if same > 0.94 { let s = if turn > 0.0 { -1.0 } else { 1.0 }; tri(mut o, ax, ay, ax + lx * r0 * s, ay + ly * r0 * s, ax + ux0 * s, ay + uy0 * s) } else { disc_tbl(mut o, ax, ay, r0, fan, cx, cy) }
             }
             lx = ux
             ly = uy
         }
-        if l.shut[k] { disc(mut o, l.x[from], l.y[from], half * tail, fan) } else if round {
-            if tail > 0.0 { disc(mut o, l.x[from], l.y[from], half * tail, fan) }
-            let e = (l.far[to - 1] - from0) / long
-            disc(mut o, l.x[to - 1], l.y[to - 1], half * (tail + (head - tail) * e), fan)
+        if l.shut[k] { disc_tbl(mut o, l.x[from], l.y[from], half * tail, fan, cx, cy) } else if round {
+            if tail > 0.0 { disc_tbl(mut o, l.x[from], l.y[from], half * tail, fan, cx, cy) }
+            let e = (l.far[to - 1] - from0) * inv_long
+            disc_tbl(mut o, l.x[to - 1], l.y[to - 1], half * (tail + delta * e), fan, cx, cy)
         }
     }
 }
@@ -396,4 +414,176 @@ pub fn Line.fit(l: Line, x: f64, y: f64, sx: f64, sy: f64) -> Line {
         out.shut[out.shut.len() - 1] = l.shut[k]
     }
     out
+}
+
+
+/// How far round an em the two sides of a letter's edge are looked at, and how close two points must be to be one.
+const BESIDE: f64 = 0.00001
+const SAME: f64 = 0.0000001
+
+/// How often the outline goes round a point.
+fn Outline.round(o: Outline, x: f64, y: f64) -> i64 {
+    let n: i64 = 0
+    let s = o.seg.view_of()
+    for i in 0..s.len / 4 {
+        let (ax, ay, bx, by) = (s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3])
+        if (ay > y) == (by > y) { continue }
+        if ax + (bx - ax) * (y - ay) / (by - ay) > x { n += if by > ay { 1 } else { -1 } }
+    }
+    n
+}
+
+/// Where piece `seg` of an outline is cut, as a part of its length, and the point there.
+@derive(Copy)
+struct Nick { seg: u64, t: f64, x: f64, y: f64 }
+
+/// Only the edge that shows: many fonts build a letter out of shapes laid over each other, and a line around each would run through the middle of it.
+pub fn Outline.skin(o: Outline) -> Outline {
+    let n = o.seg.len() / 4
+    let s = o.seg.view_of()
+    let cuts: Vec<Nick> = []
+    for i in 0..n {
+        let (ax, ay, bx, by) = (s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3])
+        let x0 = std.f64.min(ax, bx) - SAME
+        let x1 = std.f64.max(ax, bx) + SAME
+        let y0 = std.f64.min(ay, by) - SAME
+        let y1 = std.f64.max(ay, by) + SAME
+        let rx = bx - ax
+        let ry = by - ay
+        for j in i + 1..n {
+            let (cx, cy, dx, dy) = (s[j * 4], s[j * 4 + 1], s[j * 4 + 2], s[j * 4 + 3])
+            if (cx < x0 && dx < x0) || (cx > x1 && dx > x1) || (cy < y0 && dy < y0) || (cy > y1 && dy > y1) { continue }
+            let sx = dx - cx
+            let sy = dy - cy
+            let e = 0.000001
+            let far = rx * sy - ry * sx
+            let lr = rx * rx + ry * ry
+            let ls = sx * sx + sy * sy
+            if lr <= 0.0 || ls <= 0.0 { continue }
+            if far * far > 1.0e-12 * lr * ls {
+                let t = ((cx - ax) * sy - (cy - ay) * sx) / far
+                let u = ((cx - ax) * ry - (cy - ay) * rx) / far
+                if t < 0.0 - e || t > 1.0 + e || u < 0.0 - e || u > 1.0 + e { continue }
+                let inner_i = t > e && t < 1.0 - e
+                let inner_j = u > e && u < 1.0 - e
+                // Where one of them ends the point is that end, or the pieces would not meet again.
+                let (px, py) = if !inner_i { if t < 0.5 { (ax, ay) } else { (bx, by) } } else if !inner_j { if u < 0.5 { (cx, cy) } else { (dx, dy) } } else { (ax + rx * t, ay + ry * t) }
+                if inner_i { cuts.push(Nick { seg: i, t, x: px, y: py }) }
+                if inner_j { cuts.push(Nick { seg: j, t: u, x: px, y: py }) }
+                continue
+            }
+            // Side by side: only if they lie on each other.
+            let off = rx * (cy - ay) - ry * (cx - ax)
+            if off * off > SAME * SAME * lr { continue }
+            for p in [(cx, cy), (dx, dy)] { let t = ((p.0 - ax) * rx + (p.1 - ay) * ry) / lr; if t > e && t < 1.0 - e { cuts.push(Nick { seg: i, t, x: p.0, y: p.1 }) } }
+            for p in [(ax, ay), (bx, by)] { let t = ((p.0 - cx) * sx + (p.1 - cy) * sy) / ls; if t > e && t < 1.0 - e { cuts.push(Nick { seg: j, t, x: p.0, y: p.1 }) } }
+        }
+    }
+    if cuts.len() == 0 { return o.clone() }
+    cuts.sort_by { a, b => if a.seg < b.seg { .Less } else if a.seg > b.seg { .Greater } else if a.t < b.t { .Less } else if a.t > b.t { .Greater } else { .Equal } }
+    let kept = Outline.new()
+    let at: u64 = 0
+    for i in 0..n {
+        let x = s[i * 4]
+        let y = s[i * 4 + 1]
+        loop () {
+            let more = at < cuts.len() && cuts[at].seg == i
+            let (qx, qy) = if more { (cuts[at].x, cuts[at].y) } else { (s[i * 4 + 2], s[i * 4 + 3]) }
+            let long = std.f64.hypot(qx - x, qy - y)
+            if long > SAME {
+                let mx = (x + qx) / 2.0
+                let my = (y + qy) / 2.0
+                let ux = (y - qy) / long * BESIDE
+                let uy = (qx - x) / long * BESIDE
+                // It shows when there is ink on one side and none on the other.
+                if (o.round(mx + ux, my + uy) == 0) != (o.round(mx - ux, my - uy) == 0) { kept.line(x, y, qx, qy) }
+            }
+            x = qx
+            y = qy
+            if !more { break }
+            at += 1
+            continue()
+        }
+    }
+    // What is left is put back in order: each piece after the one that ends where it begins.
+    let out = Outline.new()
+    let k = kept.seg.view_of()
+    let m = k.len / 4
+    let used: Vec<bool> = Vec.filled<bool>(m, false)
+    for i in 0..m {
+        if used[i] { continue }
+        let j = i
+        let x = k[i * 4]
+        let y = k[i * 4 + 1]
+        loop () {
+            used[j] = true
+            out.line(x, y, k[j * 4 + 2], k[j * 4 + 3])
+            x = k[j * 4 + 2]
+            y = k[j * 4 + 3]
+            let next = m
+            for q in 1..m { let c = (j + q) % m; if !used[c] && std.f64.abs(k[c * 4] - x) <= 10.0 * SAME && std.f64.abs(k[c * 4 + 1] - y) <= 10.0 * SAME { next = c; break } }
+            if next == m { break }
+            j = next
+            continue()
+        }
+    }
+    out
+}
+
+/// The edge of a letter as a line `wide` across, half of it on each side, with sharp corners. The pieces share their ends wherever there is room, so nothing is covered twice and the edges come out as clean as those of the letter.
+pub fn Outline.rim(o0: Outline, wide: f64, mut out: Outline) {
+    let h = wide / 2.0
+    if h <= 0.0 { return }
+    let o = o0.skin()
+    let s = o.seg.view_of()
+    let n = s.len / 4
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    let i: u64 = 0
+    while i < n {
+        x.clear()
+        y.clear()
+        // One contour: as long as each piece begins where the last one ended.
+        let j = i
+        while j < n {
+            if j > i { if std.f64.abs(s[j * 4] - s[j * 4 - 2]) > SAME || std.f64.abs(s[j * 4 + 1] - s[j * 4 - 1]) > SAME { break } }
+            if std.f64.hypot(s[j * 4 + 2] - s[j * 4], s[j * 4 + 3] - s[j * 4 + 1]) > SAME { x.push(s[j * 4]); y.push(s[j * 4 + 1]) }
+            j += 1
+            // Two contours may touch: closed is closed.
+            if std.f64.abs(s[j * 4 - 2] - s[i * 4]) <= SAME && std.f64.abs(s[j * 4 - 1] - s[i * 4 + 1]) <= SAME { break }
+        }
+        i = j
+        let m = x.len()
+        if m < 2 { continue }
+        // Which way each piece goes and how long it is.
+        let dx: Vec<f64> = []
+        let dy: Vec<f64> = []
+        let long: Vec<f64> = []
+        for k in 0..m { let b = (k + 1) % m; let l = std.f64.hypot(x[b] - x[k], y[b] - y[k]); long.push(std.f64.max(l, SAME)); dx.push((x[b] - x[k]) / std.f64.max(l, SAME)); dy.push((y[b] - y[k]) / std.f64.max(l, SAME)) }
+        // How far the left side of the line is from each corner, for the piece that ends there and for the one that begins.
+        let end: Vec<(f64, f64)> = []
+        let start: Vec<(f64, f64)> = []
+        for k in 0..m {
+            let p = (k + m - 1) % m
+            let (ax, ay, bx, by) = (0.0 - dy[p] * h, dx[p] * h, 0.0 - dy[k] * h, dx[k] * h)
+            let cross = dx[p] * dy[k] - dy[p] * dx[k]
+            let same = 1.0 + dx[p] * dx[k] + dy[p] * dy[k]
+            // No point longer than four times the line.
+            let sharp = same >= 0.125
+            let mx: f64 = if sharp { (ax + bx) / same } else { 0.0 }
+            let my: f64 = if sharp { (ay + by) / same } else { 0.0 }
+            if sharp && std.f64.abs(cross) / same * h <= 0.5 * std.f64.min(long[p], long[k]) { end.push((mx, my)); start.push((mx, my)); continue }
+            end.push((ax, ay))
+            start.push((bx, by))
+            let q = if cross > 0.0 { -1.0 } else { 1.0 }
+            tri(mut out, x[k], y[k], x[k] + ax * q, y[k] + ay * q, x[k] + bx * q, y[k] + by * q)
+            if sharp { tri(mut out, x[k] + mx * q, y[k] + my * q, x[k] + ax * q, y[k] + ay * q, x[k] + bx * q, y[k] + by * q) }
+        }
+        for k in 0..m {
+            let b = (k + 1) % m
+            let (sx, sy) = start[k]
+            let (ex, ey) = end[b]
+            quad(mut out, x[k] - sx, y[k] - sy, x[b] - ex, y[b] - ey, x[b] + ex, y[b] + ey, x[k] + sx, y[k] + sy)
+        }
+    }
 }

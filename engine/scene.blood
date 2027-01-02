@@ -27,7 +27,8 @@ pub struct Fx { kind: FxKind, dx: f64, dy: f64, secs: f64, ease: Ease, far: f64,
 
 pub struct Span { text: str, c: Rgba, font: u64 }
 
-pub struct Words { spans: Vec<Span>, size: f64, align: f64, lead: f64, wide: f64, tabular: bool, decimals: u64, live: bool, comma: str, cursor: bool, most: f64, along: Vec<Line>, paint: Vec<Paint>, flex: bool, laid: Laid }
+/// `line` is the colour of the line around its letters; the layer's `thick` says how wide.
+pub struct Words { spans: Vec<Span>, size: f64, align: f64, lead: f64, wide: f64, tabular: bool, decimals: u64, live: bool, comma: str, cursor: bool, most: f64, along: Vec<Line>, paint: Vec<Paint>, line: Rgba, flex: bool, laid: Laid }
 
 @derive(Copy, Eq)
 pub enum Fit { Cover, Contain, Stretch }
@@ -74,7 +75,7 @@ pub struct Layer {
     x: Track, y: Track, w: Track, h: Track, scale: Track, rotate: Track, opacity: Track, radius: Track, value: Track,
     ax: f64, ay: f64, fx: f64, fy: f64, enter: Fx, exit: Fx, shadow: Option<Shadow>,
     z: Track, rx: Track, ry: Track, blur: Track, glow: Track, glow_r: f64, glow_c: Option<Rgba>, blend: Blend, mask: Vec<Layer>, outside: bool,
-    weight: Track, width: Track, space: Track, from: Track, to: Track, shift: Track, morph: Track, progress: Track, thick: Track, depth: Track, side: Option<Rgba>, hue: Vec<Hue>,
+    weight: Track, width: Track, space: Track, from: Track, to: Track, shift: Track, morph: Track, progress: Track, thick: Track, frost: Track, depth: Track, side: Option<Rgba>, hue: Vec<Hue>,
     letters: Vec<Letters>, follow: Vec<Line>, orient: bool, smear: f64, judged: bool, grid: Vec<Grid>, tag: Vec<Tag>, on_beat: Option<OnBeat>,
 }
 
@@ -535,7 +536,7 @@ fn Reader.copies(mut r: Reader, raw: std.json.Value, path: str, y: Layer, mut ou
         c.opacity = c.opacity.shifted(o, d[9]); c.radius = c.radius.shifted(o, d[10]); c.progress = c.progress.shifted(o, d[11]); c.weight = c.weight.shifted(o, d[12]); c.width = c.width.shifted(o, d[13])
         for j in 0..c.grid.len() { c.grid[j].side = c.grid[j].side.shifted(o, 0.0); c.grid[j].much = c.grid[j].much.shifted(o, 0.0) }
         c.blur = c.blur.shifted(o, 0.0); c.glow = c.glow.shifted(o, 0.0); c.from = c.from.shifted(o, 0.0); c.to = c.to.shifted(o, 0.0); c.shift = c.shift.shifted(o, 0.0); c.morph = c.morph.shifted(o, 0.0); c.depth = c.depth.shifted(o, 0.0); c.value = c.value.shifted(o, 0.0)
-        c.space = c.space.shifted(o, 0.0); c.thick = c.thick.shifted(o, 0.0)
+        c.space = c.space.shifted(o, 0.0); c.thick = c.thick.shifted(o, 0.0); c.frost = c.frost.shifted(o, 0.0)
         for j in 0..c.hue.len() { c.hue[j].t += o }
         c.start += o
         if c.end < 1.0e11 { c.end += o }
@@ -580,8 +581,8 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
     let k = r.pick(v, "type", path, KINDS, 99)
     if k == 99 { return .None }
     let names = { let t: Vec<str> = []; for n in LAYER_KEYS { t.push(n.clone()) }; t }
-    if k == 0 { for n in ["text", "file", "lines", "font", "size", "color", "align", "lineHeight", "letterSpacing", "maxWidth", "fitWidth", "highlight", "decimals", "thousands", "value", "tabular", "cursor", "weight", "width", "letters", "along", "fill", "extrude"] { names.push(n.clone()) } }
-    if k == 1 { for n in ["fill", "stroke", "strokeWidth", "extrude"] { names.push(n.clone()) } }
+    if k == 0 { for n in ["text", "file", "lines", "font", "size", "color", "align", "lineHeight", "letterSpacing", "maxWidth", "fitWidth", "highlight", "decimals", "thousands", "value", "tabular", "cursor", "weight", "width", "letters", "along", "fill", "stroke", "strokeWidth", "extrude"] { names.push(n.clone()) } }
+    if k == 1 { for n in ["fill", "stroke", "strokeWidth", "backdropBlur", "extrude"] { names.push(n.clone()) } }
     if k == 2 { for n in ["src", "fit", "focus", "crisp"] { names.push(n.clone()) } }
     if k == 3 { for n in ["src", "fit", "focus", "from", "speed"] { names.push(n.clone()) } }
     if k == 4 { for n in ["layers", "pivot", "clip", "sort"] { names.push(n.clone()) } }
@@ -591,7 +592,7 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
     if k == 8 { for n in ["formula", "colors", "every", "skip", "shape", "shapeBlur"] { names.push(n.clone()) } }
     r.keys(v, path, names.view_of())
     if v.get_view("animate") is .Some(a) {
-        if a.is_object() { let can: Vec<str> = []; for n in MOVES { can.push(n.clone()) }; if k == 0 { for n in ["value", "weight", "width", "letterSpacing", "color", "extrude"] { can.push(n.clone()) } }; if k == 1 { for n in ["color", "strokeWidth", "extrude"] { can.push(n.clone()) } }; if k == 5 { for n in ["color", "strokeWidth", "trimStart", "trimEnd", "dashOffset", "morph", "extrude"] { can.push(n.clone()) } }; if k < 7 { r.keys(a, "$path.animate", can.view_of()) } } else { r.no("$path.animate", "expected an object like {\"x\": [[0, 100], [1, 500]]}, got ${shown(a)}") }
+        if a.is_object() { let can: Vec<str> = []; for n in MOVES { can.push(n.clone()) }; if k == 0 { for n in ["value", "weight", "width", "letterSpacing", "color", "strokeWidth", "extrude"] { can.push(n.clone()) } }; if k == 1 { for n in ["color", "strokeWidth", "backdropBlur", "extrude"] { can.push(n.clone()) } }; if k == 5 { for n in ["color", "strokeWidth", "trimStart", "trimEnd", "dashOffset", "morph", "extrude"] { can.push(n.clone()) } }; if k < 7 { r.keys(a, "$path.animate", can.view_of()) } } else { r.no("$path.animate", "expected an object like {\"x\": [[0, 100], [1, 500]]}, got ${shown(a)}") }
     }
     let start = r.num(v, "start", path, 0.0, 0.0, 1.0e9)
     let has_end = v.get_view("end") is .Some(_)
@@ -676,7 +677,7 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
         blend: match r.pick(v, "blend", path, BLENDS, 0) { 1 => .Add, 2 => .Screen, 3 => .Multiply, 4 => .Difference, 5 => .Overlay, 6 => .SoftLight, 7 => .Lighten, 8 => .Darken, _ => .Normal }, mask: move mask, outside,
         weight: r.track(v, "weight", path, 700.0, 1.0), width: r.track(v, "width", path, 100.0, 1.0), space: r.track(v, "letterSpacing", path, 0.0, -10.0),
         from: r.track(v, "trimStart", path, 0.0, -1.0e9), to: r.track(v, "trimEnd", path, 1.0, -1.0e9), shift: r.track(v, "dashOffset", path, 0.0, -1.0e9), morph: r.track(v, "morph", path, 0.0, 0.0),
-        progress: r.track(v, "progress", path, ends, -1.0e9), thick: r.track(v, "strokeWidth", path, if v.get_view("stroke") is .Some(_) { if k == 5 { 8.0 } else { 2.0 } } else { 0.0 }, 0.0), depth: move depth, side, hue: r.hues(v, path),
+        progress: r.track(v, "progress", path, ends, -1.0e9), thick: r.track(v, "strokeWidth", path, if v.get_view("stroke") is .Some(_) { if k == 5 { 8.0 } else { 2.0 } } else { 0.0 }, 0.0), frost: r.track(v, "backdropBlur", path, 0.0, 0.0), depth: move depth, side, hue: r.hues(v, path),
         letters: move letters, follow: move follow, orient, smear: r.num(v, "motionBlur", path, -1.0, 0.0, 4.0), judged: r.flag(v, "check", path, true), grid: r.grid(v, path), tag: r.tag(v, path), on_beat: r.on_beat(v, path),
     })
 }
@@ -931,7 +932,7 @@ fn Reader.words(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std
     .Words { w: Words {
         spans: move spans, size: r.num(v, "size", path, 80.0, 1.0, 5000.0), align: al.to_f64() / 2.0, lead: r.num(v, "lineHeight", path, 1.2, 0.1, 10.0),
         wide: r.num(v, "maxWidth", path, 0.0, 1.0, 1.0e9), tabular: r.flag(v, "tabular", path, live || told),
-        decimals: r.num(v, "decimals", path, 0.0, 0.0, 9.0).to_u64(), live: live || told, comma: r.text(v, "thousands", path, ""), cursor: r.flag(v, "cursor", path, false), most: r.num(v, "fitWidth", path, 0.0, 1.0, 1.0e9), along: r.line(v, "along", path), paint: if v.get_view("fill") is .Some(_) { [r.paint(v, "fill", path, ink)] } else { [] }, flex: r.fonts[font].name == "flex", laid: Laid.none(),
+        decimals: r.num(v, "decimals", path, 0.0, 0.0, 9.0).to_u64(), live: live || told, comma: r.text(v, "thousands", path, ""), cursor: r.flag(v, "cursor", path, false), most: r.num(v, "fitWidth", path, 0.0, 1.0, 1.0e9), along: r.line(v, "along", path), paint: if v.get_view("fill") is .Some(_) { [r.paint(v, "fill", path, ink)] } else { [] }, line: r.tint(v, "stroke", path, ink), flex: r.fonts[font].name == "flex", laid: Laid.none(),
     } }
 }
 
@@ -1096,10 +1097,10 @@ fn Reader.particles(mut r: Reader, v: std.json.Value, path: str) -> Kind needs {
             if many > 1 { r.no("$path.form", "give only one of \"text\", \"file\", \"path\" or \"src\"") }
             if has_path {
                 let line = r.line(f, "path", "$path.form")
-                if line.len() > 0 { words.push(Words { spans: [], size: 80.0, align: 0.5, lead: 1.2, wide: -1.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: line, paint: [], flex: false, laid: Laid.none() }) }
+                if line.len() > 0 { words.push(Words { spans: [], size: 80.0, align: 0.5, lead: 1.2, wide: -1.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: line, paint: [], line: Rgba { r: 0, g: 0, b: 0, a: 0 }, flex: false, laid: Laid.none() }) }
             } else if has_src {
                 let file = r.file(f, "src", "$path.form")
-                if file.len() > 0 { words.push(Words { spans: [Span { text: file, c: Rgba { r: 255, g: 255, b: 255, a: 255 }, font: 0 }], size: 80.0, align: 0.5, lead: 1.2, wide: -2.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }) }
+                if file.len() > 0 { words.push(Words { spans: [Span { text: file, c: Rgba { r: 255, g: 255, b: 255, a: 255 }, font: 0 }], size: 80.0, align: 0.5, lead: 1.2, wide: -2.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], line: Rgba { r: 0, g: 0, b: 0, a: 0 }, flex: false, laid: Laid.none() }) }
             } else if has_text {
                 if r.words(f, "$path.form") is .Words { w } { words.push(w.clone()) }
             } else {
