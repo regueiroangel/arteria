@@ -7,7 +7,7 @@ pub struct Rgba { r: u8, g: u8, b: u8, a: u8 }
 pub struct Stop { at: f64, c: Rgba }
 
 @derive(Copy, Eq)
-pub enum Fill { Solid, Linear, Radial }
+pub enum Fill { Solid, Linear, Radial, Conic }
 
 /// A colour or a gradient. `lut` holds the gradient in 1024 steps, eight bits after the point, opacity last.
 pub struct Paint { fill: Fill, c: Rgba, angle: f64, cx: f64, cy: f64, r: f64, stops: Vec<Stop>, lut: Vec<u16> }
@@ -52,12 +52,20 @@ pub struct Letters {
     by: By, gap: f64, order: u64, x: Track, y: Track, z: Track, scale: Track, rotate: Track, rx: Track, ry: Track, opacity: Track, weight: Track, width: Track,
 }
 
+/// What each beat of the music does to a layer, on top of where it is: all of it when the beat falls, less and less until the next.
+/// `scale` is a part of its size. Nothing happens while the music has less than `least` energy; `power` above 1 makes it die away faster.
+@derive(Copy)
+pub struct OnBeat { scale: f64, x: f64, y: f64, rotate: f64, opacity: f64, glow: f64, least: f64, power: f64 }
+
 /// Where the eye is. `focus` is the depth that is sharp and `lens` how fast the rest blurs; `fog0, fog1` is where far things start to fade and where they are gone.
 pub struct Camera { x: Track, y: Track, z: Track, rx: Track, ry: Track, rz: Track, far: f64, focus: Track, lens: f64, fog0: f64, fog1: f64 }
 
 /// What happens to the finished picture.
 /// `tear` is how far bands of the picture jump sideways, `smear` how much of it is one row pulled long, the one at `slit`.
-pub struct Post { bloom: Track, reach: f64, floor: f64, vignette: f64, split: Track, grain: f64, grid: Vec<Grid>, tear: Track, smear: Track, slit: f64 }
+pub struct Grade { exposure: Track, contrast: Track, saturation: Track, temperature: Track, tint: Track, gamma: Track }
+fn Grade.none() -> Grade { Grade { exposure: Track.still(0.0), contrast: Track.still(1.0), saturation: Track.still(1.0), temperature: Track.still(0.0), tint: Track.still(0.0), gamma: Track.still(1.0) } }
+
+pub struct Post { bloom: Track, reach: f64, floor: f64, vignette: f64, split: Track, grain: f64, grid: Vec<Grid>, tear: Track, smear: Track, slit: f64, grade: Grade }
 
 pub struct Series { name: str, v: Vec<f64> }
 
@@ -67,7 +75,7 @@ pub struct Layer {
     ax: f64, ay: f64, fx: f64, fy: f64, enter: Fx, exit: Fx, shadow: Option<Shadow>,
     z: Track, rx: Track, ry: Track, blur: Track, glow: Track, glow_r: f64, glow_c: Option<Rgba>, blend: Blend, mask: Vec<Layer>, outside: bool,
     weight: Track, width: Track, space: Track, from: Track, to: Track, shift: Track, morph: Track, progress: Track, thick: Track, depth: Track, side: Option<Rgba>, hue: Vec<Hue>,
-    letters: Vec<Letters>, follow: Vec<Line>, orient: bool, smear: f64, judged: bool, grid: Vec<Grid>, tag: Vec<Tag>,
+    letters: Vec<Letters>, follow: Vec<Line>, orient: bool, smear: f64, judged: bool, grid: Vec<Grid>, tag: Vec<Tag>, on_beat: Option<OnBeat>,
 }
 
 @derive(Copy, Eq)
@@ -81,15 +89,15 @@ pub struct PicUse { file: str, path: str }
 /// A piece of a video file. `at` is when it starts in the whole video, `skip` where it starts in the file.
 /// `show_w, show_h` is the largest it is ever drawn, 0 when nothing says.
 pub struct ClipUse { file: str, path: str, at: f64, secs: f64, skip: f64, speed: f64, w: u64, h: u64, show_w: f64, show_h: f64 }
-pub struct Sound { file: str, path: str, at: f64, skip: f64, secs: f64, volume: f64, fade_in: f64, fade_out: f64, mono: bool }
+pub struct Sound { file: str, path: str, at: f64, skip: f64, secs: f64, volume: f64, fade_in: f64, fade_out: f64, mono: bool, duck: bool }
 
 pub struct Scene {
     w: u64, h: u64, fps: u64, secs: f64, frames: u64, back: Paint, parts: Vec<Part>, over: Vec<Layer>,
-    fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, sounds: Vec<Sound>, data: Vec<Series>, made: u64,
+    fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, sounds: Vec<Sound>, data: Vec<Series>, made: u64, score: Score,
 }
 
 /// What the reader carries along: the folder of the scene file, the names defined at the top, and what went wrong so far.
-struct Reader { dir: str, colors: Vec<Named>, styles: std.json.Value, bad: Vec<str>, fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, w: f64, h: f64, at: f64, secs: f64, files: bool, zoom: f64, data: Vec<Series>, smear: f64, made: u64 }
+struct Reader { dir: str, colors: Vec<Named>, styles: std.json.Value, bad: Vec<str>, fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, w: f64, h: f64, at: f64, secs: f64, files: bool, zoom: f64, data: Vec<Series>, smear: f64, made: u64, ask: Asking }
 struct Named { name: str, c: Rgba }
 
 fn Reader.no(mut r: Reader, path: str, what: str) { r.bad.push("$path: $what") }
@@ -239,12 +247,12 @@ fn Reader.paint(mut r: Reader, v: std.json.Value, key: str, path: str, other: Rg
     let .Some(x) = v.get_view(key) else { return Paint.solid(other) }
     let here = "$path.$key"
     if !x.is_object() { return Paint.solid(r.shade(x, here, other)) }
-    r.keys(x, here, ["type", "angle", "stops", "x", "y", "r"])
-    let kind = r.pick(x, "type", here, ["linear", "radial"], 0)
+    r.keys(x, here, ["type", "angle", "stops", "x", "y", "r", "cx", "cy"])
+    let kind = r.pick(x, "type", here, ["linear", "radial", "conic"], 0)
     let p = Paint.solid(other)
-    p.angle = r.num(x, "angle", here, 90.0, -3600.0, 3600.0)
-    p.cx = r.num(x, "x", here, 0.5, -10.0, 10.0)
-    p.cy = r.num(x, "y", here, 0.5, -10.0, 10.0)
+    p.angle = r.num(x, "angle", here, if kind == 2 { 0.0 } else { 90.0 }, -3600.0, 3600.0)
+    p.cx = if x.get_view("cx") is .Some(_) { r.num(x, "cx", here, 0.5, 0.0, 1.0) } else { r.num(x, "x", here, 0.5, -10.0, 10.0) }
+    p.cy = if x.get_view("cy") is .Some(_) { r.num(x, "cy", here, 0.5, 0.0, 1.0) } else { r.num(x, "y", here, 0.5, -10.0, 10.0) }
     p.r = r.num(x, "r", here, 0.5, 0.001, 100.0)
     let list = x.get_view("stops")
     let n = match list { .Some(l) => if l.is_array() { l.len() } else { 0 }, .None => 0 }
@@ -262,7 +270,7 @@ fn Reader.paint(mut r: Reader, v: std.json.Value, key: str, path: str, other: Rg
     }
     if p.stops.len() < 2 { return p }
     for i in 1..p.stops.len() { if p.stops[i].at < p.stops[i - 1].at { r.no("$here.stops[$i]", "stops must go from 0 to 1 in order") } }
-    p.fill = if kind == 0 { .Linear } else { .Radial }
+    p.fill = if kind == 0 { .Linear } else if kind == 1 { .Radial } else { .Conic }
     p.bake()
     p
 }
@@ -334,9 +342,12 @@ fn Reader.hues(mut r: Reader, v: std.json.Value, path: str) -> Vec<Hue> {
             if !l.is_array() || l.len() == 0 { r.no(here, "expected keyframes like [[0, \"#ff0000\"], [0.5, \"#ffffff\"]], got ${shown(l)}"); return out }
             for i in 0..l.len() {
                 let .Some(k) = l.at_view(i) else { continue }
+                if !k.is_array() || k.len() < 2 || k.len() > 3 { r.no("$here[$i]", "expected [seconds, \"colour\"] or [seconds, \"colour\", \"curve\"], got ${shown(k)}"); continue }
                 let t = nth(k, 0)
-                let .Some(ts) = t else { r.no("$here[$i]", "expected [seconds, \"colour\"] or [seconds, \"colour\", \"curve\"], got ${shown(k)}"); continue }
-                let .Some(c) = k.at_view(1) else { r.no("$here[$i]", "expected [seconds, \"colour\"], got ${shown(k)}"); continue }
+                let .Some(ts) = t else { r.no("$here[$i][0]", "expected a time in seconds, got ${shown(k)}"); continue }
+                let .Some(c) = k.at_view(1) else { r.no("$here[$i][1]", "expected a colour, got ${shown(k)}"); continue }
+                if ts < 0.0 { r.no("$here[$i][0]", "expected a time of at least 0, got ${short(ts)}"); continue }
+                if out.len() > 0 { if ts < out[out.len() - 1].t { r.no("$here[$i][0]", "keyframes must go forward in time: ${short(ts)} comes after ${short(out[out.len() - 1].t)}"); continue } }
                 let e = match k.at_view(2) { .Some(q) => r.curve(q, "$here[$i][2]", ease_or("linear")), .None => ease_or("linear") }
                 out.push(Hue { t: ts, c: r.shade(c, "$here[$i][1]", Rgba { r: 255, g: 255, b: 255, a: 255 }), ease: e })
             }
@@ -441,7 +452,7 @@ fn Reader.wants(mut r: Reader, font: u64, s: str) {
     r.fonts[font].chars = move have
 }
 
-const LAYER_KEYS: [str; 33] = ["type", "id", "style", "x", "y", "z", "anchor", "scale", "rotate", "rotateX", "rotateY", "opacity", "start", "end", "enter", "exit", "animate", "w", "h", "radius", "shadow", "blur", "glow", "blend", "mask", "follow", "progress", "repeat", "motionBlur", "check", "note", "cells", "track"]
+const LAYER_KEYS: [str; 35] = ["type", "id", "style", "x", "y", "z", "anchor", "scale", "rotate", "rotateX", "rotateY", "opacity", "start", "end", "enter", "exit", "animate", "w", "h", "radius", "shadow", "blur", "glow", "blend", "mask", "follow", "progress", "repeat", "motionBlur", "check", "note", "cells", "track", "sound", "onBeat"]
 const MOVES: [str; 16] = ["x", "y", "z", "w", "h", "scale", "rotate", "rotateX", "rotateY", "opacity", "radius", "blur", "glow", "progress", "cells", "cellSize"]
 const KINDS: [str; 9] = ["text", "rect", "image", "video", "group", "path", "particles", "points", "pixels"]
 const ANCHORS: [str; 9] = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"]
@@ -476,9 +487,23 @@ fn Reader.layers(mut r: Reader, v: std.json.Value, key: str, path: str) -> Vec<L
     for i in 0..l.len() {
         let .Some(x) = l.at_view(i) else { continue }
         let .Some(y) = r.layer(x, "$path$key[$i]") else { continue }
+        r.hear_layer(x, "$path$key[$i]", y)
         r.copies(x, "$path$key[$i]", y, mut out)
     }
     out
+}
+
+/// Replaces "{n}" in text, including text inside groups.
+fn numbered(move k: Kind, tag: str) -> Kind {
+    match move k {
+        .Words { w } => { let q = w.clone(); for j in 0..q.spans.len() { if q.spans[j].text.contains("{n}") { q.spans[j].text = q.spans[j].text.replace("{n}", tag.clone()) } }; Kind.Words { w: move q } }
+        .Group { inside, px, py, cut, sort } => {
+            let q = inside.clone()
+            for i in 0..q.len() { let old = std.mem.replace(mut q[i].kind, Kind.Picture { id: 0, fit: .Cover, crisp: false }); q[i].kind = numbered(move old, tag.clone()) }
+            Kind.Group { inside: move q, px, py, cut, sort }
+        }
+        other => other.clone(),
+    }
 }
 
 /// "repeat": the same layer several times, each a step further.
@@ -510,12 +535,13 @@ fn Reader.copies(mut r: Reader, raw: std.json.Value, path: str, y: Layer, mut ou
         c.opacity = c.opacity.shifted(o, d[9]); c.radius = c.radius.shifted(o, d[10]); c.progress = c.progress.shifted(o, d[11]); c.weight = c.weight.shifted(o, d[12]); c.width = c.width.shifted(o, d[13])
         for j in 0..c.grid.len() { c.grid[j].side = c.grid[j].side.shifted(o, 0.0); c.grid[j].much = c.grid[j].much.shifted(o, 0.0) }
         c.blur = c.blur.shifted(o, 0.0); c.glow = c.glow.shifted(o, 0.0); c.from = c.from.shifted(o, 0.0); c.to = c.to.shifted(o, 0.0); c.shift = c.shift.shifted(o, 0.0); c.morph = c.morph.shifted(o, 0.0); c.depth = c.depth.shifted(o, 0.0); c.value = c.value.shifted(o, 0.0)
+        c.space = c.space.shifted(o, 0.0); c.thick = c.thick.shifted(o, 0.0)
         for j in 0..c.hue.len() { c.hue[j].t += o }
         c.start += o
         if c.end < 1.0e11 { c.end += o }
         for j in 0..c.letters.len() { c.letters[j].delay(o) }
         let w = std.mem.replace(mut c.kind, Kind.Picture { id: 0, fit: .Cover, crisp: false })
-        c.kind = match move w { .Words { w } => { let q = w.clone(); for j in 0..q.spans.len() { if q.spans[j].text.contains("{n}") { q.spans[j].text = q.spans[j].text.replace("{n}", "${i + 1}") } }; Kind.Words { w: move q } }, k => k.clone() }
+        c.kind = numbered(move w, "${i + 1}")
         c.path = "$path (copy ${i + 1})"
         out.push(move c)
     }
@@ -587,7 +613,6 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
     let shadow: Option<Shadow> = .None
     if v.get_view("shadow") is .Some(s) {
         let here = "$path.shadow"
-        if k != 1 && k != 2 && k != 3 { r.no(here, "only rect, image and video layers have shadows") }
         if s.is_object() {
             r.keys(s, here, ["color", "blur", "x", "y", "grow"])
             shadow = .Some(Shadow { c: r.tint(s, "color", here, Rgba { r: 0, g: 0, b: 0, a: 128 }), blur: r.num(s, "blur", here, 40.0, 0.0, 2000.0), x: r.num(s, "x", here, 0.0, -5000.0, 5000.0), y: r.num(s, "y", here, 16.0, -5000.0, 5000.0), grow: r.num(s, "grow", here, 0.0, -1000.0, 1000.0) })
@@ -648,12 +673,35 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
         opacity: r.track(v, "opacity", path, 1.0, 0.0), radius: r.track(v, "radius", path, 0.0, 0.0), value: r.track(v, "value", path, 0.0, -1.0e9),
         ax: (a % 3).to_f64() / 2.0, ay: (a / 3).to_f64() / 2.0, fx: focus.0, fy: focus.1, enter, exit, shadow,
         z: r.track(v, "z", path, 0.0, -1.0e9), rx: r.track(v, "rotateX", path, 0.0, -1.0e9), ry: r.track(v, "rotateY", path, 0.0, -1.0e9), blur: r.track(v, "blur", path, 0.0, 0.0), glow: move glow, glow_r, glow_c,
-        blend: match r.pick(v, "blend", path, BLENDS, 0) { 1 => .Add, 2 => .Screen, 3 => .Multiply, 4 => .Difference, _ => .Normal }, mask: move mask, outside,
+        blend: match r.pick(v, "blend", path, BLENDS, 0) { 1 => .Add, 2 => .Screen, 3 => .Multiply, 4 => .Difference, 5 => .Overlay, 6 => .SoftLight, 7 => .Lighten, 8 => .Darken, _ => .Normal }, mask: move mask, outside,
         weight: r.track(v, "weight", path, 700.0, 1.0), width: r.track(v, "width", path, 100.0, 1.0), space: r.track(v, "letterSpacing", path, 0.0, -10.0),
         from: r.track(v, "trimStart", path, 0.0, -1.0e9), to: r.track(v, "trimEnd", path, 1.0, -1.0e9), shift: r.track(v, "dashOffset", path, 0.0, -1.0e9), morph: r.track(v, "morph", path, 0.0, 0.0),
         progress: r.track(v, "progress", path, ends, -1.0e9), thick: r.track(v, "strokeWidth", path, if v.get_view("stroke") is .Some(_) { if k == 5 { 8.0 } else { 2.0 } } else { 0.0 }, 0.0), depth: move depth, side, hue: r.hues(v, path),
-        letters: move letters, follow: move follow, orient, smear: r.num(v, "motionBlur", path, -1.0, 0.0, 4.0), judged: r.flag(v, "check", path, true), grid: r.grid(v, path), tag: r.tag(v, path),
+        letters: move letters, follow: move follow, orient, smear: r.num(v, "motionBlur", path, -1.0, 0.0, 4.0), judged: r.flag(v, "check", path, true), grid: r.grid(v, path), tag: r.tag(v, path), on_beat: r.on_beat(v, path),
     })
+}
+
+/// "onBeat": what each beat of the music does to the layer.
+fn Reader.on_beat(mut r: Reader, v: std.json.Value, path: str) -> Option<OnBeat> {
+    let .Some(q) = v.get_view("onBeat") else { return .None }
+    let here = "$path.onBeat"
+    if !q.is_object() { r.no(here, "expected an object like {\"scale\": 0.04, \"glow\": 0.3}, got ${shown(q)}"); return .None }
+    r.keys(q, here, ["scale", "x", "y", "rotate", "opacity", "glow", "minEnergy", "power"])
+    .Some(OnBeat {
+        scale: r.num(q, "scale", here, 0.0, -1.0, 10.0), x: r.num(q, "x", here, 0.0, -10000.0, 10000.0), y: r.num(q, "y", here, 0.0, -10000.0, 10000.0), rotate: r.num(q, "rotate", here, 0.0, -3600.0, 3600.0),
+        opacity: r.num(q, "opacity", here, 0.0, -1.0, 1.0), glow: r.num(q, "glow", here, 0.0, -20.0, 20.0), least: r.num(q, "minEnergy", here, 0.0, 0.0, 1.0), power: r.num(q, "power", here, 1.0, 0.25, 8.0),
+    })
+}
+
+/// How many times its size a beat can make a layer, for clips: they are decoded as large as they are ever drawn.
+fn swells(v: std.json.Value) -> f64 { match v.get_view("onBeat") { .Some(q) => match q.get_view("scale") { .Some(x) => 1.0 + std.f64.max(0.0, x.as_f64() ?? 0.0), .None => 1.0 }, .None => 1.0 } }
+
+/// Whether the music moves a layer or anything in it.
+fn Layer.beats(l: Layer) -> bool {
+    if l.on_beat is .Some(_) { return true }
+    for m in l.mask { if m.beats() { return true } }
+    if l.kind is .Group { inside, .. } { for x in inside { if x.beats() { return true } } }
+    false
 }
 
 /// The values under "animate" that are no property of a layer: a formula can use them by name.
@@ -692,13 +740,26 @@ fn Reader.ramp(mut r: Reader, v: std.json.Value, path: str) -> Vec<f32> {
     out
 }
 
+/// Whether a JSON value has a field that changes over time.
+fn moves_shape(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let k = keys[i]
+            if k == "animate" || k == "letters" || k == "enter" || k == "exit" || k == "start" || k == "end" { return true }
+            if moves_shape(values[i].clone()) { return true }
+        }
+    }
+    if v.is_array() {
+        for i in 0..v.len() { if v.at_view(i) is .Some(q) { if moves_shape(q.clone()) { return true } } }
+    }
+    false
+}
+
 /// "shape": a layer whose edge a formula can ask about. Says whether it moves.
 fn Reader.edge(mut r: Reader, v: std.json.Value, path: str, asked: bool) -> (Vec<Layer>, bool) needs { std.sys.Fs } {
     let .Some(q) = v.get_view("shape") else { if asked { r.no("$path.shape", "missing: the formula uses shape(x, y), so give the layer whose edge it means, like {\"type\": \"text\", \"text\": \"A\", \"size\": 600}") }; return ([], false) }
-    let s = q.encode()
-    let moves = false
-    for k in ["\"animate\"", "\"letters\"", "\"enter\"", "\"exit\"", "\"start\"", "\"end\""] { if s.contains(k) { moves = true } }
-    match r.layer(q, "$path.shape") { .Some(l) => ([l.clone()], moves), .None => ([], false) }
+    let moves = moves_shape(q.clone())
+    match r.layer(q, "$path.shape") { .Some(l) => ([l.clone()], moves || l.beats()), .None => ([], false) }
 }
 
 fn together(a: [str], b: Vec<str>) -> Vec<str> { let out: Vec<str> = []; for x in a { out.push(x.clone()) }; for x in b { out.push(x.clone()) }; out }
@@ -955,7 +1016,7 @@ fn Reader.clip(mut r: Reader, v: std.json.Value, path: str, start: f64, end: f64
     let file = r.file(v, "src", path)
     let fit = r.fit(v, path)
     let secs = std.f64.min(end, r.secs) - start
-    r.clips.push(ClipUse { file, path: "$path.src", at: r.at + start, secs, skip: r.num(v, "from", path, 0.0, 0.0, 1.0e9), speed: r.num(v, "speed", path, 1.0, 0.01, 100.0), w: 0, h: 0, show_w: r.track(v, "w", path, 0.0, 0.0).most() * r.track(v, "scale", path, 1.0, 0.0).most() * r.zoom, show_h: r.track(v, "h", path, 0.0, 0.0).most() * r.track(v, "scale", path, 1.0, 0.0).most() * r.zoom })
+    r.clips.push(ClipUse { file, path: "$path.src", at: r.at + start, secs, skip: r.num(v, "from", path, 0.0, 0.0, 1.0e9), speed: r.num(v, "speed", path, 1.0, 0.01, 100.0), w: 0, h: 0, show_w: r.track(v, "w", path, 0.0, 0.0).most() * r.track(v, "scale", path, 1.0, 0.0).most() * swells(v) * r.zoom, show_h: r.track(v, "h", path, 0.0, 0.0).most() * r.track(v, "scale", path, 1.0, 0.0).most() * swells(v) * r.zoom })
     .Clip { id: r.clips.len() - 1, fit }
 }
 
@@ -969,7 +1030,7 @@ fn Reader.group(mut r: Reader, v: std.json.Value, path: str) -> Kind needs { std
     }
     if v.get_view("layers") is .None { r.no("$path.layers", "missing: a group needs a list of layers") }
     let zoom = r.zoom
-    r.zoom = zoom * r.track(v, "scale", path, 1.0, 0.0).most()
+    r.zoom = zoom * r.track(v, "scale", path, 1.0, 0.0).most() * swells(v)
     let inside = r.layers(v, "layers", "$path.")
     r.zoom = zoom
     let cut = r.flag(v, "clip", path, false)
@@ -984,13 +1045,13 @@ fn Reader.shape(mut r: Reader, v: std.json.Value, path: str) -> Kind {
         r.keys(p, here, ["data", "w", "h", "min", "max", "from", "count"])
         let name = r.text(p, "data", here, "")
         let all = r.series(name, "$here.data")
-        let lo = 0.0
-        let hi = 0.0
-        for q in all { hi = std.f64.max(hi, q) }
         let a = std.num.min(all.len(), r.num(p, "from", here, 0.0, 0.0, 1.0e9).to_u64())
         let n = std.num.min(all.len() - a, r.num(p, "count", here, 1.0e9, 1.0, 1.0e9).to_u64())
         let part: Vec<f64> = []
         for i in a..a + n { part.push(all[i]) }
+        let lo = if part.len() > 0 { part[0] } else { 0.0 }
+        let hi = lo
+        for q in part { lo = std.f64.min(lo, q); hi = std.f64.max(hi, q) }
         line = plot(part, r.num(p, "w", here, 1000.0, 1.0, 1.0e6), r.num(p, "h", here, 200.0, 1.0, 1.0e6), r.num(p, "min", here, lo, -1.0e12, 1.0e12), r.num(p, "max", here, hi, -1.0e12, 1.0e12))
     } else if v.get_view("d") is .None { r.no("$path.d", "missing: a path needs \"d\", an SVG path like \"M0 0 L100 50\"") } else { let q = r.line(v, "d", path); if q.len() > 0 { line = q[0].clone() } }
     let other = r.line(v, "to", path)
@@ -1022,7 +1083,29 @@ fn Reader.particles(mut r: Reader, v: std.json.Value, path: str) -> Kind needs {
     if v.get_view("form") is .Some(f) {
         ways += 1
         flow = .Form { spots: [] }
-        if f.is_object() { weight = r.num(f, "weight", "$path.form", 800.0, 1.0, 1000.0); width = r.num(f, "width", "$path.form", 100.0, 1.0, 200.0); if r.words(f, "$path.form") is .Words { w } { words.push(w.clone()) } } else { r.no("$path.form", "expected a text like {\"text\": \"GO\", \"font\": \"flex\", \"size\": 300}, got ${shown(f)}") }
+        if f.is_object() {
+            weight = r.num(f, "weight", "$path.form", 800.0, 1.0, 1000.0)
+            width = r.num(f, "width", "$path.form", 100.0, 1.0, 200.0)
+            let has_path = f.get_view("path") is .Some(_)
+            let has_src = f.get_view("src") is .Some(_)
+            let has_text = f.get_view("text") is .Some(_) || f.get_view("file") is .Some(_)
+            let many: u64 = 0
+            if has_path { many += 1 }
+            if has_src { many += 1 }
+            if has_text { many += 1 }
+            if many > 1 { r.no("$path.form", "give only one of \"text\", \"file\", \"path\" or \"src\"") }
+            if has_path {
+                let line = r.line(f, "path", "$path.form")
+                if line.len() > 0 { words.push(Words { spans: [], size: 80.0, align: 0.5, lead: 1.2, wide: -1.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: line, paint: [], flex: false, laid: Laid.none() }) }
+            } else if has_src {
+                let file = r.file(f, "src", "$path.form")
+                if file.len() > 0 { words.push(Words { spans: [Span { text: file, c: Rgba { r: 255, g: 255, b: 255, a: 255 }, font: 0 }], size: 80.0, align: 0.5, lead: 1.2, wide: -2.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: false, laid: Laid.none() }) }
+            } else if has_text {
+                if r.words(f, "$path.form") is .Words { w } { words.push(w.clone()) }
+            } else {
+                r.no("$path.form", "expected a text like {\"text\": \"GO\", \"font\": \"flex\", \"size\": 300}, a shape like {\"path\": \"M...\"} or a picture like {\"src\": \"logo.png\"}, got ${shown(f)}")
+            }
+        } else { r.no("$path.form", "expected a text like {\"text\": \"GO\", \"font\": \"flex\", \"size\": 300}, a shape like {\"path\": \"M...\"} or a picture like {\"src\": \"logo.png\"}, got ${shown(f)}") }
     }
     if ways != 1 { r.no(path, "particles need one of \"burst\": true (out of a point), \"path\": \"M...\" (along a line) or \"form\": {\"text\": ...} (into a text)") }
     let inks: Vec<Rgba> = []
@@ -1058,19 +1141,70 @@ fn Reader.camera(mut r: Reader, v: std.json.Value, path: str) -> Vec<Camera> {
     }]
 }
 
+/// Keyframes for a number with both a lowest and a highest value.
+fn Reader.grade_track(mut r: Reader, g: std.json.Value, c: std.json.Value, key: str, here: str, other: f64, lo: f64, hi: f64) -> Track {
+    let flat = if g.is_object() { r.num(g, key, "$here.grade", other, lo, hi) } else { other }
+    let more = Track.still(flat)
+    let out: Vec<Key> = []
+    let akey = "$here.animate.$key"
+    if c.get_view("animate") is .Some(a) {
+        if a.get_view(key) is .Some(l0) {
+            let l = l0
+            if l0.is_object() {
+                r.keys(l0, akey, ["keys", "loop", "wiggle"])
+                let k = r.pick(l0, "loop", akey, ["none", "repeat", "pingpong"], 0)
+                more.lap = if k == 1 { .Again } else if k == 2 { .Back } else { .Once }
+                if l0.get_view("wiggle") is .Some(w) {
+                    let much = nth(w, 0)
+                    let per = nth(w, 1)
+                    match much { .Some(q) => { more.shake = q; more.per = per ?? 1.0; more.seed = nth(w, 2) ?? (key.len().to_f64() * 3.1 + key.byte(0).to_f64()) }, .None => r.no("$akey.wiggle", "expected [how far, times a second], like [0.1, 0.8], got ${shown(w)}") }
+                }
+                if l0.get_view("keys") is .Some(q) { l = q } else { more.keys = [Key { t: 0.0, v: flat, ease: ease_or("linear") }]; return more }
+            }
+            if !l.is_array() || l.len() == 0 { r.no(akey, "expected keyframes like [[0, 0], [0.5, 1, \"out-cubic\"]], got ${shown(l)}"); return Track.still(flat) }
+            for i in 0..l.len() {
+                let .Some(k) = l.at_view(i) else { continue }
+                if !k.is_array() || k.len() < 2 || k.len() > 3 { r.no("$akey[$i]", "expected [seconds, value] or [seconds, value, \"curve\"], got ${shown(k)}"); continue }
+                let t = nth(k, 0)
+                let n = nth(k, 1)
+                let e = match k.at_view(2) { .Some(q) => r.curve(q, "$akey[$i][2]", ease_or("linear")), .None => ease_or("in-out-cubic") }
+                let .Some(ts) = t else { r.no("$akey[$i][0]", "expected a time in seconds, got ${shown(k)}"); continue }
+                let .Some(nv) = n else { r.no("$akey[$i][1]", "expected a number, got ${shown(k)}"); continue }
+                if ts < 0.0 { r.no("$akey[$i][0]", "expected a time of at least 0, got ${short(ts)}"); continue }
+                if nv < lo || nv > hi { r.no("$akey[$i][1]", "expected a number from ${short(lo)} to ${short(hi)}, got ${short(nv)}"); continue }
+                if out.len() > 0 { if ts < out[out.len() - 1].t { r.no("$akey[$i][0]", "keyframes must go forward in time: ${short(ts)} comes after ${short(out[out.len() - 1].t)}"); continue } }
+                out.push(Key { t: ts, v: nv, ease: e })
+            }
+        }
+    }
+    if out.len() == 0 { out.push(Key { t: 0.0, v: flat, ease: ease_or("linear") }) }
+    more.keys = move out
+    more
+}
+
 fn Reader.post(mut r: Reader, v: std.json.Value, path: str) -> Vec<Post> {
     let .Some(c) = v.get_view("post") else { return [] }
     let here = if path == "scene" { "post" } else { "$path.post" }
     if !c.is_object() { r.no(here, "expected an object like {\"bloom\": 0.6, \"vignette\": 0.3}, got ${shown(c)}"); return [] }
-    r.keys(c, here, ["bloom", "bloomRadius", "bloomFrom", "vignette", "aberration", "grain", "cells", "tear", "smear", "smearAt", "animate"])
-    if c.get_view("animate") is .Some(a) { r.keys(a, "$here.animate", ["bloom", "aberration", "cells", "cellSize", "tear", "smear"]) }
-    [Post { bloom: r.track(c, "bloom", here, 0.0, 0.0), reach: r.num(c, "bloomRadius", here, 40.0, 2.0, 400.0), floor: r.num(c, "bloomFrom", here, 0.55, 0.0, 0.99), vignette: r.num(c, "vignette", here, 0.0, 0.0, 1.0), split: r.track(c, "aberration", here, 0.0, 0.0), grain: r.num(c, "grain", here, 0.0, 0.0, 40.0), grid: r.grid(c, here), tear: r.track(c, "tear", here, 0.0, 0.0), smear: r.track(c, "smear", here, 0.0, 0.0), slit: r.num(c, "smearAt", here, 0.5, 0.0, 1.0) }]
+    r.keys(c, here, ["bloom", "bloomRadius", "bloomFrom", "vignette", "aberration", "grain", "cells", "tear", "smear", "smearAt", "animate", "grade"])
+    if c.get_view("animate") is .Some(a) { r.keys(a, "$here.animate", ["bloom", "aberration", "cells", "cellSize", "tear", "smear", "exposure", "contrast", "saturation", "temperature", "tint", "gamma"]) }
+    let g = std.json.Value.Null
+    if c.get_view("grade") is .Some(q) { if q.is_object() { r.keys(q, "$here.grade", ["exposure", "contrast", "saturation", "temperature", "tint", "gamma"]) } else { r.no("$here.grade", "expected an object like {\"exposure\": 0.2, \"contrast\": 1.1}, got ${shown(q)}") }; g = q.to_owned() }
+    let grade = Grade {
+        exposure: r.grade_track(g.clone(), c, "exposure", here, 0.0, -4.0, 4.0),
+        contrast: r.grade_track(g.clone(), c, "contrast", here, 1.0, 0.0, 3.0),
+        saturation: r.grade_track(g.clone(), c, "saturation", here, 1.0, 0.0, 3.0),
+        temperature: r.grade_track(g.clone(), c, "temperature", here, 0.0, -1.0, 1.0),
+        tint: r.grade_track(g.clone(), c, "tint", here, 0.0, -1.0, 1.0),
+        gamma: r.grade_track(g.clone(), c, "gamma", here, 1.0, 0.2, 4.0),
+    }
+    [Post { bloom: r.track(c, "bloom", here, 0.0, 0.0), reach: r.num(c, "bloomRadius", here, 40.0, 2.0, 400.0), floor: r.num(c, "bloomFrom", here, 0.55, 0.0, 0.99), vignette: r.num(c, "vignette", here, 0.0, 0.0, 1.0), split: r.track(c, "aberration", here, 0.0, 0.0), grain: r.num(c, "grain", here, 0.0, 0.0, 40.0), grid: r.grid(c, here), tear: r.track(c, "tear", here, 0.0, 0.0), smear: r.track(c, "smear", here, 0.0, 0.0), slit: r.num(c, "smearAt", here, 0.5, 0.0, 1.0), grade }]
 }
 
 const TURNS: [str; 20] = ["cut", "fade", "slide-left", "slide-right", "slide-up", "slide-down", "push-left", "push-right", "push-up", "push-down", "zoom", "wipe-left", "wipe-right", "wipe-up", "iris", "slant-left", "slant-right", "blinds-left", "blinds-right", "cells"]
 
 fn Reader.part(mut r: Reader, v: std.json.Value, path: str, at: f64) -> Part needs { std.sys.Fs } {
-    r.keys(v, path, ["id", "duration", "background", "transition", "layers", "camera", "post", "motionBlur", "sort", "note"])
+    r.keys(v, path, ["id", "duration", "background", "transition", "layers", "camera", "post", "motionBlur", "sort", "sound", "energy", "note"])
     if v.get_view("duration") is .None { r.no("$path.duration", "missing: say how many seconds the scene lasts") }
     let secs = r.num(v, "duration", path, 1.0, 0.01, 36000.0)
     r.at = at
@@ -1107,8 +1241,8 @@ pub struct Wrong { list: Vec<str> }
 pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs } fails { Wrong } {
     let v = try { std.json.Value.parse(text)? } catch { std.json.Bad { at, field, expected, found } => { let b = std.json.Bad { at, field, expected, found }; let raw = std.bytes.of_str(text); fail Wrong { list: ["not valid JSON: ${b.format_in(raw.view_of()).replace("Token.End", "the end of the file")}"] } } }
     if !v.is_object() { fail Wrong { list: ["expected an object like {\"size\": [1920, 1080], \"scenes\": [...]}"] } }
-    let r = Reader { dir: dir.clone(), colors: [], styles: .Null, bad: [], fonts: [], pics: [], clips: [], w: 1920.0, h: 1080.0, at: 0.0, secs: 1.0e9, files, zoom: 1.0, data: [], smear: 0.0, made: 0 }
-    r.keys(v, "scene", ["size", "fps", "background", "colors", "fonts", "styles", "audio", "scenes", "overlay", "data", "post", "motionBlur", "note"])
+    let r = Reader { dir: dir.clone(), colors: [], styles: .Null, bad: [], fonts: [], pics: [], clips: [], w: 1920.0, h: 1080.0, at: 0.0, secs: 1.0e9, files, zoom: 1.0, data: [], smear: 0.0, made: 0, ask: Asking.new() }
+    r.keys(v, "scene", ["size", "fps", "background", "colors", "fonts", "styles", "audio", "scenes", "overlay", "data", "post", "motionBlur", "sound", "note"])
     if v.get_view("size") is .Some(s) {
         let a = nth(s, 0)
         let b = nth(s, 1)
@@ -1150,6 +1284,8 @@ pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs 
     }
     let post = r.post(v, "scene")
     let back = r.paint(v, "background", "scene", Rgba { r: 0, g: 0, b: 0, a: 255 })
+    let score = r.score(v)
+    r.ask.follow = score.follow
     let parts: Vec<Part> = []
     let at: f64 = 0.0
     let before: u64 = 0
@@ -1165,6 +1301,8 @@ pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs 
                 if parts.len() > 0 { for k in before..had { if r.clips[k].at + r.clips[k].secs >= at - 0.001 { r.clips[k].secs += p.turn_secs } } }
                 before = had
                 if p.post.len() == 0 && post.len() > 0 { p.post = post.clone() }
+                r.hear_part(x, "scenes[$i]", p)
+                r.energy(x, "scenes[$i]", at, p.secs)
                 at += p.secs
                 parts.push(move p)
             }
@@ -1179,14 +1317,15 @@ pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs 
             for i in 0..l.len() {
                 let .Some(x) = l.at_view(i) else { continue }
                 let here = "audio[$i]"
-                r.keys(x, here, ["src", "at", "from", "duration", "volume", "fadeIn", "fadeOut", "note"])
+                r.keys(x, here, ["src", "at", "from", "duration", "volume", "fadeIn", "fadeOut", "duck", "note"])
                 let file = r.file(x, "src", here)
-                sounds.push(Sound { file, path: "$here.src", at: r.num(x, "at", here, 0.0, 0.0, 1.0e9), skip: r.num(x, "from", here, 0.0, 0.0, 1.0e9), secs: r.num(x, "duration", here, 0.0, 0.0, 1.0e9), volume: r.num(x, "volume", here, 1.0, 0.0, 10.0), fade_in: r.num(x, "fadeIn", here, 0.0, 0.0, 600.0), fade_out: r.num(x, "fadeOut", here, 0.0, 0.0, 600.0), mono: false })
+                sounds.push(Sound { file, path: "$here.src", at: r.num(x, "at", here, 0.0, 0.0, 1.0e9), skip: r.num(x, "from", here, 0.0, 0.0, 1.0e9), secs: r.num(x, "duration", here, 0.0, 0.0, 1.0e9), volume: r.num(x, "volume", here, 1.0, 0.0, 10.0), fade_in: r.num(x, "fadeIn", here, 0.0, 0.0, 600.0), fade_out: r.num(x, "fadeOut", here, 0.0, 0.0, 600.0), mono: false, duck: r.flag(x, "duck", here, false) })
             }
         }
     }
+    score = r.settle(move score, at)
     if r.bad.len() > 0 { fail Wrong { list: std.mem.take(mut r.bad) } }
     let Reader { fonts, pics, clips, data, w, h, made, .. } = move r
     let frames = std.num.max(1u64, std.f64.floor(at * fps + 0.5).to_u64())
-    Scene { w: w.to_u64(), h: h.to_u64(), fps: fps.to_u64(), secs: at, frames, back: move back, parts: move parts, over: move over, fonts: move fonts, pics: move pics, clips: move clips, sounds: move sounds, data: move data, made }
+    Scene { w: w.to_u64(), h: h.to_u64(), fps: fps.to_u64(), secs: at, frames, back: move back, parts: move parts, over: move over, fonts: move fonts, pics: move pics, clips: move clips, sounds: move sounds, data: move data, made, score: move score }
 }

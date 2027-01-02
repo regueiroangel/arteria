@@ -1,0 +1,197 @@
+namespace arteria
+
+// The style "signal": a dark terminal of sharp type, a quiet field of dot-and-wave formulas, telemetry cards and a bright link badge.
+
+/// The slow dot grid and moving wave under every scene.
+fn signal_wave(c: Tint) -> str {
+    """
+    {"type": "points", "count": 880, "colors": ["${c.hex()}"], "look": "light", "formula": [
+      "cols = 40; rows = 22; gx = i % cols; gy = floor(i / cols); fx = gx / (cols - 1) - 0.5; fy = gy / (rows - 1) - 0.5; x = fx * (w * 0.92); y = fy * (h * 0.90) + h * 0.025 * sin(fx * 8 + t * 1.3); light = 0.10 + 0.24 * smooth(0.9, 0.0, abs(fy - 0.16 * sin(fx * 6 + t * 0.9) - 0.08)); size = 2.6"
+    ]}
+    """
+}
+
+fn Brief.signal(b: Brief) -> str fails { Broken } {
+    let ruler = Ruler.new(b)?
+    let (fw, fh) = b.size()
+    let w = fw.to_f64()
+    let h = fh.to_f64()
+    let cx = w / 2.0
+    let cy = h / 2.0
+    let wide = w > h
+    let tall = h > w
+    let least = std.f64.min(w, h)
+    let white = Tint { r: 1.0, g: 1.0, b: 1.0 }
+    let c = tint(if b.color.len() > 0 { b.color } else { "#2b4bff" })
+    // Keep the accent bright enough to read on the dark ground.
+    while c.luma() < 0.42 { c = c.to(white, 0.18) }
+    let ground = Tint { r: 0.035, g: 0.045, b: 0.062 }.to(c, 0.08)
+    let panel = Tint { r: 0.065, g: 0.08, b: 0.105 }.to(c, 0.12)
+    let ink = Tint { r: 0.955, g: 0.972, b: 0.99 }
+    let muted = ink.to(ground, 0.45)
+    let edge = c.to(ground, 0.62)
+    let dim = c.to(ground, 0.48)
+    let on = if c.luma() > 0.58 { "#06090d" } else { "#f4f8fc" }
+    let has_line = b.line.len() > 0
+    let has_link = b.link.len() > 0
+    let points = b.points.len()
+    let figures = b.figures.len()
+    let scenes: Vec<str> = []
+    let mx = 0.085 * w
+    let wave = signal_wave(c)
+    let grade = "\"post\": {\"vignette\": 0.22, \"grade\": {\"contrast\": 1.06, \"saturation\": 1.06, \"temperature\": 0.015}}"
+
+    // ---- open: the name, a line if there is one, and the field behind them
+    let open_secs = std.f64.max(3.3, 1.35 + std.f64.max(reading(b.name), reading(b.line)))
+    let tag = "{\"type\": \"text\", \"style\": \"tag\", \"text\": \"SIGNAL // 01\", \"size\": ${num(std.f64.max(34.0, 0.032 * least))}, \"x\": ${num(mx)}, \"y\": ${num(0.105 * h)}, \"anchor\": \"left\", \"align\": \"left\", \"start\": 0.08, \"enter\": {\"type\": \"fade\", \"duration\": 0.3}}"
+    let gap = 0.07 * least
+    let nm = ruler.name(b.name, 900.0, 0.80 * w, if has_line { 0.34 * h } else { 0.44 * h }, 0.28 * least)
+    let line = ruler.fit(b.line, 500.0, std.f64.min(0.78 * w, 1320.0), 2, 0.07 * least)
+    let block = nm.h + (if has_line { gap + line.h } else { 0.0 })
+    let mid = if tall { 0.46 * h } else { 0.47 * h }
+    let top = mid - block / 2.0
+    let ny = top + nm.h / 2.0
+    let ly = top + nm.h + gap + line.h / 2.0
+    let bar = "{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(0.865 * h)}, \"anchor\": \"left\", \"w\": ${num(0.72 * w)}, \"h\": 3, \"radius\": 1.5, \"fill\": \"accent\", \"opacity\": 0.85, \"animate\": {\"w\": [[0.2, 0], [0.95, ${num(0.72 * w)}, \"out-expo\"]]}}"
+    scenes.push("""
+    {"id": "open", "duration": ${num(open_secs)}, "background": "ground", $grade, "energy": 0.55, "layers": [
+      $wave,
+      $bar,
+      $tag,
+      {"type": "text", "style": "name", "text": ${js(nm.text)}, "size": ${num(nm.size)}, "width": ${num(nm.width)}, "x": ${num(mx)}, "y": ${num(ny)}, "anchor": "left", "align": "left", "start": 0.12, "enter": {"type": "rise", "by": "word", "stagger": 0.04, "duration": 0.5}}
+      ${if has_line { ", {\"type\": \"text\", \"style\": \"line\", \"text\": ${js(b.line)}, \"size\": ${num(line.size)}, \"maxWidth\": ${num(line.wide)}, \"x\": ${num(mx)}, \"y\": ${num(ly)}, \"anchor\": \"left\", \"align\": \"left\", \"start\": 0.55, \"enter\": {\"type\": \"up\", \"distance\": 40, \"duration\": 0.45}}" } else { "" }}
+    ]}
+    """)
+
+    // ---- points: one crisp numbered scene for each, with cell and wipe cuts
+    if points > 0 {
+        for i in 0..points {
+            let p = b.points[i]
+            let dur = std.f64.max(2.8, 1.35 + reading(p.text))
+            let turn = if i % 2 == 0 { "{\"type\": \"cells\", \"duration\": 0.45, \"size\": 26, \"look\": \"dots\", \"from\": \"left\"}" } else { "{\"type\": \"wipe-left\", \"duration\": 0.45}" }
+            let marker = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+            let marker_y = 0.24 * h
+            let marker_size = 0.056 * least
+            let rule = "{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(0.185 * h)}, \"anchor\": \"left\", \"w\": ${num(0.18 * w)}, \"h\": 4, \"radius\": 2, \"fill\": \"accent\"}"
+            let pt = ruler.fit(p.text, 800.0, 0.80 * w, 4, 0.105 * least)
+            let py = if tall { 0.56 * h } else { 0.58 * h }
+            scenes.push("""
+            {"id": "point-${i + 1}", "duration": ${num(dur)}, "background": "ground", $grade, "energy": ${num(0.65 + 0.05 * i.to_f64())}, "transition": $turn, "layers": [
+              $wave,
+              $rule,
+              {"type": "text", "style": "marker", "text": "${marker}", "size": ${num(marker_size)}, "x": ${num(mx)}, "y": ${num(marker_y)}, "anchor": "left", "align": "left", "start": 0.32, "enter": {\"type\": \"fade\", \"duration\": 0.25}},
+              {"type": "text", "style": "point", "text": ${js(p.text)}, "size": ${num(pt.size)}, "maxWidth": ${num(pt.wide)}, "x": ${num(mx)}, "y": ${num(py)}, "anchor": "left", "align": "left", "start": 0.34, "enter": {\"type\": \"up\", \"distance\": 50, \"duration\": 0.45}}
+            ]}
+            """)
+        }
+    }
+
+    // ---- figures: telemetry cards, each counting up
+    if figures > 0 {
+        let n = figures.to_f64()
+        let card_w = 0.0
+        let card_h = 0.0
+        let gap = 0.0
+        let first_x = cx
+        let first_y = cy
+        if wide {
+            gap = 0.04 * w
+            card_w = (0.84 * w - gap * (n - 1.0)) / n
+            card_h = 0.34 * h
+            first_x = 0.08 * w + card_w / 2.0
+            first_y = 0.52 * h
+        } else {
+            card_w = 0.80 * w
+            gap = if tall { 0.035 * h } else { 0.03 * h }
+            if tall {
+                card_h = if figures == 1 { 0.30 * h } else if figures == 2 { 0.24 * h } else { 0.18 * h }
+            } else {
+                card_h = if figures == 1 { 0.30 * h } else if figures == 2 { 0.26 * h } else { (0.62 * h - gap * (n - 1.0)) / n }
+            }
+            first_y = cy - ((n - 1.0) / 2.0) * (card_h + gap)
+        }
+        let pad = std.f64.min(36.0, 0.06 * card_w)
+        let fit_w = card_w - 2.0 * pad
+        let num_size = std.f64.min(card_h * 0.42, 0.17 * least)
+        let label_size = std.f64.min(card_h * 0.18, 48.0)
+        let size = num_size
+        let small_ = label_size
+        for f in b.figures {
+            let shown = f.shown()
+            size = std.f64.min(size, fit_w / (0.72 * shown))
+            if f.label.len() > 0 { small_ = std.f64.min(small_, ruler.fit(f.label, 600.0, fit_w, 2, label_size).size) }
+        }
+        let tallest = 0.0
+        for f in b.figures { if f.label.len() > 0 { tallest = std.f64.max(tallest, ruler.set(f.label, small_, 600.0, 100.0, fit_w, 1.12).h) } }
+        let inner_gap = std.f64.max(16.0, card_h * 0.06)
+        let nh = size * 0.74
+        let total = nh + (if tallest > 0.0 { inner_gap + tallest } else { 0.0 })
+        let layers: Vec<str> = []
+        for i in 0..figures {
+            let f = b.figures[i]
+            let q = f.count()
+            let x = if wide { first_x + i.to_f64() * (card_w + gap) } else { cx }
+            let y = if wide { first_y } else { first_y + i.to_f64() * (card_h + gap) }
+            let t0 = 0.5 + 0.12 * i.to_f64()
+            let t1 = t0 + 1.0
+            let left = x - card_w / 2.0
+            let top = y - card_h / 2.0
+            let content = y - total / 2.0
+            let num_y = content + nh / 2.0
+            layers.push("{\"type\": \"rect\", \"x\": ${num(x)}, \"y\": ${num(y)}, \"w\": ${num(card_w)}, \"h\": ${num(card_h)}, \"radius\": 22, \"fill\": \"panel\", \"stroke\": \"edge\", \"strokeWidth\": 2, \"shadow\": {\"blur\": 26, \"x\": 0, \"y\": 12, \"color\": \"#00000090\"}, \"onBeat\": {\"scale\": 0.015, \"minEnergy\": 0.25, \"power\": 1.8}}")
+            layers.push("{\"type\": \"rect\", \"x\": ${num(left + pad)}, \"y\": ${num(top + 20.0)}, \"w\": ${num(std.f64.min(64.0, 0.12 * card_w))}, \"h\": 4, \"radius\": 2, \"fill\": \"accent\", \"onBeat\": {\"scale\": 0.05, \"minEnergy\": 0.3}}")
+            let said = if q.counts { "\"text\": ${js("${q.before}{value}${q.after}")}, \"decimals\": ${q.decimals}, ${if q.comma { "\"thousands\": \",\", " } else { "" }}\"animate\": {\"value\": [[${num(t0)}, 0], [${num(t1)}, ${num(q.n)}, \"out-cubic\"]]}" } else { "\"text\": ${js(f.value)}" }
+            layers.push("{\"type\": \"text\", \"style\": \"figure\", $said, \"size\": ${num(size)}, \"x\": ${num(x)}, \"y\": ${num(num_y)}, \"start\": ${num(t0)}, \"enter\": {\"type\": \"fade\", \"duration\": 0.35}}")
+            if f.label.len() > 0 { layers.push("{\"type\": \"text\", \"style\": \"label\", \"text\": ${js(f.label)}, \"size\": ${num(small_)}, \"maxWidth\": ${num(fit_w)}, \"align\": \"center\", \"x\": ${num(x)}, \"y\": ${num(content + nh + inner_gap + tallest / 2.0)}, \"start\": ${num(t0 + 0.18)}, \"enter\": {\"type\": \"up\", \"distance\": 24, \"duration\": 0.35}}") }
+        }
+        scenes.push("{\"id\": \"figures\", \"duration\": 4.2, \"background\": \"ground\", $grade, \"energy\": 0.85, \"transition\": {\"type\": \"wipe-left\", \"duration\": 0.45}, \"layers\": [\n${std.text.join(layers, ",\n")}\n]}")
+    }
+
+    // ---- end: the name again, with the line and a link badge
+    let end_secs = std.f64.max(3.9, std.f64.max(if has_line { 1.2 + reading(b.line) * 1.05 + 0.3 } else { 0.0 }, if has_link { 1.15 + reading(b.link) * 1.05 + 0.35 } else { 0.0 }))
+    let nm_end = ruler.name(b.name, 900.0, 0.78 * w, if has_line || has_link { 0.28 * h } else { 0.40 * h }, 0.24 * least)
+    let line_end = ruler.fit(b.line, 500.0, std.f64.min(0.76 * w, 1280.0), 2, 0.065 * least)
+    let link = ruler.fit(b.link, 750.0, 0.80 * w, 1, 0.06 * least)
+    let gap1 = 0.08 * least
+    let gap2 = 0.06 * least
+    let badge_pad = std.f64.max(22.0, link.size * 0.55)
+    let badge_w = link.w + 2.0 * badge_pad
+    let badge_h = link.size * 1.9
+    let block = nm_end.h + (if has_line { gap1 + line_end.h } else { 0.0 }) + (if has_link { gap2 + badge_h } else { 0.0 })
+    let mid = if tall { 0.47 * h } else { 0.50 * h }
+    let top = mid - block / 2.0
+    let ny = top + nm_end.h / 2.0
+    let ly = top + nm_end.h + gap1 + line_end.h / 2.0
+    let badge_top = top + nm_end.h + (if has_line { gap1 + line_end.h + gap2 } else { gap2 })
+    let badge_cy = badge_top + badge_h / 2.0
+    let badge = """
+    {"type": "rect", "x": ${num(mx)}, "y": ${num(badge_cy)}, "anchor": "left", "w": ${num(badge_w)}, "h": ${num(badge_h)}, "radius": ${num(badge_h / 2.0)}, "fill": "accent", "glow": {"strength": 0.35, "radius": 24, "color": "accent"}, "shadow": {"blur": 24, "x": 0, "y": 10, "color": "#000000a0"}, "onBeat": {"scale": 0.028, "minEnergy": 0.35}, "start": 0.95, "animate": {"w": [[0.95, 0], [1.42, ${num(badge_w)}, "out-back"]]}},
+      {"type": "text", "style": "link", "text": ${js(b.link)}, "size": ${num(link.size)}, "x": ${num(mx + badge_pad)}, "y": ${num(badge_cy)}, "anchor": "left", "align": "left", "start": 1.05, "enter": {"type": "fade", "duration": 0.25}}
+    """
+    let end_bar = "{\"type\": \"rect\", \"x\": ${num(mx)}, \"y\": ${num(0.865 * h)}, \"anchor\": \"left\", \"w\": ${num(0.72 * w)}, \"h\": 3, \"radius\": 1.5, \"fill\": \"accent\", \"opacity\": 0.85}"
+    scenes.push("""
+    {"id": "end", "duration": ${num(end_secs)}, "background": "ground", $grade, "energy": 1, "transition": {"type": "cells", "duration": 0.45, "size": 22, "look": "glyphs", "from": "top"}, "layers": [
+      $wave,
+      $end_bar,
+      {"type": "text", "style": "name", "text": ${js(nm_end.text)}, "size": ${num(nm_end.size)}, "width": ${num(nm_end.width)}, "x": ${num(mx)}, "y": ${num(ny)}, "anchor": "left", "align": "left", "start": 0.15, "enter": {"type": "rise", "by": "word", "stagger": 0.04, "duration": 0.45}}
+      ${if has_line { ", {\"type\": \"text\", \"style\": \"line\", \"text\": ${js(b.line)}, \"size\": ${num(line_end.size)}, \"maxWidth\": ${num(line_end.wide)}, \"x\": ${num(mx)}, \"y\": ${num(ly)}, \"anchor\": \"left\", \"align\": \"left\", \"start\": 0.65, \"enter\": {\"type\": \"up\", \"distance\": 36, \"duration\": 0.4}}" } else { "" }}
+      ${if has_link { ", $badge" } else { "" }}
+    ]}
+    """)
+
+    let made = std.text.join(scenes, ",\n")
+    """
+    {"note": "Made with: arteria new --style ${b.style}. An ordinary scene file: change anything.", "size": [${fw}, ${fh}], "fps": 60,
+     "colors": {"ground": "${ground.hex()}", "panel": "${panel.hex()}", "edge": "${edge.hex()}", "accent": "${c.hex()}", "dim": "${dim.hex()}", "ink": "${ink.hex()}", "muted": "${muted.hex()}", "onaccent": "$on"},
+     "styles": {
+       "name": {"font": "flex", "weight": 900, "width": 106, "color": "ink", "lineHeight": 0.98, "shadow": {"blur": 26, "x": 0, "y": 12, "color": "#000000b0"}},
+       "line": {"font": "flex", "weight": 500, "color": "muted", "lineHeight": 1.12},
+       "point": {"font": "flex", "weight": 800, "color": "ink", "lineHeight": 1.1, "shadow": {"blur": 22, "x": 0, "y": 10, "color": "#000000a0"}},
+       "marker": {"font": "mono", "color": "accent"},
+       "figure": {"font": "display", "color": "ink", "shadow": {"blur": 18, "x": 0, "y": 8, "color": "#00000090"}},
+       "label": {"font": "flex", "weight": 600, "color": "muted", "lineHeight": 1.12},
+       "link": {"font": "flex", "weight": 750, "color": "onaccent", "lineHeight": 1.1},
+       "tag": {"font": "mono", "color": "accent"}},
+     "background": "ground", "sound": {"music": "club", "tempo": 122, "key": "A minor", "motif": [0, 7, 3, 5, 8, 7, 3, 0], "drums": 1.1, "bass": 1.05, "lead": 1.0, "fx": 0.9, "reverb": 0.75}, "scenes": [$made]}
+    """
+}

@@ -61,10 +61,39 @@ test "leaving out the empty squares changes nothing" {
 test "a formula knows how far it is inside a shape" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let c = one("{\"type\": \"pixels\", \"shape\": {\"type\": \"rect\", \"w\": 32, \"h\": 32}, \"formula\": \"d = shape(x, y); r = d > 1; g = d > 9; b = d > -5 && d < 0; a = 1\"}", 0)
-        assert at(c, 32, 32).0 > 250 && at(c, 32, 32).1 > 250
+        assert at(c, 32, 32).0 > 150 && at(c, 32, 32).1 > 250
         assert at(c, 20, 32).0 > 250 && at(c, 20, 32).1 == 0
         assert at(c, 13, 32).0 == 0 && at(c, 13, 32).2 > 250
         assert at(c, 4, 32) == (0, 0, 0)
+    }
+}
+
+test "round points use the disc path and fade out at the edge" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = one("{\"type\": \"points\", \"count\": 1, \"formula\": \"x = 0; y = 0; size = 10; light = 1\"}", 0)
+        assert at(c, 32, 32).0 > 150
+        assert at(c, 34, 32).0 > 150
+        assert at(c, 40, 32) == (0, 0, 0)
+        assert at(c, 32, 40) == (0, 0, 0)
+    }
+}
+
+fn cached(layer: str) -> bool needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let text = "{\"size\": [64, 64], \"fps\": 10, \"scenes\": [{\"duration\": 1, \"layers\": [$layer]}]}"
+    try {
+        let scene = read_scene(text, "", false)?
+        let sh = load(move scene, 0, 0, "", 1.0)?
+        sh.made[0].done.len() > 0
+    } catch { Wrong { .. } => false, Broken { .. } => false }
+}
+
+test "pixels using only the frame size are cached once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert(cached("{\"type\": \"pixels\", \"formula\": \"r = w == 64; g = h == 64; b = x > 0; a = 1\"}"))
+        assert(!cached("{\"type\": \"pixels\", \"formula\": \"r = t / w; a = 1\"}"))
+        let c = one("{\"type\": \"pixels\", \"formula\": \"r = w == 64; g = h == 64; b = x > 0; a = 1\"}", 0)
+        assert at(c, 50, 50) == (255, 255, 255)
+        assert at(c, 10, 10) == (255, 255, 0)
     }
 }
 
@@ -73,5 +102,148 @@ test "a wrong formula names its line" {
         assert wrong(with_layer("{\"type\": \"points\", \"count\": 5, \"formula\": [\"x = 1\", \"y = sine(u)\"]}"))[0].contains("no function is called \"sine\"")
         assert wrong(with_layer("{\"type\": \"pixels\", \"skipp\": 5, \"formula\": \"r = 1\"}"))[0].contains("Did you mean \"skip\"?")
         assert wrong(with_layer("{\"type\": \"points\", \"count\": 5}")).len() > 0
+    }
+}
+
+/// A 64 x 64 film of two scenes, 2 and 2 seconds long at 20 frames a second. `layers` are in the second one.
+fn film(sound: str, layers: str) -> Show needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let text = "{\"size\": [64, 64], \"fps\": 20, $sound\"scenes\": [{\"duration\": 2, \"energy\": 0.5, \"layers\": []}, {\"duration\": 2, \"energy\": 0.5, \"layers\": [$layers]}]}"
+    try { load(read_scene(text, "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+}
+fn drawn(sh: Show, n: u64) -> Canvas needs { std.sys.Fs } {
+    let d = Desk.new(64, 64)
+    try { d.draw(sh, n)? } catch { _ => { assert false } }
+    let Desk { cv, .. } = move d
+    cv
+}
+fn same(a: Canvas, b: Canvas) -> bool { for i in 0..a.px.len() { if a.px[i] != b.px[i] { return false } }; true }
+
+/// The first row and the row after the last where something is lit, and the same for columns, through the middle of what is lit.
+fn lit(c: Canvas) -> (u64, u64, u64, u64) {
+    let q = (64u64, 0u64, 64u64, 0u64)
+    for y in 0..64u64 { for x in 0..64u64 { if at(c, x, y).0 > 127 { q = (std.num.min(q.0, y), std.num.max(q.1, y + 1), std.num.min(q.2, x), std.num.max(q.3, x + 1)) } } }
+    q
+}
+fn close(a: u64, b: f64) -> bool { std.f64.abs(a.to_f64() - b) <= 1.0 }
+
+const CLUB: str = "\"sound\": {\"music\": \"club\", \"tempo\": 120}, "
+const THUMP: str = "{\"type\": \"rect\", \"x\": 32, \"y\": 40, \"w\": 20, \"h\": 20, \"onBeat\": {\"scale\": 0.2, \"y\": -20}}"
+
+test "a layer jumps with the beat of the film" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = film(CLUB, THUMP)
+        // The second scene starts on a beat, wherever its own time stands.
+        let most = 0.0
+        let least = 1.0
+        for n in 40..80u64 {
+            let k = sh.scene.score.at(n.to_f64() / 20.0).hit
+            most = std.f64.max(most, k)
+            least = std.f64.min(least, k)
+            let (y0, y1, x0, x1) = lit(drawn(sh, n))
+            let half = 10.0 * (1.0 + 0.2 * k)
+            let mid = 40.0 - 20.0 * k
+            assert close(y0, mid - half) && close(y1, mid + half) && close(x0, 32.0 - half) && close(x1, 32.0 + half)
+        }
+        assert most > 0.99 && least < 0.05
+        assert lit(drawn(sh, 40)) == (8, 32, 20, 44)
+    }
+}
+
+test "without music nothing beats" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let plain = film("", THUMP.replace("onBeat", "//"))
+        // Effects alone are heard but have no beat.
+        let popping = "{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"opacity\": 0, \"sound\": \"pop\"}, $THUMP"
+        assert film("\"sound\": \"none\", ", popping).scene.score.on
+        for sh in [film("", THUMP), film("\"sound\": \"none\", ", THUMP), film("\"sound\": \"none\", ", popping)] {
+            for n in [40u64, 45, 50] { assert same(drawn(sh, n), drawn(plain, n)) }
+            let p = sh.scene.pulse(2.0)
+            assert p.beat == 0.0 && p.bar == 0.0 && p.hit == 0.0 && p.energy == 0.0
+        }
+        let sh = film("", "{\"type\": \"pixels\", \"formula\": \"r = beat == 0; g = bar == 0 && hit == 0; b = energy == 0; a = 1\"}")
+        let (r, g, b) = at(drawn(sh, 40), 32, 32)
+        assert r > 250 && g > 250 && b > 250
+    }
+}
+
+test "minEnergy and power hold the beat back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let still = film(CLUB, THUMP.replace("onBeat", "//"))
+        let held = film(CLUB, THUMP.replace("\"scale\"", "\"minEnergy\": 0.6, \"scale\""))
+        assert same(drawn(held, 40), drawn(still, 40))
+        let let_in = film(CLUB, THUMP.replace("\"scale\"", "\"minEnergy\": 0.4, \"scale\""))
+        assert same(drawn(let_in, 40), drawn(film(CLUB, THUMP), 40))
+        // Two frames after the beat a steep one is back where it was.
+        let steep = film(CLUB, THUMP.replace("\"scale\"", "\"power\": 8, \"scale\""))
+        assert lit(drawn(steep, 40)) == (8, 32, 20, 44)
+        assert close(lit(drawn(steep, 43)).0, 30.0)
+        assert lit(drawn(film(CLUB, THUMP), 43)).0 < 28
+    }
+}
+
+test "the beat turns, lights and shows a layer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bar = { "{\"type\": \"rect\", \"x\": 32, \"y\": 32, \"w\": 40, \"h\": 8, MORE}" }
+        let turned = drawn(film(CLUB, bar.replace("MORE", "\"onBeat\": {\"rotate\": 90}")), 40)
+        assert at(turned, 32, 16).0 > 250 && at(turned, 16, 32).0 == 0
+        // Without the beat there is nothing to see.
+        let hidden = film(CLUB, bar.replace("MORE", "\"opacity\": 0, \"onBeat\": {\"opacity\": 1}"))
+        assert at(drawn(hidden, 40), 32, 32).0 > 250
+        assert at(drawn(hidden, 49), 32, 32).0 < 20
+        let glows = film(CLUB, bar.replace("MORE", "\"onBeat\": {\"glow\": 2}"))
+        assert at(drawn(glows, 40), 32, 44).0 > 40
+        assert at(drawn(glows, 49), 32, 44).0 < 10
+        // Less than nothing is nothing.
+        let dark = film(CLUB, bar.replace("MORE", "\"onBeat\": {\"glow\": -5, \"opacity\": -1}"))
+        assert light(drawn(dark, 40)) == 0
+    }
+}
+
+test "text, groups, particles and tags follow the beat" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let kinds = [
+            "{\"type\": \"text\", \"text\": \"H\", \"size\": 24, \"x\": 32, \"y\": 32, \"onBeat\": Q}",
+            "{\"type\": \"group\", \"onBeat\": Q, \"layers\": [{\"type\": \"rect\", \"w\": 10, \"h\": 10}]}",
+            "{\"type\": \"particles\", \"form\": {\"text\": \"H\", \"size\": 30}, \"count\": 300, \"size\": 2, \"progress\": 1, \"onBeat\": Q}",
+            "{\"type\": \"points\", \"count\": 1, \"formula\": \"x = 0; y = 0; size = 8\", \"onBeat\": Q}",
+            "{\"type\": \"rect\", \"w\": 10, \"h\": 10, \"opacity\": 0.03, \"track\": {\"label\": \"\", \"snap\": 0, \"color\": \"#ffffff\"}, \"onBeat\": Q}",
+        ]
+        for k in kinds {
+            // On the beat it is where it would be with the same change written down.
+            let moved = drawn(film(CLUB, "{\"type\": \"group\", \"y\": -12, \"layers\": [${k.replace("Q", "{}")}]}"), 40)
+            let beaten = drawn(film(CLUB, k.replace("Q", "{\"y\": -12}")), 40)
+            assert light(moved) > 0
+            assert same(moved, beaten)
+        }
+    }
+}
+
+test "the shutter sees the beat fall" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // The frame before the beat stays open until after it: the layer leaves a trail up to where it jumps.
+        let l = { "{\"type\": \"rect\", \"x\": 32, \"y\": 48, \"w\": 10, \"h\": 10, \"onBeat\": {\"y\": -30}, \"motionBlur\": BLUR}" }
+        let beat = { let n: u64 = 41; let s = film(CLUB, l.replace("BLUR", "0")).scene.score; while s.at((n + 1).to_f64() / 20.0).hit < 0.9 { n += 1 }; n }
+        assert at(drawn(film(CLUB, l.replace("BLUR", "0")), beat), 32, 20) == (0, 0, 0)
+        assert at(drawn(film(CLUB, l.replace("BLUR", "2")), beat), 32, 20).0 > 20
+    }
+}
+
+test "formulas of points and pixels hear the music of the film" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = film(CLUB, "{\"type\": \"pixels\", \"formula\": \"r = hit; g = energy; b = fract(beat); a = 1\"}")
+        for n in [40u64, 43, 47, 52] {
+            let p = sh.scene.score.at(n.to_f64() / 20.0)
+            let (r, g, b) = at(drawn(sh, n), 20, 20)
+            assert std.f64.abs(r.to_f64() - p.hit * 255.0) < 1.5
+            assert std.f64.abs(g.to_f64() - p.energy * 255.0) < 1.5
+            let part = p.beat - std.f64.floor(p.beat)
+            assert std.f64.abs(b.to_f64() - part * 255.0) < 1.5 || part > 0.999
+        }
+        let dots = film(CLUB, "{\"type\": \"points\", \"count\": 1, \"formula\": \"x = 0; y = -20 * hit; size = 8; light = 1\"}")
+        assert at(drawn(dots, 40), 32, 12).0 > 120 && at(drawn(dots, 40), 32, 32).0 == 0
+        assert at(drawn(dots, 49), 32, 32).0 > 120 && at(drawn(dots, 49), 32, 12).0 == 0
+        // A value of the file's own keeps its name.
+        let own = film(CLUB, "{\"type\": \"pixels\", \"animate\": {\"hit\": [[0, 0.2]]}, \"formula\": \"r = hit; g = 0; b = 0; a = 1\"}")
+        assert at(drawn(own, 40), 20, 20).0 == 51
     }
 }

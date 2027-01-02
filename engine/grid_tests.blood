@@ -75,6 +75,22 @@ test "a form on a grid has a particle for every place" {
     }
 }
 
+test "cells stay anchored to the frame when the clip moves" {
+    let m = Marks.none()
+    m.want(8, .Squares)
+    let full = Canvas.new(64, 64)
+    full.cells(m, Clip { x0: 0, y0: 0, x1: 64, y1: 64 }, 0.5, .Left, 0, 7)
+    let clip = Clip { x0: 16, y0: 8, x1: 48, y1: 56 }
+    let moved = Canvas.new(64, 64)
+    moved.cells(m, clip, 0.5, .Left, 0, 7)
+    for y in clip.y0.to_u64()..clip.y1.to_u64() {
+        for x in clip.x0.to_u64()..clip.x1.to_u64() {
+            let i = (y * 64 + x) * 4
+            assert(full.px[i] == moved.px[i] && full.px[i + 1] == moved.px[i + 1] && full.px[i + 2] == moved.px[i + 2] && full.px[i + 3] == moved.px[i + 3])
+        }
+    }
+}
+
 test "wrong cells and tracks name their field" {
     provide { std.sys.Host } {
         assert wrong(with_layer("{\"type\": \"rect\", \"w\": 1, \"h\": 1, \"cells\": {\"look\": \"dot\"}}"))[0].starts_with("scenes[0].layers[0].cells.look: expected one of")

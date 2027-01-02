@@ -12,7 +12,8 @@ pub fn Made.none() -> Made { Made { field: Field.none(), done: [], kept: [], sta
 pub struct Stamp { w: u64, h: u64, px: Vec<u8> }
 
 /// What the formula of a "points" layer starts with, and what it can give back.
-pub const POINT_TIMED: [str; 4] = ["t", "p", "w", "h"]
+/// "beat" and "bar" count along the music, "hit" is 1 when a beat falls and dies away until the next, "energy" is how much of the band plays. All four are 0 without music.
+pub const POINT_TIMED: [str; 8] = ["t", "p", "w", "h", "beat", "bar", "hit", "energy"]
 pub const POINT_OWN: [str; 8] = ["i", "u", "r1", "r2", "r3", "r4", "row", "col"]
 pub const POINT_WANTED: [str; 7] = ["x", "y", "z", "size", "light", "tone", "turn"]
 
@@ -66,7 +67,7 @@ fn Points.settle(p: Points, w: f64, h: f64, field: Field) -> Vec<f32> needs { st
     if m == 0 { return [] }
     let blocks = (p.n + BLOCK - 1) / BLOCK
     let out: Vec<f32> = Vec.filled<f32>(blocks * BLOCK * m, 0.0)
-    let vals: Vec<f64> = [0.0, 0.0, w, h]
+    let vals: Vec<f64> = [0.0, 0.0, w, h, 0.0, 0.0, 0.0, 0.0]
     for _ in p.tracks { vals.push(0.0) }
     let part: u64 = 64
     std.tasks.par_for_chunks_mut(mut out, part * BLOCK * m) { c, mut some =>
@@ -82,7 +83,7 @@ fn Points.settle(p: Points, w: f64, h: f64, field: Field) -> Vec<f32> needs { st
 }
 
 /// The values the formula gets that change with the time.
-fn Points.moment(p: Points, l: Layer, t: f64, w: f64, h: f64) -> Vec<f64> { let v: Vec<f64> = [t, l.progress.at(t), w, h]; for q in p.tracks { v.push(q.at(t)) }; v }
+fn Points.moment(p: Points, l: Layer, t: f64, w: f64, h: f64, b: Pulse) -> Vec<f64> { let v: Vec<f64> = [t, l.progress.at(t), w, h, b.beat, b.bar, b.hit, b.energy]; for q in p.tracks { v.push(q.at(t)) }; v }
 
 /// Answer `name` of a block, copied to `out`; `other` where the formula does not say.
 @overflow(wrap)
@@ -192,7 +193,7 @@ fn Tier.disc(mut t: Tier, x: f32, y: f32, r: f32, edge: f32, c: simd<f32, 4>) {
         let d = t.px.items.slice_mut(at + x0 * 4, at + x1 * 4)
         for i in x0..x1 {
             let dx = i.to_f32() + 0.5f32 - x
-            let q = (out - std.f64.sqrt((dx * dx + dy * dy).to_f64()).to_f32()) * k
+            let q = (out - std.f32.sqrt(dx * dx + dy * dy)) * k
             if q <= 0.0f32 { continue }
             let g = if q > 1.0f32 { 1.0f32 } else { q }
             let v = std.simd.f32x4.load_slice(d, (i - x0) * 4) + c * std.simd.f32x4.splat(g)
@@ -363,9 +364,11 @@ fn Desk.dots(mut d: Desk, sh: Show, l: Layer, p: Points, made: Made, field: Fiel
     u.room(d.cv.w, d.cv.h)
     let f = p.sum
     let long = d.open
-    let s1 = if long > 0.0 { l.place(t + long, if d.nested { base } else { d.world(sh, t + long) }, 0.0, 0.0, 0.0, 0.0) } else { s }
-    f.start(mut u.a, p.moment(l, t, w, h).view_of(), false)
-    if long > 0.0 { f.start(mut u.b, p.moment(l, t + long, w, h).view_of(), false) }
+    let now = d.pulse(sh, t)
+    let then = if long > 0.0 { d.pulse(sh, t + long) } else { now }
+    let s1 = if long > 0.0 { l.put(t + long, if d.nested { base } else { d.world(sh, t + long) }, 0.0, 0.0, 0.0, 0.0, l.kick(then)) } else { s }
+    f.start(mut u.a, p.moment(l, t, w, h, now).view_of(), false)
+    if long > 0.0 { f.start(mut u.b, p.moment(l, t + long, w, h, then).view_of(), false) }
     let blocks = (p.n + BLOCK - 1) / BLOCK
     let grow = (s.length() * 0.5).to_f32()
     let wide = d.cv.w.to_f32()
@@ -504,8 +507,6 @@ fn Dust.stamp(mut u: Dust, p: Points, stamps: Vec<Stamp>, i: u64, x: f32, y: f32
         if y0 + 1 < t.y0 { t.y0 = y0 + 1 }
         if y1 + 1 > t.y1 { t.y1 = y1 + 1 }
         let s = g.px.view_of()
-        // Smaller than the smallest copy: what is left of it is grey.
-        let dim = if k > 1.0f32 { 1.0f32 } else { 1.0f32 }
         for j in y0..y1 {
             let dy = j.to_f32() + 0.5f32 - y
             let at = ((j + 1) * t.w + 1) * 4
@@ -523,7 +524,7 @@ fn Dust.stamp(mut u: Dust, p: Points, stamps: Vec<Stamp>, i: u64, x: f32, y: f32
                 let r0 = iy * g.w + ix
                 let v0 = s[r0].to_f32() * (1.0f32 - fx) + s[r0 + 1].to_f32() * fx
                 let v1 = s[r0 + g.w].to_f32() * (1.0f32 - fx) + s[r0 + g.w + 1].to_f32() * fx
-                let v = (v0 + (v1 - v0) * fy) * dim / 255.0f32
+                let v = (v0 + (v1 - v0) * fy) / 255.0f32
                 if v <= 0.0f32 { continue }
                 let o = (q - x0) * 4
                 let e = std.simd.f32x4.load_slice(d, o) + c * std.simd.f32x4.splat(v)

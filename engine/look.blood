@@ -59,7 +59,7 @@ pub fn sheet(sh: Show, at: Vec<u64>, cols: u64, wide: u64, jobs: u64) -> image.I
 }
 
 /// One text or shape as it stands at a moment: its box on the canvas.
-struct Seen { path: str, name: str, what: str, x: f64, y: f64, w: f64, h: f64, cap: f64, letters: u64, hides: bool, typed: bool, calm: bool, marks: Vec<Mark> }
+struct Seen { path: str, name: str, what: str, x: f64, y: f64, w: f64, h: f64, cap: f64, letters: u64, hides: bool, typed: bool, calm: bool, turn: f64, a: f64, marks: Vec<Mark> }
 
 /// The middle of a letter on the canvas, and whether it hangs below the line like a "g".
 @derive(Copy)
@@ -113,7 +113,7 @@ fn see(ls: Vec<Layer>, sh: Show, t: f64, frame: u64, lens: Lens, base: Space, al
         if !straight(m) || l.blend != .Normal || l.mask.len() > 0 || l.blur.at(t) > 0.5 { hides = false }
         let marks: Vec<Mark> = []
         for p in laid.puts { let cx = p.x + p.adv / 2.0; let cy = p.y - laid.cap / 2.0; marks.push(Mark { x: m.x(cx, cy), y: m.y(cx, cy), low: hangs(sh.fonts[p.font].glyphs[p.slot].ch) }) }
-        out.push(Seen { path: l.path.clone(), name: l.name.clone(), what, x: c.x0.to_f64(), y: c.y0.to_f64(), w: (c.x1 - c.x0).to_f64(), h: (c.y1 - c.y0).to_f64(), cap: laid.cap * m.size_at(w / 2.0, h / 2.0), letters: laid.letters, hides: hides && l.opacity.at(t) > 0.95 && l.enter.kind != .Wipe, typed: l.enter.kind == .Type, marks: move marks,
+        out.push(Seen { path: l.path.clone(), name: l.name.clone(), what, x: c.x0.to_f64(), y: c.y0.to_f64(), w: (c.x1 - c.x0).to_f64(), h: (c.y1 - c.y0).to_f64(), cap: laid.cap * m.size_at(w / 2.0, h / 2.0), letters: laid.letters, hides: hides && l.opacity.at(t) > 0.95 && l.enter.kind != .Wipe, typed: l.enter.kind == .Type, turn: l.rotate.at(t), a: l.opacity.at(t), marks: move marks,
             calm: (l.enter.kind == .None || t > l.start + l.enter.secs + (laid.units(l.enter.by).to_f64() - 1.0) * l.enter.gap) && (l.exit.kind == .None || t < l.end - l.exit.secs - (laid.units(l.exit.by).to_f64() - 1.0) * l.exit.gap) })
     }
 }
@@ -161,7 +161,7 @@ pub fn advice(sh: Show) -> Vec<str> {
                 let who = "${s.path} ${s.what}"
                 // Only what stands still is judged: things may well come from outside.
                 let was = before.find_index { b => b.path == s.path }
-                let moving = !s.calm || t < p.turn_secs || (match was { .Some(k) => std.f64.abs(before[k].x - s.x) + std.f64.abs(before[k].y - s.y) + std.f64.abs(before[k].w - s.w) > 3.0, .None => true })
+                let moving = !s.calm || t < p.turn_secs || (match was { .Some(k) => std.f64.abs(before[k].x - s.x) + std.f64.abs(before[k].y - s.y) + std.f64.abs(before[k].w - s.w) + std.f64.abs(before[k].h - s.h) > 0.05 || std.f64.abs(before[k].turn - s.turn) > 0.01 || std.f64.abs(before[k].a - s.a) > 0.001, .None => true })
                 if !moving && (s.x < 0.0 || s.y < 0.0 || s.x + s.w > w || s.y + s.h > h) && !said.contains("out $who") {
                     said.push("out $who")
                     out.push("$who goes outside the frame at ${fixed(p.at + t, 1)}s: x ${short(s.x)} to ${short(s.x + s.w)}, y ${short(s.y)} to ${short(s.y + s.h)} in ${short(w)} x ${short(h)}")

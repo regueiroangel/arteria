@@ -1,6 +1,22 @@
 namespace arteria
 
-pub struct Job { from: u64, to: u64, jobs: u64, crf: u64, preset: str, out: str, draw_only: bool, gpu: bool }
+pub const FORMATS: [str; 3] = ["mp4", "webm", "png"]
+
+pub struct Job { from: u64, to: u64, jobs: u64, crf: u64, preset: str, out: str, draw_only: bool, gpu: bool, format: str = "mp4" }
+
+/// What is wrong with a format and the options given with it, or nothing.
+pub fn format_problem(fmt: str, gpu: bool) -> str {
+    if !named(FORMATS, fmt) { return "unknown format \"$fmt\".${guess(fmt, FORMATS)} Formats: mp4, webm or png" }
+    if gpu && fmt != "mp4" { return "--gpu applies to mp4 H.264 only; leave it out with --format $fmt" }
+    ""
+}
+
+/// Where a png sequence writes its numbered frames.
+pub fn png_pattern(out: str) -> str {
+    if out.contains("%") { return out.clone() }
+    if out.ends_with(".png") { return "${cut(out, 0, out.len() - 4)}_%05d.png" }
+    "${out}_%05d.png"
+}
 
 /// How long each frame took to draw, in milliseconds, in order.
 pub struct Times { ms: Vec<f64> }
@@ -48,9 +64,13 @@ fn drop_all(j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, done: std
     for want in j.from..j.to { let Done { px, ms, .. } = await(want, mut held, done)?; times.ms.push(ms); let _ = free.send(move px) }
 }
 
-/// ffmpeg's arguments: raw frames on standard input, sounds mixed, H.264 and AAC out.
+/// ffmpeg's arguments: raw frames on standard input, sounds mixed, MP4 (H.264 and AAC), WebM (VP9 and Opus) or PNG frames out.
 pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
     let a: Vec<str> = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "${s.w}x${s.h}", "-framerate", "${s.fps}", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "-"]
+    if j.format == "png" {
+        for x in ["-c:v", "png", "-pix_fmt", "rgb24", "-frames:v", "${j.to - j.from}", png_pattern(j.out)] { a.push(x.clone()) }
+        return a
+    }
     for x in s.sounds { a.push("-i"); a.push(x.file.clone()) }
     let begin = j.from.to_f64() / s.fps.to_f64()
     let long = (j.to - j.from).to_f64() / s.fps.to_f64()
@@ -65,9 +85,23 @@ pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
             if x.fade_out > 0.0 { f.push(",afade=t=out:st=${fixed(std.f64.max(0.0, x.secs - x.fade_out), 4)}:d=${fixed(x.fade_out, 4)}") }
             f.push(",adelay=${std.f64.floor(x.at * 1000.0 + 0.5).to_u64()}:all=1[s$i];")
         }
-        for i in 0..s.sounds.len() { f.push("[s$i]") }
-        f.push("amix=inputs=${s.sounds.len()}:normalize=0:duration=longest,alimiter=limit=0.89:level=0:latency=1,apad,atrim=start=${fixed(begin, 6)}:duration=${fixed(long, 6)},asetpts=PTS-STARTPTS[mix]")
-        for x in ["-filter_complex", f, "-map", "0:v", "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"] { a.push(x.clone()) }
+        // Whoever talks goes first: what is not marked "duck" makes room while it lasts.
+        let talk: Vec<u64> = []
+        let rest: Vec<u64> = []
+        for i in 0..s.sounds.len() { if s.sounds[i].duck { talk.push(i) } else { rest.push(i) } }
+        if talk.len() > 0 && rest.len() > 0 {
+            for i in rest { f.push("[s$i]") }
+            f.push("amix=inputs=${rest.len()}:normalize=0:duration=longest,apad[bed];")
+            for i in talk { f.push("[s$i]") }
+            f.push("amix=inputs=${talk.len()}:normalize=0:duration=longest,apad,asplit[voice][key];[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=30:release=400:detection=rms:mix=0.74[low];[low][voice]")
+        } else { for i in 0..s.sounds.len() { f.push("[s$i]") } }
+        f.push("amix=inputs=${if talk.len() > 0 && rest.len() > 0 { 2 } else { s.sounds.len() }}:normalize=0:duration=longest,alimiter=limit=0.89:level=0:latency=1,apad,atrim=start=${fixed(begin, 6)}:duration=${fixed(long, 6)},asetpts=PTS-STARTPTS[mix]")
+        let sound = if j.format == "webm" { "libopus" } else { "aac" }
+        for x in ["-filter_complex", f, "-map", "0:v", "-map", "[mix]", "-c:a", sound, "-b:a", "192k"] { a.push(x.clone()) }
+    }
+    if j.format == "webm" {
+        for x in ["-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-row-mt", "1", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-frames:v", "${j.to - j.from}", j.out.clone()] { a.push(x.clone()) }
+        return a
     }
     // NVENC's scale of quality looks like x264's six steps further on.
     let how: Vec<str> = if j.gpu { ["h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-b:v", "0", "-cq", "${j.crf + 6}", "-spatial-aq", "1", "-rc-lookahead", "32", "-bf", "3"] } else { ["libx264", "-preset", j.preset.clone(), "-tune", "animation", "-crf", "${j.crf}"] }
@@ -79,6 +113,12 @@ pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
 
 /// Draws every frame of the job on `j.jobs` threads and sends them to ffmpeg.
 pub fn render(sh: Show, j: Job, mut times: Times) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Broken } {
+    let problem = format_problem(j.format, j.gpu)
+    if problem.len() > 0 { fail Broken { why: problem } }
+    if j.format == "png" && !j.draw_only {
+        let dir = folder(png_pattern(j.out))
+        if dir.len() > 0 { try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail Broken { why: "cannot make the folder $dir for the png frames" } } }
+    }
     let free = std.sync.Channel.new<Vec<u8>>(0)
     let done = std.sync.Channel.new<Done>(0)
     let size = sh.scene.w * sh.scene.h * 3 / 2
@@ -100,6 +140,8 @@ pub fn render(sh: Show, j: Job, mut times: Times) needs { std.sys.Fs, std.sys.Pr
 
 /// Runs ffmpeg over the frames. Gives back what went wrong, or nothing.
 fn encode(s: Scene, j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) -> str needs { std.sys.Process } {
+    let problem = format_problem(j.format, j.gpu)
+    if problem.len() > 0 { return problem }
     let c = std.sys.command("ffmpeg")
     c.args = encoder_args(s, j)
     let p = try { std.sys.spawn_stdin(c)? } catch { _ => return "cannot run ffmpeg: is it installed and on PATH?" }

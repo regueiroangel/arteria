@@ -122,3 +122,10 @@ test "advice leaves alone what says check false" {
         assert advice(off).len() == 0
     }
 }
+
+test "a cursor with no text spans does not crash" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = shot("[{\"duration\": 1, \"layers\": [{\"type\": \"text\", \"text\": [], \"cursor\": true}]}]", 0)
+        assert c.w == 64 && c.h == 64
+    }
+}

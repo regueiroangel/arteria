@@ -1,0 +1,347 @@
+namespace arteria
+
+// Tests for briefs: reading, checking, counting figures, writing tidy JSON and dispatching to every built-in style.
+
+fn brief_ok(text: str) -> Brief { try { read_brief(text)? } catch { _ => { assert false } } }
+fn brief_errors(text: str) -> Vec<str> { try { let _ = read_brief(text)?; [] } catch { Wrong { list } => list } }
+fn letters(n: u64) -> str { let s = ""; for _ in 0..n { s.push("a") }; s }
+fn scene_of(b: Brief) -> (Scene, str) needs { std.sys.Fs } {
+    let text = try { b.scene()? } catch { _ => { assert false } }
+    let scene = try { read_scene(text.clone(), "", false)? } catch { _ => { assert false } }
+    (scene, text)
+}
+fn scene_error(b: Brief) -> str { try { let _ = b.scene()?; "" } catch { Broken { why } => why } }
+
+fn full_brief(style: str, aspect: str) -> Brief {
+    let b = Brief.new()
+    b.style = style.clone()
+    b.aspect = aspect.clone()
+    b.name = "Tidepool"
+    b.line = "Backups that explain themselves, restore in seconds and never lose a byte"
+    b.link = "tidepool.dev/start"
+    b.color = "#2b4bff"
+    b.points.push(point_from("bolt: Restores in seconds, not hours"))
+    b.points.push(point_from("shield: Encrypted on your laptop and in the cloud"))
+    b.points.push(point_from("chart: See every backup with one clear chart"))
+    b.points.push(point_from("code: Works with every tool your team uses"))
+    b.figures.push(Figure { value: "4.2x", label: "faster restores" })
+    b.figures.push(Figure { value: "1,250", label: "teams onboard" })
+    b.figures.push(Figure { value: "99.99%", label: "measured uptime" })
+    b
+}
+
+test "read_brief reads valid json and normalises text" {
+    let b = brief_ok("{\"style\": \" signal \", \"name\": \"Tidepool\", \"line\": \"a\\r\\nb\\tc\", \"color\": \" #2b4bff \", \"aspect\": \" 9:16 \", \"points\": [\"bolt: Fast\", {\"text\": \"Safe\", \"icon\": \"lock\"}], \"figures\": [\"4.2x=smaller\", {\"value\": \"1,250\", \"label\": \"teams\"}, {\"value\": 42, \"label\": \"answers\"}], \"link\": \"tidepool.dev\"}")
+    assert b.style == "signal"
+    assert b.name == "Tidepool"
+    assert b.line == "a b c"
+    assert b.color == "#2b4bff"
+    assert b.aspect == "9:16"
+    assert b.points.len() == 2
+    assert b.points[0].icon == "bolt" && b.points[0].text == "Fast"
+    assert b.points[1].icon == "lock" && b.points[1].text == "Safe"
+    assert b.figures.len() == 3
+    assert b.figures[0].value == "4.2x" && b.figures[0].label == "smaller"
+    assert b.figures[1].value == "1,250" && b.figures[1].label == "teams"
+    assert b.figures[2].value == "42" && b.figures[2].label == "answers"
+    assert tidied("a\r\nb\tc  d") == "a b c d"
+    assert tidied("\r\n  one\r\n two \t") == "one two"
+}
+
+test "read_brief reports every bad field and type" {
+    let e = brief_errors("{\"stile\": \"liquid\", \"name\": 5, \"points\": \"nope\", \"figures\": [\"nope\", {\"value\": \"1\", \"label\": 3, \"extra\": 1}], \"aspect\": 9}")
+    assert e.len() >= 6
+    let all = std.text.join(e, " | ")
+    assert all.contains("stile: unknown field") && all.contains("Did you mean \"style\"?")
+    assert all.contains("name: expected a text")
+    assert all.contains("points: expected a list")
+    assert all.contains("figures[0]: expected \"4.2x=smaller\"")
+    assert all.contains("figures[1].label: expected a text")
+    assert all.contains("figures[1].extra: unknown field")
+    assert all.contains("aspect: expected a text")
+    assert all.contains("points[0]: expected a sentence") || all.contains("points: expected a list")
+    let bad = brief_errors("{\"name\": ") 
+    assert bad.len() == 1 && bad[0].starts_with("not valid JSON")
+    let arr = brief_errors("[1, 2]")
+    assert arr.len() == 1 && arr[0].contains("expected an object like")
+    let pt = brief_errors("{\"name\": \"A\", \"points\": [7]}")
+    assert pt.len() == 1 && pt[0].contains("points[0]: expected a sentence")
+}
+
+test "point_from and figure_from read short forms" {
+    let p = point_from(" bolt:   Restores   in seconds ")
+    assert p.icon == "bolt" && p.text == "Restores in seconds"
+    let n = point_from("todo: keep this")
+    assert n.icon == "" && n.text == "todo: keep this"
+    assert point_from("Fast restore").text == "Fast restore"
+    let f = figure_from(" 4.2x = smaller ")
+    if f is .Some(q) { assert q.value == "4.2x" && q.label == "smaller" } else { assert false }
+    assert figure_from("no equals").is_none()
+    if figure_from("1,250=teams") is .Some(q) { assert q.value == "1,250" && q.label == "teams" } else { assert false }
+}
+
+test "settle fills defaults and reports limits and bad values" {
+    let b = Brief.new()
+    b.name = "Tidepool"
+    assert b.settle().len() == 0
+    assert b.style == "liquid" && b.aspect == "16:9"
+    assert b.size() == (1920, 1080)
+    b.aspect = "9:16"
+    assert b.size() == (1080, 1920)
+    b.aspect = "1:1"
+    assert b.size() == (1080, 1080)
+
+    let missing = Brief.new()
+    let e = missing.settle()
+    assert e.len() == 1 && e[0].contains("name: missing")
+    let bad = Brief.new()
+    bad.name = "Tidepool"
+    bad.style = "signl"
+    bad.aspect = "16x9"
+    bad.color = "blue"
+    let e = bad.settle()
+    let all = std.text.join(e, " | ")
+    assert all.contains("style: expected one of") && all.contains("Did you mean \"signal\"?")
+    assert all.contains("aspect: expected one of")
+    assert all.contains("color: expected a colour")
+
+    let long = Brief.new()
+    long.name = letters(MOST_NAME + 1)
+    long.line = letters(MOST_LINE + 1)
+    long.link = letters(MOST_LINK + 1)
+    long.points.push(Point { text: letters(MOST_POINT + 1), icon: "" })
+    for _ in 0..3 { long.points.push(Point { text: "ok", icon: "" }) }
+    long.figures.push(Figure { value: letters(MOST_VALUE + 1), label: letters(MOST_LABEL + 1) })
+    for _ in 0..2 { long.figures.push(Figure { value: "1", label: "ok" }) }
+    let e = long.settle()
+    let all = std.text.join(e, " | ")
+    assert all.contains("name:") && all.contains("line:") && all.contains("link:")
+    assert all.contains("points[0].text:") && all.contains("figures[0].value:") && all.contains("figures[0].label:")
+
+    let too_many = Brief.new()
+    too_many.name = "Tidepool"
+    for _ in 0..5 { too_many.points.push(Point { text: "ok", icon: "" }) }
+    for _ in 0..4 { too_many.figures.push(Figure { value: "1", label: "ok" }) }
+    let all = std.text.join(too_many.settle(), " | ")
+    assert all.contains("points: there are 5") && all.contains("figures: there are 4")
+    let bad_icon = Brief.new()
+    bad_icon.name = "Tidepool"
+    bad_icon.points.push(Point { text: "ok", icon: "sparkle" })
+    let e = bad_icon.settle()
+    assert e.len() == 1 && e[0].contains("points[0].icon: expected one of")
+}
+
+test "settle infers icons in English and Spanish and keeps them unique" {
+    let b = Brief.new()
+    b.name = "Tidepool"
+    b.points.push(point_from("Fast backups"))
+    b.points.push(point_from("Protege tu cuenta"))
+    b.points.push(point_from("Fast again"))
+    b.points.push(point_from("veloz restore"))
+    assert b.settle().len() == 0
+    assert b.points[0].icon == "bolt"
+    assert b.points[1].icon == "shield"
+    assert b.points[2].icon == "spark"
+    assert b.points[3].icon != "bolt" && b.points[3].icon != "spark" && b.points[3].icon != "shield"
+    let explicit = Brief.new()
+    explicit.name = "Tidepool"
+    explicit.points.push(point_from("lock: Private by default"))
+    assert explicit.settle().len() == 0 && explicit.points[0].icon == "lock"
+}
+
+test "Figure.count reads decimals, commas, suffixes and refuses what cannot count" {
+    let a = Figure { value: "4.2x", label: "" }.count()
+    assert a.counts && a.n == 4.2 && a.decimals == 1 && a.before == "" && a.after == "x" && !a.comma
+    let b = Figure { value: "1,250", label: "" }.count()
+    assert b.counts && b.n == 1250.0 && b.decimals == 0 && b.comma && b.after == ""
+    let c = Figure { value: "$1,234.50/mo", label: "" }.count()
+    assert c.counts && c.n == 1234.5 && c.decimals == 2 && c.comma && c.before == "$" && c.after == "/mo"
+    let d = Figure { value: "0.5", label: "" }.count()
+    assert d.counts && d.n == 0.5 && d.decimals == 1
+    let e = Figure { value: "1,000,000", label: "" }.count()
+    assert e.counts && e.n == 1000000.0 && e.comma
+    for s in ["-5x", "24/7", "0", "1.2345", "1,25", "12,345,67", "01", "abc", "{value}", "1.2.3", "3-5"] {
+        assert !Figure { value: s.clone(), label: "" }.count().counts
+    }
+    assert Figure { value: "42", label: "" }.shown() == 2.0
+    assert Figure { value: "1,250", label: "" }.shown() == 5.0
+    assert Figure { value: "99.99%", label: "" }.shown() == 6.0
+}
+
+test "tidy keeps empty containers compact and nested json valid" {
+    let empty_obj = try { std.json.Value.parse("{}")? } catch { _ => { assert false } }
+    let empty_arr = try { std.json.Value.parse("[]")? } catch { _ => { assert false } }
+    assert tidy(empty_obj.clone(), 0) == "{}"
+    assert tidy(empty_obj.clone(), 3) == "{}"
+    assert tidy(empty_arr.clone(), 0) == "[]"
+    let doc = try { std.json.Value.parse("{\"a\": {}, \"b\": [], \"c\": {\"d\": [1, 2, {\"e\": {}}], \"long_key_that_should_open_the_object\": \"some long text here to force formatting\"}}")? } catch { _ => { assert false } }
+    let text = tidy(doc, 0)
+    let back = try { std.json.Value.parse(text)? } catch { _ => { assert false } }
+    assert back.is_object()
+    let again = tidy(back, 0)
+    assert again == text
+    assert text.contains("\"a\": {}")
+    assert text.contains("\"b\": []")
+    let scalar = try { std.json.Value.parse("\"plain\"")? } catch { _ => { assert false } }
+    assert tidy(scalar, 0) == "\"plain\""
+}
+
+test "Brief.scene refuses missing and unknown styles" {
+    let b = Brief.new()
+    b.name = "Tidepool"
+    let why = scene_error(b)
+    assert why.contains("no style chosen") && why.contains("\"liquid\"") && why.contains("\"signal\"") && why.contains("\"editorial\"")
+    let b = Brief.new()
+    b.name = "Tidepool"
+    b.style = "bogus"
+    let why = scene_error(b)
+    assert why.contains("unknown style \"bogus\"") && why.contains("Styles:") && why.contains("\"editorial\"")
+}
+
+test "every style builds minimal briefs in all three aspects" {
+    provide { std.sys.Host } {
+        for style in STYLES {
+            for aspect in ASPECTS {
+                let b = Brief.new()
+                b.style = style.clone()
+                b.aspect = aspect.clone()
+                b.name = "Tidepool"
+                assert b.settle().len() == 0
+                let (scene, text) = scene_of(b)
+                let (w, h) = b.size()
+                assert scene.w == w && scene.h == h
+                assert scene.parts.len() >= 2
+                assert scene.secs > 0.0 && scene.frames > 0
+                assert scene.score.on
+                assert text.contains("Made with: arteria new --style $style.")
+                for p in scene.parts { assert p.secs > 0.0 }
+            }
+        }
+    }
+}
+
+test "every style builds full briefs in all three aspects" {
+    provide { std.sys.Host } {
+        for style in STYLES {
+            for aspect in ASPECTS {
+                let b = full_brief(style, aspect)
+                assert b.settle().len() == 0
+                let (scene, text) = scene_of(b)
+                let (w, h) = b.size()
+                assert scene.w == w && scene.h == h
+                assert scene.secs > 1.0 && scene.frames > 60
+                assert scene.score.on
+                assert scene.parts.len() >= 4
+                assert text.contains("Made with: arteria new --style $style.")
+                // Deterministic output: the same brief always gives the same file.
+                let again = try { b.scene()? } catch { _ => { assert false } }
+                assert text == again
+            }
+        }
+    }
+}
+
+test "every style survives extreme colours in all aspects" {
+    provide { std.sys.Host } {
+        for style in STYLES {
+            for color in ["#000000", "#ffffff", "#ffe066"] {
+                for aspect in ASPECTS {
+                    let b = full_brief(style, aspect)
+                    b.color = color.clone()
+                    assert b.settle().len() == 0
+                    let (scene, text) = scene_of(b)
+                    assert scene.secs > 1.0 && scene.score.on
+                    assert text.contains("Made with: arteria new --style $style.")
+                }
+            }
+        }
+    }
+}
+
+test "style dispatch notes match the chosen style" {
+    provide { std.sys.Host } {
+        for style in STYLES {
+            let b = Brief.new()
+            b.style = style.clone()
+            b.name = "Tidepool"
+            assert b.settle().len() == 0
+            let (_, text) = scene_of(b)
+            assert text.contains("\"Made with: arteria new --style $style.")
+            assert !text.contains("Made with: arteria new --style liquid.") || style == "liquid"
+        }
+    }
+}
+
+test "kinetic style builds launch scenes in all aspects with shadows and beat pulse" {
+    provide { std.sys.Host } {
+        for aspect in ASPECTS {
+            let b = full_brief("kinetic", aspect)
+            assert b.settle().len() == 0
+            let (scene, text) = scene_of(b)
+            let (w, h) = b.size()
+            assert scene.w == w && scene.h == h
+            assert scene.parts.len() >= 6
+            assert scene.score.on
+            assert text.contains("Made with: arteria new --style kinetic.")
+            assert text.contains("\"shadow\"") && text.contains("\"onBeat\"")
+            assert text.contains("\"type\": \"conic\"") && text.contains("\"letters\"")
+            assert text.contains("\"music\": \"epic\"") && text.contains("\"motif\":")
+            for color in ["#000000", "#ffffff", "#ffe066"] {
+                let e = full_brief("kinetic", aspect)
+                e.color = color.clone()
+                assert e.settle().len() == 0
+                let (colored, _) = scene_of(e)
+                assert colored.secs > 1.0 && colored.score.on
+            }
+            let small = Brief.new()
+            small.style = "kinetic"
+            small.aspect = aspect.clone()
+            small.name = "Tidepool"
+            assert small.settle().len() == 0
+            let (minimal, minimal_text) = scene_of(small)
+            assert minimal.parts.len() == 2
+            assert minimal_text.contains("Made with: arteria new --style kinetic.")
+        }
+    }
+}
+
+fn joined_args(args: Vec<str>) -> str {
+    let q = ""
+    for x in args { q.push(x); q.push(" ") }
+    q
+}
+
+test "encoder_args writes mp4, webm and png profiles" {
+    provide { std.sys.Host } {
+        let raw = "{\"sound\": \"club\", \"scenes\": [{\"duration\": 1, \"layers\": [{\"type\": \"rect\", \"w\": 1, \"h\": 1}]}]}"
+        let s = try { read_scene(raw, "", false)? } catch { _ => { assert false } }
+        s.sounds.push(Sound { file: "score.wav", path: "sound", at: 0.0, skip: 0.0, secs: 0.0, volume: 1.0, fade_in: 0.0, fade_out: 0.0, mono: false, duck: false })
+        let job = Job { from: 0, to: 10, jobs: 1, crf: 20, preset: "medium", out: "o.mp4", draw_only: false, gpu: false }
+        let mp4 = joined_args(encoder_args(s, job))
+        assert mp4.contains("libx264") && mp4.contains("-tune animation")
+        assert mp4.contains("-c:a aac") && mp4.contains("-b:a 192k")
+        assert mp4.contains("-movflags +faststart") && mp4.contains("yuv420p")
+        assert !mp4.contains("libvpx-vp9") && !mp4.contains("libopus")
+        let nvenc = joined_args(encoder_args(s, Job { from: 0, to: 10, jobs: 1, crf: 20, preset: "medium", out: "o.mp4", draw_only: false, gpu: true }))
+        assert nvenc.contains("h264_nvenc") && nvenc.contains("-cq 26") && !nvenc.contains("libx264")
+        let webm = joined_args(encoder_args(s, Job { from: 0, to: 10, jobs: 1, crf: 20, preset: "medium", out: "o.webm", draw_only: false, gpu: false, format: "webm" }))
+        assert webm.contains("libvpx-vp9") && webm.contains("-crf 24") && webm.contains("-b:v 0")
+        assert webm.contains("-row-mt 1") && webm.contains("-pix_fmt yuv420p")
+        assert webm.contains("-c:a libopus") && webm.contains("-b:a 192k")
+        assert !webm.contains("libx264") && !webm.contains("h264_nvenc") && !webm.contains("-c:a aac") && !webm.contains("+faststart")
+        let png = joined_args(encoder_args(s, Job { from: 0, to: 10, jobs: 1, crf: 20, preset: "medium", out: "frames/shot.png", draw_only: false, gpu: false, format: "png" }))
+        assert png.contains("-c:v png") && png.contains("frames/shot_%05d.png") && png.contains("-frames:v 10")
+        assert !png.contains("-filter_complex") && !png.contains("-map") && !png.contains("libopus") && !png.contains("aac")
+        assert png_pattern("out") == "out_%05d.png"
+        assert png_pattern("out.png") == "out_%05d.png"
+        assert png_pattern("frames/my_%03d.png") == "frames/my_%03d.png"
+        assert format_problem("mp4", false) == ""
+        assert format_problem("mp4", true) == ""
+        assert format_problem("webm", false) == ""
+        assert format_problem("png", false) == ""
+        assert format_problem("webm", true).contains("--gpu") && format_problem("webm", true).contains("H.264")
+        assert format_problem("png", true).contains("--gpu")
+        let bad = format_problem("avi", false)
+        assert bad.contains("unknown format") && bad.contains("mp4") && bad.contains("webm") && bad.contains("png")
+    }
+}

@@ -1,0 +1,516 @@
+namespace arteria
+
+// A small band that reads the scenes: every cut is a downbeat, every scene says how much of the band plays, and the last one is where the piece comes home.
+
+pub const MOODS: [str; 5] = ["none", "warm", "epic", "club", "ambient"]
+
+/// A moment the music must respect: a cut, or a change of "energy" inside a scene. `e` says how much plays from there on.
+@derive(Copy)
+pub struct Turning { at: f64, e: f64 }
+
+/// What a scene file asks to hear.
+pub struct Score { on: bool, mood: u64, tempo: f64, tonic: f64, minor: bool, music: f64, effects: f64, volume: f64, follow: bool, cues: Vec<Cue>, marks: Vec<Turning>, motif: Vec<f64>, drums: f64, bass: f64, mix_music: f64, lead: f64, fx: f64, reverb: f64, total: f64 }
+pub fn Score.none() -> Score { Score { on: false, mood: 0, tempo: 0.0, tonic: 48.0, minor: false, music: 1.0, effects: 1.0, volume: 1.0, follow: false, cues: [], marks: [], motif: [], drums: 1.0, bass: 1.0, mix_music: 1.0, lead: 1.0, fx: 1.0, reverb: 1.0, total: 0.0 } }
+
+/// A moment in the piece for visuals and formulas: the beat and bar position, how hard the beat just hit, and how much plays.
+@derive(Copy)
+pub struct Pulse { pub beat: f64, pub bar: f64, pub hit: f64, pub energy: f64 }
+
+/// A sixteenth. `k` counts them in the bar, `bar` counts bars, `cut` says a mark falls here, `left` is how many seconds of this part are left.
+@derive(Copy)
+struct BeatStep { t: f64, len: f64, k: u64, bar: u64, cut: bool, e: f64, left: f64, turn: bool }
+
+/// The whole piece in sixteenths, up to `fin`, where the last chord falls.
+pub struct Beat { steps: Vec<BeatStep>, tempo: f64, fin: f64, total: f64 }
+
+/// The slowest and fastest a mood is played, and where it feels best.
+fn pace(mood: u64) -> (f64, f64, f64) { if mood == 1 { (84.0, 112.0, 96.0) } else if mood == 2 { (70.0, 92.0, 80.0) } else if mood == 4 { (60.0, 82.0, 72.0) } else { (116.0, 132.0, 124.0) } }
+
+/// How many beats a stretch gets, in halves when it is short.
+fn beats_in(secs: f64, beat: f64) -> f64 { let n = secs / beat; if n < 1.75 { std.f64.max(0.5, std.f64.floor(n * 2.0 + 0.5) / 2.0) } else { std.f64.floor(n + 0.5) } }
+
+/// Where the last chord falls: at the start of the last scene, or two bars before the end when that scene is long.
+fn home_at(marks: Vec<Turning>, total: f64, bar: f64) -> f64 {
+    let last = if marks.len() > 0 { marks[marks.len() - 1].at } else { 0.0 }
+    if last > 0.0 && total - last <= 6.5 { return last }
+    let tail = std.f64.min(total * 0.35, std.f64.max(2.6, bar * 1.25))
+    std.f64.max(last, last + std.f64.max(1.0, std.f64.floor((total - tail - last) / (bar / 4.0))) * (bar / 4.0))
+}
+
+/// The tempo at which the cuts fall best on beats. Between two cuts it then bends a little, so that every cut is on one exactly.
+pub fn Score.tempo_for(s: Score, total: f64) -> f64 {
+    if s.tempo > 0.0 { return s.tempo }
+    let (lo, hi, best) = pace(s.mood)
+    let who = best
+    let least = 1.0e9
+    let q = lo
+    while q <= hi {
+        let beat = 60.0 / q
+        let cost = std.f64.abs(q - best) * 0.0016
+        let fin = home_at(s.marks, total, beat * 4.0)
+        for i in 0..s.marks.len() {
+            let a = s.marks[i].at
+            let b = if i + 1 < s.marks.len() { std.f64.min(fin, s.marks[i + 1].at) } else { fin }
+            if b - a < 0.05 { continue }
+            let n = beats_in(b - a, beat)
+            // An odd number of beats limps a little.
+            cost += std.f64.abs((b - a) - n * beat) / (b - a) + (if n > 2.0 && std.f64.floor(n / 2.0) * 2.0 != n { 0.02 } else { 0.0 })
+        }
+        if cost < least - 0.000001 { least = cost; who = q }
+        q += 0.5
+    }
+    who
+}
+
+pub fn Score.beat(s: Score, total: f64) -> Beat {
+    let tempo = s.tempo_for(total)
+    let beat = 60.0 / tempo
+    let fin = home_at(s.marks, total, beat * 4.0)
+    let out = Beat { steps: [], tempo, fin, total }
+    let bar: u64 = 0
+    let k: u64 = 0
+    for i in 0..s.marks.len() {
+        let a = s.marks[i].at
+        let b = if i + 1 < s.marks.len() { std.f64.min(fin, s.marks[i + 1].at) } else { fin }
+        if b - a < 0.05 { continue }
+        let n = (beats_in(b - a, beat) * 4.0 + 0.5).to_u64()
+        let len = (b - a) / n.to_f64()
+        if n >= 8 && k % 16 != 0 { k = 0; bar += 1 }
+        for j in 0..n {
+            if k == 16 { k = 0; bar += 1 }
+            let t = a + j.to_f64() * len
+            out.steps.push(BeatStep { t, len, k, bar, cut: j == 0, e: s.marks[i].e, left: b - t, turn: fin - t < beat * 4.0 + 0.01 })
+            k += 1
+        }
+    }
+    out
+}
+
+/// A chord as seen from the note the piece stands on: where its bass is and four notes above.
+@derive(Copy)
+struct Chord { root: f64, n: [f64; 4] }
+
+/// Four chords for each mood, in minor and in major. The last one always wants to go home.
+fn chords(mood: u64, minor: bool) -> [Chord; 4] {
+    if mood == 1 {
+        if minor { return [Chord { root: 0.0, n: [-5.0, 0.0, 3.0, 7.0] }, Chord { root: -4.0, n: [-5.0, 0.0, 3.0, 8.0] }, Chord { root: 3.0, n: [-5.0, -2.0, 3.0, 7.0] }, Chord { root: -2.0, n: [-7.0, -2.0, 2.0, 5.0] }] }
+        return [Chord { root: 0.0, n: [-5.0, 2.0, 4.0, 7.0] }, Chord { root: -3.0, n: [-3.0, 0.0, 4.0, 7.0] }, Chord { root: -7.0, n: [-3.0, 0.0, 4.0, 7.0] }, Chord { root: -5.0, n: [-5.0, 0.0, 2.0, 7.0] }]
+    }
+    if mood == 2 {
+        if minor { return [Chord { root: 0.0, n: [-5.0, 0.0, 3.0, 7.0] }, Chord { root: -4.0, n: [-4.0, 0.0, 3.0, 8.0] }, Chord { root: 3.0, n: [-5.0, -2.0, 3.0, 7.0] }, Chord { root: -2.0, n: [-7.0, -2.0, 2.0, 5.0] }] }
+        return [Chord { root: 0.0, n: [-5.0, 0.0, 4.0, 7.0] }, Chord { root: -3.0, n: [-3.0, 0.0, 4.0, 9.0] }, Chord { root: -7.0, n: [-3.0, 0.0, 5.0, 9.0] }, Chord { root: -5.0, n: [-5.0, -1.0, 2.0, 7.0] }]
+    }
+    if mood == 4 {
+        if minor { return [Chord { root: 0.0, n: [-5.0, 0.0, 2.0, 7.0] }, Chord { root: -4.0, n: [-4.0, 0.0, 3.0, 8.0] }, Chord { root: 3.0, n: [-5.0, -2.0, 3.0, 7.0] }, Chord { root: -2.0, n: [-7.0, -2.0, 2.0, 5.0] }] }
+        return [Chord { root: 0.0, n: [-5.0, 2.0, 4.0, 7.0] }, Chord { root: -3.0, n: [-3.0, 0.0, 4.0, 7.0] }, Chord { root: -7.0, n: [-7.0, -3.0, 0.0, 4.0] }, Chord { root: -5.0, n: [-5.0, -1.0, 2.0, 7.0] }]
+    }
+    if minor { return [Chord { root: 0.0, n: [-2.0, 0.0, 3.0, 7.0] }, Chord { root: -4.0, n: [-4.0, 0.0, 3.0, 7.0] }, Chord { root: 3.0, n: [-2.0, 2.0, 3.0, 7.0] }, Chord { root: -2.0, n: [-2.0, 2.0, 5.0, 10.0] }] }
+    [Chord { root: 0.0, n: [-5.0, 2.0, 4.0, 7.0] }, Chord { root: -3.0, n: [-3.0, 0.0, 4.0, 7.0] }, Chord { root: -7.0, n: [-7.0, -3.0, 0.0, 4.0] }, Chord { root: -5.0, n: [-5.0, -1.0, 2.0, 7.0] }]
+}
+
+/// 0 below `a`, 1 above `b`, soft between: how much of an instrument plays at this energy.
+fn enter_at(e: f64, a: f64, b: f64) -> f64 { let u = std.f64.max(0.0, std.f64.min(1.0, (e - a) / (b - a))); u * u * (3.0 - 2.0 * u) }
+/// A bass note where speakers and ears still follow it.
+fn low(m: f64) -> f64 { let q = m; while q < 28.0 { q += 12.0 }; while q >= 41.0 { q -= 12.0 }; q }
+
+fn Beat.chord(b: Beat, s: BeatStep, mood: u64, minor: bool) -> Chord { let all = chords(mood, minor); if s.turn && b.steps.len() > 24 { all[3] } else { all[s.bar % 4] } }
+/// How many seconds until the bar, or the part, ends.
+fn BeatStep.hold(s: BeatStep) -> f64 { std.f64.min(s.left, s.len * (16 - s.k).to_f64()) }
+
+fn up(c: Chord, tonic: f64, by: f64) -> Vec<f64> { let v: Vec<f64> = []; for x in c.n { v.push(tonic + 12.0 + by + x) }; v }
+
+/// Plays the piece.
+fn Mixer.perform(mut m: Mixer, s: Score, b: Beat) {
+    if s.mood == 1 { m.warm(s, b) } else if s.mood == 2 { m.epic(s, b) } else if s.mood == 3 { m.club(s, b) } else if s.mood == 4 { m.ambient(s, b) }
+    // Where much more begins, the bar before leans into it.
+    for i in 1..std.num.max(1u64, b.steps.len()) {
+        let (p, q) = (b.steps[i - 1], b.steps[i])
+        let jump = q.e - p.e
+        if q.cut && jump > 0.14 && q.t > 0.8 {
+            let d = Dice.new(i)
+            let long = std.f64.min(1.4, q.t)
+            m.until(.Lead, crash(long, 9000.0, mut d).turned(), q.t, 0.22 * std.f64.min(1.0, 0.5 + jump), 0.0, hall(0.1))
+        }
+    }
+    if b.fin > 0.8 { let d = Dice.new(77); m.until(.Lead, crash(std.f64.min(1.6, b.fin), 8000.0, mut d).turned(), b.fin, 0.2, 0.0, hall(0.1)) }
+}
+
+/// Felt piano, a heart, wood and strings.
+fn Mixer.warm(mut m: Mixer, s: Score, b: Beat) {
+    let d = Dice.new(21)
+    let tonic = s.tonic
+    let tail = b.total - b.fin
+    let beat = 60.0 / b.tempo
+    let beats: Vec<f32> = heart(0.35, mut d)
+    let thud = kick(47.0, 0.35, mut d)
+    let shakes: [Vec<f32>; 3] = [shaker(0.09, mut d), shaker(0.07, mut d), shaker(0.11, mut d)]
+    let snap = clap(mut d)
+    snap.sift(.High, [(0.0, 1500.0)], 0.8, false)
+    let order: [u64; 8] = [0, 2, 1, 3, 2, 1, 3, 2]
+    for q in b.steps {
+        let c = b.chord(q, 1, s.minor)
+        let hold = q.hold()
+        let root = low(tonic - 12.0 + c.root)
+        let first = q.k == 0 || q.cut
+        if first && hold > q.len * 1.5 {
+            m.mono(.Bass, sub(root, hold, 0.35), q.t, 0.62 * enter_at(q.e, 0.12, 0.4), 0.0, DRY)
+            m.put(.Lead, piano(root + 12.0, std.f64.min(3.2, hold + 0.8), 0.45 + 0.2 * q.e, mut d), q.t, 0.42, -0.15, hall(0.3))
+            m.put(.Music, strings(up(c, tonic, 0.0), hold + 0.35, 0.35, mut d), q.t - 0.06, 0.16 + 0.34 * enter_at(q.e, 0.3, 0.9), 0.0, hall(0.45))
+            if q.e > 0.7 { m.put(.Music, strings([tonic + 24.0 + c.n[2], tonic + 24.0 + c.n[3]], hold + 0.3, 0.3, mut d), q.t, 0.2 * enter_at(q.e, 0.7, 1.0), 0.0, hall(0.6)) }
+        }
+        // The hand on the piano never stops: a note to each beat when it is quiet, to each half when it is not.
+        if q.k % (if q.e < 0.35 { 4 } else { 2 }) == 0 {
+            let i = (q.k / 2 % 8)
+            let hard = 0.32 + 0.3 * q.e + (if q.k % 8 == 0 { 0.16 } else { 0.0 }) + 0.06 * d.side()
+            let note = if s.motif.len() > 0 { s.motif[(i + q.bar * 3) % s.motif.len()] } else { tonic + 12.0 + c.n[order[i]] + (if i % 4 == 3 { 12.0 } else { 0.0 }) }
+            m.put(.Lead, piano(note, 1.9, hard, mut d), q.t + 0.006 * d.next(), 0.42 + 0.2 * hard, -0.3 + 0.09 * i.to_f64(), hall(0.34))
+        }
+        let wood = enter_at(q.e, 0.42, 0.62)
+        if wood > 0.0 && (q.k == 0 || q.k == 3 || q.k == 6 || q.k == 8 || q.k == 11 || q.k == 14) {
+            m.mono(.Lead, marimba(tonic + 24.0 + c.n[(q.k * 3 + q.bar) % 4], 0.6), q.t, (0.3 + 0.08 * d.side()) * wood, 0.4 - 0.05 * q.k.to_f64(), Send { hall: 0.25, room: 0.0, echo: 0.28 })
+        }
+        // A heart while there is room for one, a drum when there is not.
+        let drum = enter_at(q.e, 0.55, 0.7)
+        if q.k == 0 && drum < 1.0 && q.e > 0.1 { m.mono(.Drums, beats.clone(), q.t, 0.62 * (1.0 - drum), 0.0, hall(0.08)); m.pump(q.t, 0.25, 0.3) }
+        if drum > 0.0 && (q.k == 0 || q.k == 8 || (q.k == 6 && q.e > 0.65) || (q.k % 4 == 0 && q.e > 0.85)) { m.mono(.Drums, thud.clone(), q.t, (if q.k == 6 { 0.45 } else { 0.78 }) * drum, 0.0, DRY); m.pump(q.t, 0.4 * drum, 0.24) }
+        if (q.k == 4 || q.k == 12) && q.e > 0.6 { m.put(.Drums, snap, q.t, 0.24 * enter_at(q.e, 0.58, 0.8), 0.1, Send { hall: 0.18, room: 0.3, echo: 0.0 }) }
+        let air = enter_at(q.e, 0.45, 0.7)
+        if air > 0.0 && (q.k % 2 == 0 || q.e > 0.7) { m.mono(.Drums, shakes[q.k % 3].clone(), q.t + (if q.k % 2 == 1 { q.len * 0.12 } else { 0.0 }), (if q.k % 4 == 2 { 0.2 } else { 0.11 }) * air, 0.35, room(0.12)) }
+        // A bell sings over the full band: two long notes to a bar.
+        if q.e > 0.72 && (q.k == 0 || q.k == 6 || q.k == 10) {
+            let bell = if s.motif.len() > 0 { s.motif[(q.k + q.bar * 4) % s.motif.len()] + 12.0 } else { tonic + 24.0 + c.n[if q.k == 0 { 3 } else if q.k == 6 { 2 } else { 1 + q.bar % 3 }] }
+            m.mono(.Lead, glass(bell, 1.5, 0.35), q.t, 0.17 * enter_at(q.e, 0.7, 0.9), 0.25, Send { hall: 0.5, room: 0.0, echo: 0.2 })
+        }
+        if q.cut && q.t > 0.1 { m.put(.Drums, crash(1.6, 6500.0, mut d), q.t, 0.10 * enter_at(q.e, 0.35, 0.8), -0.2, hall(0.3)) }
+    }
+    // Home.
+    let c = chords(1, s.minor)[0]
+    let t = b.fin
+    let long = std.f64.max(0.6, tail)
+    m.mono(.Drums, thud.clone(), t, 0.8, 0.0, hall(0.1)); m.mono(.Fx, boom(hertz(low(tonic - 12.0)), std.f64.min(2.2, long), mut d), t, 0.42, 0.0, hall(0.15)); m.pump(t, 0.4, 0.4)
+    m.mono(.Bass, sub(low(tonic - 12.0), long, 0.3), t, 0.5, 0.0, DRY)
+    m.put(.Music, strings(up(c, tonic, 0.0), long, 0.08, mut d), t, 0.42, 0.0, hall(0.6))
+    m.put(.Music, strings([tonic + 24.0, tonic + 31.0], long, 0.5, mut d), t, 0.16, 0.0, hall(0.7))
+    m.put(.Lead, piano(tonic - 12.0, std.f64.min(4.0, long), 0.7, mut d), t, 0.7, -0.1, hall(0.4)); m.put(.Lead, piano(tonic, std.f64.min(4.0, long), 0.6, mut d), t, 0.5, 0.0, hall(0.4))
+    let i = 0.0
+    for x in [c.n[1], c.n[2], c.n[3], c.n[1] + 12.0, c.n[2] + 12.0, c.n[3] + 12.0, 24.0] {
+        if i * beat / 2.0 < long - 0.9 { m.put(.Lead, piano(tonic + 12.0 + x, 3.0, 0.5 - 0.03 * i, mut d), t + i * beat / 2.0, 0.55 - 0.03 * i, -0.3 + 0.1 * i, hall(0.5)) }
+        i += 1.0
+    }
+    if long > beat * 3.0 { for j in 1..3u64 { m.mono(.Drums, beats.clone(), t + j.to_f64() * beat * 2.0, 0.45 - 0.12 * j.to_f64(), 0.0, hall(0.1)) } }
+}
+
+/// A dark hall: slow drums of skin, a string of saws that runs, horns and a choir.
+fn Mixer.epic(mut m: Mixer, s: Score, b: Beat) {
+    let d = Dice.new(33)
+    let tonic = s.tonic
+    let tail = b.total - b.fin
+    let beat = 60.0 / b.tempo
+    let big: [Vec<f32>; 3] = [taiko(33.0, 1.6, mut d), taiko(38.0, 1.2, mut d), taiko(41.0, 1.0, mut d)]
+    let slap = snare(mut d)
+    let last = b.steps.len().to_f64()
+    let n: f64 = 0.0
+    for q in b.steps {
+        n += 1.0
+        let c = b.chord(q, 2, s.minor)
+        let hold = q.hold()
+        let root = low(tonic - 12.0 + c.root)
+        let first = q.k == 0 || q.cut
+        if first && hold > q.len * 1.5 {
+            m.mono(.Bass, sub(root, hold, 0.5), q.t, 0.6 * enter_at(q.e, 0.05, 0.4), 0.0, DRY)
+            m.put(.Music, pad([root + 12.0, tonic + 12.0 + c.n[0], tonic + 12.0 + c.n[1], tonic + 12.0 + c.n[2], tonic + 12.0 + c.n[3]], hold + 0.5, 500.0 + 2600.0 * q.e * q.e, mut d), q.t - 0.05, 0.5, 0.0, hall(0.4))
+            let sing = enter_at(q.e, 0.55, 0.85)
+            if sing > 0.0 { m.put(.Music, choir(up(c, tonic, 0.0), hold + 0.4, 0.3, mut d), q.t, 0.42 * sing, 0.0, hall(0.8)); m.put(.Music, strings([root + 12.0, root + 24.0, tonic + 24.0 + c.n[1]], hold + 0.3, 0.12, mut d), q.t, 0.36 * sing, 0.0, hall(0.4)) }
+        }
+        // The string of saws: up and down the chord in sixteenths, brighter as the piece goes on.
+        let run = enter_at(q.e, 0.22, 0.5)
+        if run > 0.0 {
+            let way: [u64; 8] = [0, 1, 2, 3, 4, 3, 2, 1]
+            let i = way[q.k % 8]
+            let note = if s.motif.len() > 0 { s.motif[(q.k + q.bar * 8) % s.motif.len()] } else { let x = if i == 4 { c.n[1] + 12.0 } else { c.n[i] }; tonic + 12.0 + x }
+            let open = 500.0 + 2400.0 * q.e * (0.45 + 0.55 * n / last) + 500.0 * std.f64.sin(n * 0.21)
+            m.put(.Lead, pluck([note], 0.34, open, 1.4, mut d), q.t, (if q.k % 4 == 0 { 0.36 } else { 0.25 }) * run, 0.5 * std.f64.sin(n * 0.8), Send { hall: 0.22, room: 0.0, echo: 0.32 })
+        }
+        // An engine under the floor.
+        let push = enter_at(q.e, 0.45, 0.7)
+        if push > 0.0 && q.k % 2 == 0 { m.mono(.Bass, growl(root, q.len * 1.9, 260.0 + 700.0 * q.e * q.e + (if q.k % 8 == 0 { 300.0 } else { 0.0 }), mut d), q.t, 0.42 * push, 0.0, DRY) }
+        let hit = enter_at(q.e, 0.4, 0.6)
+        if hit > 0.0 {
+            if q.k == 0 { m.mono(.Drums, big[0].clone(), q.t, 0.95 * hit, 0.0, hall(0.3)); m.pump(q.t, 0.45 * hit, 0.4) }
+            if q.k == 6 || q.k == 14 || (q.k == 3 && q.e > 0.75) { m.mono(.Drums, big[1].clone(), q.t, 0.5 * hit, -0.35, hall(0.3)) }
+            if q.k == 10 || (q.k == 11 && q.e > 0.75) || (q.k == 15 && q.e > 0.6) { m.mono(.Drums, big[2].clone(), q.t, 0.42 * hit, 0.35, hall(0.3)) }
+            if q.k == 8 && q.e > 0.6 { m.put(.Drums, slap, q.t, 0.42 * enter_at(q.e, 0.58, 0.8), 0.0, hall(0.55)); m.mono(.Drums, big[0].clone(), q.t, 0.5, 0.0, hall(0.3)); m.pump(q.t, 0.3, 0.3) }
+        }
+        // Stars, while there is room to hear them.
+        if q.e < 0.6 && (q.k == 4 || q.k == 10 || q.k == 15) && d.next() < 0.8 { m.mono(.Lead, glass(tonic + 36.0 + c.n[(q.k + q.bar) % 4], 1.6, 0.3), q.t, 0.10, d.side() * 0.8, Send { hall: 0.8, room: 0.0, echo: 0.3 }) }
+        // A cut in the picture is a stroke of the horns.
+        if q.cut { let h = enter_at(q.e, 0.35, 0.75); if h > 0.0 { m.horns(root, tonic, c, q.t, std.f64.min(2.6, std.f64.max(0.8, q.left)), 0.8 * h, mut d) } }
+    }
+    let c = chords(2, s.minor)[0]
+    let long = std.f64.max(0.6, tail)
+    let t = b.fin
+    m.horns(low(tonic - 12.0), tonic, c, t, std.f64.min(3.4, long), 1.0, mut d)
+    m.mono(.Fx, boom(hertz(low(tonic - 12.0)), std.f64.min(3.0, long), mut d), t, 0.7, 0.0, hall(0.25))
+    m.mono(.Bass, sub(low(tonic - 12.0), long, 0.4), t, 0.45, 0.0, DRY)
+    m.put(.Music, choir([tonic + 7.0, tonic + 12.0, tonic + 19.0, tonic + 24.0], long, 0.12, mut d), t, 0.5, 0.0, hall(0.9))
+    m.put(.Music, pad([tonic, tonic + 7.0, tonic + 12.0, tonic + 14.0, tonic + 19.0], long, 2400.0, mut d), t, 0.5, 0.0, hall(0.5))
+    let i = 0.0
+    for x in [24.0f64, 31.0, 26.0, 36.0] { if i * beat < long - 0.8 { m.mono(.Lead, glass(tonic + 12.0 + x, 2.2, 0.3), t + i * beat, 0.13, 0.4 * std.f64.sin(i * 2.0), Send { hall: 0.9, room: 0.0, echo: 0.3 }) }; i += 1.0 }
+}
+fn Mixer.horns(mut m: Mixer, root: f64, tonic: f64, c: Chord, t: f64, secs: f64, v: f64, mut d: Dice) {
+    m.put(.Lead, brass([root, root + 12.0, root + 19.0, tonic + c.n[1], tonic + c.n[2]], secs, 1700.0, 0.03, 2.6, mut d), t, 0.62 * v, 0.0, hall(0.4))
+    m.mono(.Drums, taiko(31.0, 1.8, mut d), t, 0.8 * v, 0.0, hall(0.4))
+    m.put(.Drums, crash(2.2, 7000.0, mut d), t, 0.13 * v, 0.15, hall(0.4))
+    m.pump(t, 0.5 * v, 0.5)
+}
+
+/// A room full of people: four to the floor, a bass that answers, and short bright chords.
+fn Mixer.club(mut m: Mixer, s: Score, b: Beat) {
+    let d = Dice.new(55)
+    let tonic = s.tonic
+    let tail = b.total - b.fin
+    let beat = 60.0 / b.tempo
+    let thump = kick(50.0, 1.0, mut d)
+    let hands = clap(mut d)
+    let shut: [Vec<f32>; 2] = [hat(0.045, mut d), hat(0.035, mut d)]
+    let open = hat(0.24, mut d)
+    let slap = snare(mut d)
+    let many = b.steps.len()
+    for i in 0..many {
+        let q = b.steps[i]
+        let c = b.chord(q, 3, s.minor)
+        let hold = q.hold()
+        let root = low(tonic - 12.0 + c.root)
+        let full = enter_at(q.e, 0.28, 0.45)
+        // The last beat before a cut that brings more: the drum steps aside and the hands roll.
+        let more = { let j = i; let y = false; while j < many && j < i + 4 { if j > i && b.steps[j].cut && b.steps[j].e > q.e + 0.1 { y = true }; j += 1 }; y }
+        if q.k % 4 == 0 && full > 0.0 && !more { m.mono(.Drums, thump.clone(), q.t, 0.92 * full, 0.0, DRY); m.pump(q.t, 0.72 * full, 0.26) }
+        if more { m.put(.Drums, slap, q.t, 0.2 + 0.07 * (q.k % 4).to_f64(), 0.0, room(0.4)) }
+        if (q.k == 4 || q.k == 12) && q.e > 0.45 { m.put(.Drums, hands, q.t, 0.5 * enter_at(q.e, 0.42, 0.6), 0.0, Send { hall: 0.10, room: 0.45, echo: 0.0 }) }
+        if q.k % 4 == 2 && q.e > 0.4 { m.mono(.Drums, open.clone(), q.t, 0.21 * enter_at(q.e, 0.38, 0.6), 0.2, room(0.1)) }
+        if q.e > 0.55 && q.k % 4 != 2 { m.mono(.Drums, shut[q.k % 2].clone(), q.t + (if q.k % 2 == 1 { q.len * 0.14 } else { 0.0 }), (if q.k % 2 == 1 { 0.09 } else { 0.13 }) * enter_at(q.e, 0.5, 0.75), -0.25, DRY) }
+        // The bass stands between the kicks.
+        let deep = enter_at(q.e, 0.3, 0.5)
+        if deep > 0.0 && (q.k == 2 || q.k == 3 || q.k == 6 || q.k == 10 || q.k == 11 || q.k == 14) {
+            let m0 = root + (if q.k == 11 || q.k == 3 { 12.0 } else { 0.0 })
+            m.mono(.Bass, growl(m0, q.len * (if q.k == 6 || q.k == 14 { 1.8 } else { 0.95 }), 420.0 + 900.0 * q.e, mut d), q.t, 0.62 * deep, 0.0, DRY)
+            m.mono(.Bass, sub(root, q.len * 0.95, 0.3), q.t, 0.5 * deep, 0.0, DRY)
+        }
+        // Chords in threes against the four of the drum.
+        let bright = 700.0 + 4200.0 * q.e * q.e
+        if q.k == 0 || q.k == 3 || q.k == 6 || q.k == 10 || (q.k == 13 && q.e > 0.6) {
+            m.put(.Music, pluck(up(c, tonic, 0.0), 0.30, bright, 1.3, mut d), q.t, 0.62, 0.0, Send { hall: 0.14, room: 0.15, echo: 0.22 })
+            if q.e > 0.65 { m.put(.Music, pluck(up(c, tonic, 12.0), 0.22, bright * 1.3, 1.0, mut d), q.t, 0.24 * enter_at(q.e, 0.6, 0.85), 0.0, hall(0.2)) }
+        }
+        if (q.k == 0 || q.cut) && hold > q.len * 1.5 { m.put(.Music, pad([tonic + 12.0 + c.n[1], tonic + 12.0 + c.n[3], tonic + 24.0 + c.n[2]], hold + 0.15, 600.0 + 2200.0 * q.e, mut d), q.t, 0.26, 0.0, hall(0.3)) }
+        // The hook, only when everything plays.
+        if q.e > 0.68 {
+            let riff: [u64; 16] = [3, 9, 9, 2, 9, 9, 3, 9, 1, 9, 2, 9, 3, 9, 0, 9]
+            let r = riff[(q.k + 8 * (q.bar % 2)) % 16]
+            if r < 9 {
+                let note = if s.motif.len() > 0 { s.motif[(q.k + q.bar * 8) % s.motif.len()] } else { tonic + 24.0 + c.n[r] }
+                m.mono(.Lead, marimba(note, 0.35), q.t, 0.3 * enter_at(q.e, 0.66, 0.85), 0.3, Send { hall: 0.15, room: 0.0, echo: 0.35 }); m.put(.Lead, pluck([note], 0.22, 4200.0, 1.2, mut d), q.t, 0.2 * enter_at(q.e, 0.66, 0.85), -0.3, Send { hall: 0.1, room: 0.0, echo: 0.3 })
+            }
+        }
+        if q.cut { m.put(.Drums, crash(1.8, 9500.0, mut d), q.t, 0.17 * enter_at(q.e, 0.3, 0.7), 0.1, hall(0.15)) }
+    }
+    let c = chords(3, s.minor)[0]
+    let long = std.f64.max(0.6, tail)
+    let t = b.fin
+    m.mono(.Drums, thump.clone(), t, 0.95, 0.0, DRY); m.put(.Drums, hands, t, 0.4, 0.0, hall(0.4)); m.put(.Drums, crash(2.4, 9000.0, mut d), t, 0.2, 0.0, hall(0.2)); m.pump(t, 0.5, 0.3)
+    m.mono(.Fx, boom(hertz(low(tonic - 12.0)), std.f64.min(2.0, long), mut d), t, 0.6, 0.0, hall(0.1))
+    m.mono(.Bass, sub(low(tonic - 12.0), std.f64.min(1.6, long), 0.4), t, 0.5, 0.0, DRY)
+    let i = 0.0
+    for v in [1.0f64, 0.7, 0.45, 0.28] { if i * beat * 0.75 < long - 0.4 { m.put(.Music, pluck(up(c, tonic, 0.0), 0.5, 4200.0 - 800.0 * i, 1.2, mut d), t + i * beat * 0.75, 0.75 * v, 0.0, Send { hall: 0.4, room: 0.0, echo: 0.4 }) }; i += 1.0 }
+    m.put(.Music, pad([tonic, tonic + 12.0 + c.n[1], tonic + 12.0 + c.n[2], tonic + 12.0 + c.n[3], tonic + 24.0 + c.n[2]], long, 2600.0, mut d), t, 0.42, 0.0, hall(0.4))
+}
+
+/// Open air: slow pads that breathe, a low pulse underneath, and bells far apart.
+fn Mixer.ambient(mut m: Mixer, s: Score, b: Beat) {
+    let d = Dice.new(89)
+    let tonic = s.tonic
+    let tail = b.total - b.fin
+    let beat = 60.0 / b.tempo
+    for q in b.steps {
+        let c = b.chord(q, 4, s.minor)
+        let hold = q.hold()
+        let root = low(tonic - 12.0 + c.root)
+        let first = q.k == 0 || q.cut
+        if first && hold > q.len * 1.5 {
+            let warm = enter_at(q.e, 0.15, 0.85)
+            let tones: [f64; 5] = [root + 12.0, tonic + 12.0 + c.n[0], tonic + 12.0 + c.n[1], tonic + 12.0 + c.n[2], tonic + 12.0 + c.n[3]]
+            m.put(.Music, pad(tones, hold + 1.1, 420.0 + 1500.0 * q.e, mut d), q.t - 0.10, 0.34 + 0.18 * warm, 0.0, hall(0.55))
+            m.put(.Music, strings(up(c, tonic, 0.0), hold + 0.8, 0.30, mut d), q.t - 0.04, 0.16 + 0.16 * warm, 0.0, hall(0.68))
+            if q.e > 0.4 {
+                let sing = enter_at(q.e, 0.35, 0.9)
+                m.put(.Music, choir([tonic + 12.0 + c.n[2], tonic + 24.0 + c.n[3]], hold + 0.7, 0.35, mut d), q.t, 0.18 * sing, 0.0, hall(0.85))
+            }
+        }
+        // A gentle pulse under the chord, on the bar and halfway through it.
+        let pulse = enter_at(q.e, 0.08, 0.45)
+        if pulse > 0.0 && (q.k == 0 || q.k == 8) {
+            m.mono(.Bass, sub(root, std.f64.min(hold, q.len * 7.0), 0.28), q.t, 0.32 * pulse * (if q.k == 0 { 1.0 } else { 0.55 }), 0.0, DRY)
+        }
+        // Airy bells and plucks drift across the stereo field.
+        let air = enter_at(q.e, 0.16, 0.7)
+        if air > 0.0 {
+            if q.k % 4 == 0 || (q.e > 0.55 && q.k % 2 == 0) {
+                let ja = q.k + q.bar * 4
+                let note = if s.motif.len() > 0 { s.motif[ja % s.motif.len()] + 12.0 } else { tonic + 24.0 + c.n[(ja + 1) % 4] }
+                let side = 0.65 * (if q.k % 8 == 0 { -1.0 } else { 1.0 })
+                m.mono(.Lead, glass(note, 2.4, 0.28), q.t + 0.012 * d.side(), 0.12 * air, side, Send { hall: 0.82, room: 0.0, echo: 0.34 })
+            }
+            if q.k % 8 == 2 || q.k % 8 == 13 {
+                let jb = q.k + q.bar * 5 + 1
+                let note = if s.motif.len() > 0 { s.motif[jb % s.motif.len()] } else { tonic + 12.0 + c.n[(jb + 2) % 4] }
+                m.put(.Lead, pluck([note], 0.5, 1700.0 + 1900.0 * q.e, 1.1, mut d), q.t + 0.02 * d.side(), 0.09 * air, 0.45 - 0.9 * (q.k % 2).to_f64(), Send { hall: 0.55, room: 0.0, echo: 0.42 })
+            }
+        }
+        if q.cut && q.e > 0.35 { m.put(.Music, pad([tonic + 12.0 + c.n[0], tonic + 12.0 + c.n[1], tonic + 12.0 + c.n[2], tonic + 12.0 + c.n[3]], 1.4, 900.0 + 1200.0 * q.e, mut d), q.t, 0.14, 0.0, hall(0.75)) }
+    }
+    // Home: let the last chord bloom and ring out.
+    let c = chords(4, s.minor)[0]
+    let long = std.f64.max(0.9, tail)
+    let t = b.fin
+    let root = low(tonic - 12.0 + c.root)
+    m.mono(.Bass, sub(root, long, 0.25), t, 0.4, 0.0, DRY)
+    m.put(.Music, pad([root + 12.0, tonic + 12.0 + c.n[0], tonic + 12.0 + c.n[1], tonic + 12.0 + c.n[2], tonic + 12.0 + c.n[3], tonic + 24.0 + c.n[2]], long, 1100.0, mut d), t - 0.05, 0.46, 0.0, hall(0.7))
+    m.put(.Music, strings(up(c, tonic, 0.0), long, 0.12, mut d), t, 0.34, 0.0, hall(0.8))
+    m.put(.Music, choir([tonic + 12.0 + c.n[2], tonic + 24.0 + c.n[3]], long, 0.1, mut d), t, 0.22, 0.0, hall(0.9))
+    let i = 0.0
+    for x in [0.0f64, 2.0, 4.0, 7.0] { if i * beat < long - 0.7 { m.mono(.Lead, glass(tonic + 24.0 + x, 2.6, 0.25), t + i * beat, 0.10 - 0.015 * i, 0.45 * std.f64.sin(i * 1.7 + 0.6), Send { hall: 0.9, room: 0.0, echo: 0.35 }) }; i += 1.0 }
+}
+
+// ---------------------------------------------------------------- the mix
+
+pub struct Mixed { wave: Wave, lufs: f64, peak: f64 }
+
+/// Every part on its own bus, the rooms already answering. `duck` is how far the drums push the rest aside.
+struct Parts { bus: Vec<Wave>, duck: Vec<f32> }
+fn Score.parts(s: Score, secs: f64) -> Parts {
+    let n = (secs * FS + 0.5).to_u64()
+    let m = Mixer.new(n, 9)
+    let b = s.beat(secs)
+    let band = s.mood > 0 && s.music > 0.0
+    if band { m.perform(s, b) }
+    if s.music != 1.0 { for w in mut m.bus { w.level(s.music) } }
+    for c in s.cues { let q = c.clone(); q.volume *= s.effects; m.play(q, s.tonic, s.minor) }
+    // The low end breathes with the drum.
+    let duck: Vec<f32> = Vec.filled<f32>(n, 1.0)
+    for p in m.pumps {
+        let from = (std.f64.max(0.0, p.at) * FS).to_u64()
+        let long = (p.secs * FS).to_u64()
+        for i in from..std.num.min(n, from + long) { let k = (i - from).to_f64() / long.to_f64(); let g = (1.0 - p.deep * std.f64.pow(1.0 - k, 1.7) * std.f64.min(1.0, (i - from).to_f64() / 96.0)).to_f32(); if g < duck[i] { duck[i] = g } }
+    }
+    let beat = 60.0 / b.tempo
+    let far = if s.mood == 2 { Room { decay: 0.80, dark: 0.32, size: 1.25, pre: 0.028 } } else if s.mood == 3 { Room { decay: 0.55, dark: 0.30, size: 0.95, pre: 0.012 } } else if s.mood == 4 { Room { decay: 0.86, dark: 0.28, size: 1.5, pre: 0.035 } } else { Room { decay: 0.70, dark: 0.36, size: 1.1, pre: 0.02 } }
+    m.bus[5] = far.answer(m.bus[5])
+    let near = Room { decay: 0.30, dark: 0.25, size: 0.42, pre: 0.003 }
+    m.bus[6] = near.answer(m.bus[6])
+    m.bus[7] = echo(m.bus[7], beat * 0.75, 0.42)
+    // Each bus has its own place: no mud under the strings, some air over them, and drums that also exist on a phone.
+    m.bus[5].level(if s.mood == 2 { 0.8 } else if s.mood == 3 { 1.9 } else if s.mood == 4 { 1.65 } else { 1.4 })
+    for k in [(0u64, 1.1f64, 4500.0f64), (2, 1.3, 2600.0), (3, 0.9, 3000.0), (5, 0.8, 3500.0)] { m.bus[k.0].air(k.1, k.2) }
+    m.bus[2].sift(.High, [(0.0, 140.0)], 0.7, false)
+    m.bus[3].sift(.High, [(0.0, 70.0)], 0.7, false)
+    let Mixer { bus, .. } = move m
+    Parts { bus: move bus, duck: move duck }
+}
+
+/// How loud each bus is in the mix, and how far the drums push it aside.
+const LEVELS: [(f32, f32); 8] = [(0.72, 0.0), (0.34, 1.0), (1.15, 1.0), (1.1, 0.7), (1.25, 0.0), (1.1, 0.7), (4.0, 0.0), (2.4, 1.0)]
+
+/// Everything a scene is heard with, as one wave as long as the video.
+pub fn Score.mix(s: Score, secs: f64) -> Mixed {
+    let q = s.parts(secs)
+    let n = q.duck.len()
+    let out = Wave.rest(n)
+    let mix: [f64; 8] = [s.drums, s.bass, s.mix_music, s.lead, s.fx, s.reverb, s.reverb, s.reverb]
+    for k in 0..8u64 {
+        let (vol0, way) = LEVELS[k]
+        let vol = vol0.to_f64() * mix[k]
+        if vol == 0.0 { continue }
+        for i in 0..n { let g = (vol * (1.0 - way.to_f64() + way.to_f64() * q.duck[i].to_f64())).to_f32(); out.l[i] += q.bus[k].l[i] * g; out.r[i] += q.bus[k].r[i] * g }
+    }
+    out.finish(s.mood > 0 && s.music > 0.0, s.volume)
+}
+
+/// Where the energy marks put the band at `t`, interpolated and kept from 0 to 1.
+fn energy_at(s: Score, t: f64) -> f64 {
+    let n = s.marks.len()
+    if n == 0 { return 0.5 }
+    let clamp = { let e = s.marks[0].e; if e < 0.0 { 0.0 } else if e > 1.0 { 1.0 } else { e } }
+    if t <= s.marks[0].at { return clamp }
+    let last = s.marks[n - 1]
+    if t >= last.at { return if last.e < 0.0 { 0.0 } else if last.e > 1.0 { 1.0 } else { last.e } }
+    let lim = n - 1
+    for i in 0..lim {
+        let a = s.marks[i]
+        let b = s.marks[i + 1]
+        if t >= a.at && t <= b.at {
+            if b.at <= a.at { let e = b.e; return if e < 0.0 { 0.0 } else if e > 1.0 { 1.0 } else { e } }
+            let u = (t - a.at) / (b.at - a.at)
+            let e = a.e + (b.e - a.e) * u
+            return if e < 0.0 { 0.0 } else if e > 1.0 { 1.0 } else { e }
+        }
+    }
+    0.5
+}
+
+/// The beat, bar, pulse and energy of the piece at `t` seconds.
+pub fn Score.at(s: Score, t: f64) -> Pulse {
+    let at_t = if t > 0.0 { t } else { 0.0 }
+    let total = if s.total > 0.0 { s.total } else { std.f64.max(at_t, 1.0) }
+    let b = s.beat(total)
+    let beat_pos = 0.0
+    let phase = 0.0
+    if b.steps.len() > 0 {
+        let lo: u64 = 0
+        let hi = b.steps.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if b.steps[mid].t <= at_t + 1.0e-9 { lo = mid + 1 } else { hi = mid }
+        }
+        let idx = if lo > 0 { lo - 1 } else { 0 }
+        let p = b.steps[idx]
+        let six = p.k.to_f64() + (at_t - p.t) / p.len
+        beat_pos = p.bar.to_f64() * 4.0 + six / 4.0
+        let inbeat = six - std.f64.floor(six / 4.0) * 4.0
+        phase = inbeat / 4.0
+    } else {
+        let tempo = if s.tempo > 0.0 { s.tempo } else if s.mood > 0 { let sp = pace(s.mood); sp.2 } else { 120.0 }
+        beat_pos = at_t * tempo / 60.0
+        phase = beat_pos - std.f64.floor(beat_pos)
+    }
+    let hit = std.f64.exp(0.0 - 5.5 * phase)
+    Pulse { beat: beat_pos, bar: beat_pos / 4.0, hit, energy: energy_at(s, at_t) }
+}
+
+/// How loud a finished video should be for social media, in LUFS, and the highest its peaks may go.
+const AIM: f64 = -14.0
+const TOP: f64 = 0.79
+
+fn Wave.finish(move w: Wave, band: bool, volume: f64) -> Mixed {
+    w.sift(.High, [(0.0, 27.0)], 0.7, false)
+    if band { w.glue(0.2, 1.7) }
+    let now = loudness(w)
+        // Effects alone keep their size: a single tick should not be as loud as a song.
+    let long = now > -60.0
+    let g = if band && long { louder(AIM - now) } else { 0.8 }
+    let raw = w
+    let done = raw.clone()
+    for _ in 0..5u64 {
+        for i in 0..done.l.len() { done.l[i] = (drive(raw.l[i].to_f64() * g * 0.5, 1.0) * 2.0).to_f32(); done.r[i] = (drive(raw.r[i].to_f64() * g * 0.5, 1.0) * 2.0).to_f32() }
+        done.tame(TOP)
+        if !band || !long { break }
+        let off = AIM - loudness(done)
+        if std.f64.abs(off) < 0.08 { break }
+        g *= louder(off)
+    }
+    // Nothing is cut off at the end.
+    let n = done.l.len()
+    let soft = std.num.min(n, RATE / 3)
+    for i in 0..soft { let u = i.to_f64() / soft.to_f64(); let k = (u * u * (3.0 - 2.0 * u)).to_f32(); done.l[n - 1 - i] *= k; done.r[n - 1 - i] *= k }
+    if volume != 1.0 { done.level(volume); done.tame(TOP) }
+    Mixed { lufs: loudness(done), peak: done.peak(), wave: move done }
+}

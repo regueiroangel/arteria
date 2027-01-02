@@ -1,0 +1,23 @@
+test "CLI render format validates options and infers webm" {
+    let ok = try { arteria.cli.render_format("render", .None, "clip.webm", false)? } catch { _ => "" }
+    assert ok == "webm"
+    let plain = try { arteria.cli.render_format("render", .None, "clip.mp4", false)? } catch { _ => "" }
+    assert plain == "mp4"
+    let explicit_mp4 = try { arteria.cli.render_format("render", .Some("mp4"), "clip.webm", false)? } catch { _ => "" }
+    assert explicit_mp4 == "mp4"
+    let explicit_webm = try { arteria.cli.render_format("render", .Some(" webm "), "clip.mp4", false)? } catch { _ => "" }
+    assert explicit_webm == "webm"
+    let png = try { arteria.cli.render_format("render", .Some("png"), "frames", false)? } catch { _ => "" }
+    assert png == "png"
+    let wrong = ""
+    try { let _ = arteria.cli.render_format("render", .Some("avi"), "clip.mp4", false)?; } catch { arteria.Broken { why } => { wrong = why } }
+    assert wrong.contains("unknown format") && wrong.contains("png")
+    let gpu = ""
+    try { let _ = arteria.cli.render_format("render", .Some("webm"), "clip.webm", true)?; } catch { arteria.Broken { why } => { gpu = why } }
+    assert gpu.contains("--gpu") && gpu.contains("H.264")
+    let other = ""
+    try { let _ = arteria.cli.render_format("check", .Some("mp4"), "clip.mp4", false)?; } catch { arteria.Broken { why } => { other = why } }
+    assert other.contains("--format") && other.contains("render")
+    let none = try { arteria.cli.render_format("check", .None, "clip.mp4", false)? } catch { _ => "bad" }
+    assert none == ""
+}

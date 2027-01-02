@@ -1,0 +1,245 @@
+namespace arteria
+
+fn heard(text: str) -> Scene needs { std.sys.Fs } { try { read_scene(text, "", false)? } catch { _ => { assert false } } }
+
+/// Three scenes of uneven length with a sound at the top of the file.
+fn uneven(sound: str) -> str { "{\"size\": [640, 360], \"fps\": 30, \"sound\": $sound, \"scenes\": [{\"duration\": 2.3, \"layers\": [{\"type\": \"text\", \"text\": \"Hello\", \"enter\": \"type\"}]}, {\"duration\": 3.1, \"transition\": {\"type\": \"slide-left\", \"duration\": 0.5}, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"start\": 0.5, \"enter\": \"pop\"}, {\"type\": \"text\", \"text\": \"b\", \"start\": 1, \"enter\": \"pop\"}]}, {\"duration\": 3, \"layers\": [{\"type\": \"text\", \"text\": \"{value}\", \"start\": 0.4, \"animate\": {\"value\": [[0, 0], [1, 90]]}}]}]}" }
+
+test "sound errors name the field" {
+    provide { std.sys.Host } {
+        assert wrong(uneven("\"wram\""))[0].contains("sound: ") && wrong(uneven("\"wram\""))[0].contains("Did you mean \"warm\"?")
+        assert wrong(uneven("3"))[0].starts_with("sound: expected the name of a music")
+        assert wrong(uneven("{\"music\": \"warm\", \"tempos\": 90}"))[0].starts_with("sound.tempos: unknown field. Did you mean \"tempo\"?")
+        assert wrong(uneven("{\"music\": \"warm\", \"tempo\": 900}"))[0].starts_with("sound.tempo: ")
+        assert wrong(uneven("{\"music\": \"warm\", \"key\": \"H minor\"}"))[0].starts_with("sound.key: expected a key")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"sound\": \"inpact\"}"))[0].starts_with("scenes[0].layers[0].sound: expected one of")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"sound\": \"inpact\"}"))[0].contains("Did you mean \"impact\"?")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"sound\": [\"pop\", {\"type\": \"pop\", \"pan\": 3}]}"))[0].starts_with("scenes[0].layers[0].sound[1].pan: ")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"sound\": {\"at\": 1}}"))[0].starts_with("scenes[0].layers[0].sound.type: missing")
+        assert wrong("{\"sound\": \"warm\", \"scenes\": [{\"duration\": 2, \"energy\": 4, \"layers\": []}]}")[0].starts_with("scenes[0].energy: ")
+        assert wrong("{\"sound\": \"warm\", \"scenes\": [{\"duration\": 2, \"energy\": [[0, 0.2], [3, 1]], \"layers\": []}]}")[0].starts_with("scenes[0].energy[1]: ")
+    }
+}
+
+test "a file without sound stays silent" {
+    provide { std.sys.Host } {
+        assert !heard(with_layer("{\"type\": \"text\", \"text\": \"a\", \"enter\": \"pop\"}")).score.on
+        assert heard(with_layer("{\"type\": \"text\", \"text\": \"a\", \"sound\": \"pop\"}")).score.cues.len() == 1
+    }
+}
+
+test "movements bring their own sounds, at their own time" {
+    provide { std.sys.Host } {
+        let c = heard(uneven("\"warm\"")).score.cues
+        let kinds: Vec<str> = []
+        for q in c { kinds.push(q.kind.clone()) }
+        assert kinds == ["typing", "whoosh", "pop", "pop", "counter"]
+        assert c[0].n == 5
+        assert std.f64.abs(c[2].at - 2.8) < 0.001 && std.f64.abs(c[3].at - 3.3) < 0.001
+        assert c[3].pitch > c[2].pitch
+        assert std.f64.abs(c[4].at - 5.8) < 0.001
+        assert heard(uneven("{\"music\": \"warm\", \"effects\": \"own\"}")).score.cues.len() == 0
+    }
+}
+
+/// One layer that pops in, with a sound of its own.
+fn popping(q: str) -> str { "{\"sound\": \"club\", \"scenes\": [{\"duration\": 2, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"enter\": \"pop\", \"sound\": $q}]}]}" }
+
+test "\"none\" silences a layer, and a sound of its own takes the place of the other" {
+    provide { std.sys.Host } {
+        assert heard(popping("\"none\"")).score.cues.len() == 0
+        let c = heard(popping("[{\"type\": \"impact\", \"at\": 0.7, \"volume\": 0.4}, \"tick\"]")).score.cues
+        assert c.len() == 2 && c[0].kind == "tick" && c[1].kind == "impact" && c[1].at == 0.7 && c[1].volume == 0.4 && c[1].own
+    }
+}
+
+test "every cut is on a beat" {
+    provide { std.sys.Host } {
+        for m in ["warm", "epic", "club"] {
+            let s = heard(uneven("\"$m\"")).score
+            let b = s.beat(8.4)
+            for i in 1..b.steps.len() { assert b.steps[i].t > b.steps[i - 1].t }
+            for cut in [0.0f64, 2.3] {
+                let hit = false
+                for p in b.steps { if std.f64.abs(p.t - cut) < 0.0005 { hit = true } }
+                assert hit
+            }
+            assert std.f64.abs(b.fin - 5.4) < 0.0005
+            // The tempo may bend towards a cut, never so much that it is heard.
+            let beat = 60.0 / b.tempo
+            for i in 1..b.steps.len() { let d = (b.steps[i].t - b.steps[i - 1].t) * 4.0; assert d > beat * 0.8 && d < beat * 1.25 }
+        }
+        // A long scene gets bar after bar, and comes home before it ends.
+        let l = heard("{\"sound\": \"epic\", \"scenes\": [{\"duration\": 61, \"layers\": []}]}").score.beat(61.0)
+        assert l.steps[l.steps.len() - 1].bar >= 14 && l.fin > 54.0 && l.fin < 60.0
+    }
+}
+
+/// Plays one music twice. A short video keeps this quick.
+fn plays_well(mood: str) needs { std.sys.Fs } {
+    let s = heard("{\"sound\": \"$mood\", \"scenes\": [{\"duration\": 1.6, \"layers\": []}, {\"duration\": 2.4, \"transition\": \"zoom\", \"layers\": []}]}").score
+    let a = s.mix(4.0)
+    assert std.f64.abs(a.lufs + 14.0) < 0.6
+    assert a.peak < 0.8
+    assert a.wave.l.len() == 192000
+    let b = s.mix(4.0)
+    assert a.wave.l == b.wave.l && a.wave.r == b.wave.r
+}
+test "warm is loud enough, never clips and always comes out the same" { provide { std.sys.Host } { plays_well("warm") } }
+test "epic is loud enough, never clips and always comes out the same" { provide { std.sys.Host } { plays_well("epic") } }
+test "club is loud enough, never clips and always comes out the same" { provide { std.sys.Host } { plays_well("club") } }
+
+test "every effect is heard where it was asked for" {
+    provide { std.sys.Host } {
+        for k in SOUNDS { if k != "none" {
+            let s = heard("{\"scenes\": [{\"duration\": 4, \"layers\": [{\"type\": \"text\", \"text\": \"abc\", \"sound\": {\"type\": \"$k\", \"at\": 2}}]}]}").score
+            let w = s.mix(4.0).wave
+            let top: f32 = 0.0
+            let near: f32 = 0.0
+            for i in 0..w.l.len() {
+                let x = if w.l[i] < 0.0 { 0.0 - w.l[i] } else { w.l[i] }
+                assert x < 0.8 && x == x
+                if x > top { top = x }
+                let t = i.to_f64() / FS
+                if t > 1.7 && t < 2.3 && x > near { near = x }
+            }
+            assert top > 0.05
+            assert near > top * 0.6
+            assert w.l[0] == 0.0
+        } }
+    }
+}
+
+test "very short scenes all play" {
+    provide { std.sys.Host } {
+        for secs in ["0.1", "0.7", "1.9"] { for m in ["warm", "epic", "club"] {
+            let s = heard("{\"sound\": \"$m\", \"scenes\": [{\"duration\": $secs, \"layers\": []}]}")
+            let w = s.score.mix(s.frames.to_f64() / 30.0)
+            for x in w.wave.l { assert x > -0.8 && x < 0.8 }
+        } }
+    }
+}
+
+test "\"none\" is quiet with no cues and on when a cue is asked for" {
+    provide { std.sys.Host } {
+        let quiet = heard("{\"sound\": \"none\", \"scenes\": [{\"duration\": 2, \"layers\": []}]}").score
+        assert !quiet.on
+        assert quiet.cues.len() == 0
+        let loud = heard("{\"sound\": \"none\", \"scenes\": [{\"duration\": 2, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"sound\": \"pop\"}]}]}").score
+        assert loud.on && loud.cues.len() == 1
+        let noneLayer = heard(popping("\"none\"")).score
+        assert noneLayer.on && noneLayer.cues.len() == 0
+    }
+}
+
+test "repeat copies every cue and can move earlier" {
+    provide { std.sys.Host } {
+        let s = "{\"scenes\": [{\"duration\": 5, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"start\": 1, \"sound\": [{\"type\": \"tick\", \"at\": 0.2}, {\"type\": \"click\", \"at\": 0.4}], \"repeat\": {\"count\": 3, \"delay\": -0.1}}]}]}"
+        let c = heard(s).score.cues
+        assert c.len() == 6
+        let ticks = false
+        let clicks = false
+        for q in c { if q.kind == "tick" { ticks = true }; if q.kind == "click" { clicks = true } }
+        assert ticks && clicks
+        assert std.f64.abs(c[0].at - 1.0) < 0.001 && std.f64.abs(c[5].at - 1.4) < 0.001
+        // A copy that would land before zero is left out.
+        let early = "{\"scenes\": [{\"duration\": 2, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"sound\": {\"type\": \"tick\", \"at\": 0.1}, \"repeat\": {\"count\": 3, \"delay\": -0.2}}]}]}"
+        let ec = heard(early).score.cues
+        assert ec.len() == 1 && std.f64.abs(ec[0].at - 0.1) < 0.001
+        // A positive repeat keeps every cue in the list.
+        let later = "{\"scenes\": [{\"duration\": 5, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"sound\": [{\"type\": \"tick\", \"at\": 1}, {\"type\": \"click\", \"at\": 2}], \"repeat\": {\"count\": 2, \"delay\": 0.5}}]}]}"
+        assert heard(later).score.cues.len() == 4
+    }
+}
+
+test "explicit sound times are relative to the scene or the layer" {
+    provide { std.sys.Host } {
+        let s = "{\"sound\": \"warm\", \"scenes\": [{\"duration\": 2, \"sound\": {\"type\": \"tick\", \"at\": 0.5}, \"layers\": []}, {\"duration\": 3, \"sound\": {\"type\": \"click\", \"at\": 0.5}, \"layers\": [{\"type\": \"text\", \"text\": \"a\", \"start\": 0.8, \"sound\": {\"type\": \"impact\", \"at\": 0.5}}]}]}"
+        let c = heard(s).score.cues
+        assert c.len() == 3
+        let tick = 0.0
+        let click = 0.0
+        let impact = 0.0
+        for q in c { if q.kind == "tick" { tick = q.at } else if q.kind == "click" { click = q.at } else if q.kind == "impact" { impact = q.at } }
+        assert std.f64.abs(tick - 0.5) < 0.001
+        assert std.f64.abs(click - 2.5) < 0.001
+        assert std.f64.abs(impact - 3.3) < 0.001
+    }
+}
+
+test "keys ignore case and a tonic alone keeps the mood's mode" {
+    provide { std.sys.Host } {
+        let d = heard("{\"sound\": {\"music\": \"epic\", \"key\": \"d\"}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score
+        assert d.tonic == 50.0 && d.minor
+        let w = heard("{\"sound\": {\"music\": \"warm\", \"key\": \"D\"}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score
+        assert w.tonic == 50.0 && !w.minor
+        let f = heard("{\"sound\": {\"music\": \"club\", \"key\": \"F# MAJOR\"}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score
+        assert f.tonic == 54.0 && !f.minor
+        let b = heard("{\"sound\": {\"music\": \"epic\", \"key\": \"Bb\"}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score
+        assert b.tonic == 46.0 && b.minor
+        let lower = heard("{\"sound\": {\"music\": \"warm\", \"key\": \"d minor\"}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score
+        assert lower.tonic == 50.0 && lower.minor
+    }
+}
+
+test "ambient is loud enough, never clips and always comes out the same" { provide { std.sys.Host } { plays_well("ambient") } }
+
+test "motif and per-bus mix controls shape the sound" {
+    provide { std.sys.Host } {
+        let plain = "{\"sound\": {\"music\": \"warm\"}, \"scenes\": [{\"duration\": 2, \"layers\": []}]}"
+        let motif = "{\"sound\": {\"music\": \"warm\", \"motif\": [0, 2, 4, 7]}, \"scenes\": [{\"duration\": 2, \"layers\": []}]}"
+        let names = "{\"sound\": {\"music\": \"ambient\", \"motif\": [\"C4\", \"E4\", \"G4\"]}, \"scenes\": [{\"duration\": 2, \"layers\": []}]}"
+        let a = heard(plain).score
+        let b = heard(motif).score
+        let c = heard(names).score
+        assert b.motif.len() == 4 && c.motif.len() == 3
+        let wa = a.mix(2.0).wave
+        let wb = b.mix(2.0).wave
+        let wc = c.mix(2.0).wave
+        assert wa.l != wb.l
+        assert wc.l != wa.l
+        let wb2 = b.mix(2.0).wave
+        assert wb.l == wb2.l
+        // Per-bus controls change the mix without breaking its level.
+        let club = heard("{\"sound\": {\"music\": \"club\"}, \"scenes\": [{\"duration\": 2, \"layers\": []}]}").score
+        let nodrum = heard("{\"sound\": {\"music\": \"club\", \"drums\": 0, \"bass\": 0.6, \"lead\": 0.7, \"fx\": 0.4, \"reverb\": 1.3}, \"scenes\": [{\"duration\": 2, \"layers\": []}]}").score
+        let d1 = club.mix(2.0).wave
+        let d2 = nodrum.mix(2.0).wave
+        assert d1.l != d2.l
+        assert nodrum.mix(2.0).peak < 0.8
+        // Validation
+        assert wrong(uneven("{\"music\": \"warm\", \"drums\": 3}"))[0].starts_with("sound.drums: ")
+        assert wrong(uneven("{\"music\": \"warm\", \"reverb\": -1}"))[0].starts_with("sound.reverb: ")
+        assert wrong(uneven("{\"music\": \"warm\", \"motif\": [\"H4\"]}"))[0].starts_with("sound.motif[0]: ")
+        assert wrong(uneven("{\"music\": \"warm\", \"motif\": [100]}"))[0].starts_with("sound.motif[0]: ")
+        assert wrong(uneven("{\"music\": \"warm\", \"motif\": 4}"))[0].starts_with("sound.motif: ")
+        // A number on "music" is a mix level; a name is still the mood.
+        assert heard("{\"sound\": {\"music\": 0.5}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score.mix_music == 0.5
+        assert heard("{\"sound\": {\"music\": \"ambient\"}, \"scenes\": [{\"duration\": 1, \"layers\": []}]}").score.mood == 4
+    }
+}
+
+test "Score.at gives beat phase, bar, hit and energy" {
+    provide { std.sys.Host } {
+        let s = heard("{\"sound\": \"warm\", \"scenes\": [{\"duration\": 9, \"energy\": [[0, 0.2], [2, 0.8]], \"layers\": []}]}").score
+        let b = s.beat(9.0)
+        assert b.steps.len() > 20
+        let p0 = s.at(0.0)
+        assert std.f64.abs(p0.beat) < 0.001 && std.f64.abs(p0.bar) < 0.001
+        assert p0.hit > 0.99
+        assert std.f64.abs(p0.energy - 0.2) < 0.01
+        let mid = s.at(1.0)
+        assert std.f64.abs(mid.energy - 0.5) < 0.02
+        let full = s.at(3.0)
+        assert std.f64.abs(full.energy - 0.8) < 0.01
+        let low = s.at(b.steps[2].t)
+        assert low.hit > 0.0 && low.hit < p0.hit * 0.5
+        let p1 = s.at(b.steps[4].t)
+        assert std.f64.abs(p1.beat - 1.0) < 0.001
+        assert p1.hit > 0.99
+        assert p1.hit > low.hit
+        let pbar = s.at(b.steps[16].t)
+        assert pbar.bar >= 1.0 && pbar.beat >= 4.0
+        assert pbar.hit > 0.99
+    }
+}
