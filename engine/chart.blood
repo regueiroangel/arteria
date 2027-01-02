@@ -1,0 +1,534 @@
+namespace arteria
+
+// "type": "chart": numbers as bars, columns or a ring. They grow from zero while their values count up, and land on exactly what the file says. All of it is texts, boxes and paths in one group.
+
+const CHART_KEYS: [str; 25] = ["kind", "data", "max", "unit", "prefix", "decimals", "thousands", "showValues", "stagger", "duration", "title", "subtitle", "totalLabel", "thickness", "barRadius", "color", "accent", "textColor", "mutedColor", "trackColor", "fill", "stroke", "strokeWidth", "backdropBlur", "padding"]
+const CHARTS: [str; 3] = ["hbar", "bar", "donut"]
+const MOST_BITS: u64 = 12
+
+/// One value of a chart. `own` is the colour it asks for, `path` its place in the file.
+struct Bit { name: str, v: f64, own: Option<Rgba>, path: str }
+
+/// A chart while it is being put together. `k` is how many pixels one of its design has, `top` what a full bar or a whole ring is worth.
+/// Value `i` begins at `start + i * gap` and takes `secs`. `railed`: the full length shows behind every bar. Capitals less high than `least` are hard to read.
+struct Plot { path: str, bits: Vec<Bit>, dyes: Vec<Rgba>, top: f64, plain: Vec<Font>, bold: Vec<Font>, prefix: str, unit: str, decimals: u64, comma: str, shows: bool, ink: Rgba, soft: Rgba, rail: Rgba, railed: bool, k: f64, least: f64, start: f64, gap: f64, secs: f64, thick: f64, round: f64, out: Vec<Layer> }
+
+/// The same colour with only `k` of its strength.
+fn Rgba.faded(c: Rgba, k: f64) -> Rgba { Rgba { r: c.r, g: c.g, b: c.b, a: (c.a.to_f64() * k + 0.5).to_u8() } }
+
+/// How light a paint is, from 0 to 1, over a ground as light as `under`.
+fn Paint.light(p: Paint, under: f64) -> f64 {
+    let all: Vec<Rgba> = []
+    for s in p.stops { all.push(s.c) }
+    if all.len() == 0 { all.push(p.c) }
+    let sum = 0.0
+    for c in all { let a = c.a.to_f64() / 255.0; sum += (0.2126 * c.r.to_f64() + 0.7152 * c.g.to_f64() + 0.0722 * c.b.to_f64()) / 255.0 * a + under * (1.0 - a) }
+    sum / all.len().to_f64()
+}
+
+/// `text` broken at the space that leaves its longer half shortest, and how wide it is then.
+fn in_two(fonts: Vec<Font>, text: str, size: f64, weight: f64, width: f64) -> (str, f64) {
+    let best = text.clone()
+    let least = room_of(fonts, text, size, weight, width).0
+    let words = text.split(" ")
+    for i in 1..words.len() {
+        let a = from_words(words, 0, i)
+        let b = from_words(words, i, words.len())
+        let w = std.f64.max(room_of(fonts, a, size, weight, width).0, room_of(fonts, b, size, weight, width).0)
+        if w < least { least = w; best = "$a\n$b" }
+    }
+    (best, least)
+}
+
+/// The size, `size` at most, at which every one of `names` fits in `room`: in one line, or broken in two where that keeps them larger.
+fn fitted(fonts: Vec<Font>, names: Vec<str>, size: f64, room: f64, two: bool) -> (f64, Vec<str>) {
+    let wide = 0.0
+    for s in names { wide = std.f64.max(wide, room_of(fonts, s, size, 700.0, 100.0).0) }
+    if wide <= room { return (size, names.clone()) }
+    let one = size * room / wide
+    if !two { return (one, names.clone()) }
+    let out: Vec<str> = []
+    let long = 0.0
+    for s in names {
+        let w = room_of(fonts, s, size, 700.0, 100.0).0
+        if w <= room { long = std.f64.max(long, w); out.push(s.clone()); continue }
+        let (broken, half) = in_two(fonts, s, size, 700.0, 100.0)
+        long = std.f64.max(long, half)
+        out.push(broken)
+    }
+    let both = size * std.f64.min(1.0, room / long)
+    if both > one * 1.12 { (both, out) } else { (one, names.clone()) }
+}
+
+// ---- what the file says
+
+/// "data": what the chart shows.
+fn Reader.bits(mut r: Reader, v: std.json.Value, path: str) -> Vec<Bit> {
+    let here = "$path.data"
+    let like = "[{\"label\": \"Arteria\", \"value\": 1.7}, {\"label\": \"Others\", \"value\": 8}]"
+    let .Some(x) = v.get_view("data") else { r.no(here, "missing: write the values of the chart here, like $like"); return [] }
+    if !x.is_array() { r.no(here, "expected a list like $like, got ${shown(x)}"); return [] }
+    if x.len() == 0 { r.no(here, "expected at least one value, like $like, got an empty list"); return [] }
+    if x.len() > MOST_BITS { r.no(here, "expected at most $MOST_BITS values, got ${x.len()}: put the small ones together in one called \"Other\"") }
+    let out: Vec<Bit> = []
+    for i in 0..std.num.min(MOST_BITS, x.len()) {
+        let .Some(q) = x.at_view(i) else { continue }
+        let p = "$here[$i]"
+        if !q.is_object() { r.no(p, "expected an object like {\"label\": \"Arteria\", \"value\": 1.7}, got ${shown(q)}"); continue }
+        r.keys(q, p, ["label", "value", "color"])
+        if q.get_view("label") is .None { r.no("$p.label", "missing: say what this is the value of") }
+        if q.get_view("value") is .None { r.no("$p.value", "missing: write its number here") }
+        let n = r.num(q, "value", p, 0.0, 0.0, 1.0e300)
+        if n > 1.0e12 { r.no("$p.value", "$n is too large to write out: give it in millions or billions and say so in \"unit\""); n = 0.0 }
+        out.push(Bit { name: std.text.trim(r.text(q, "label", p, "")), v: n, own: if q.get_view("color") is .Some(_) { .Some(r.tint(q, "color", p, CLEAR)) } else { .None }, path: p })
+    }
+    out
+}
+
+/// "max": what a full bar or a whole ring is worth, if not the largest value or all of them together.
+fn Reader.ceiling(mut r: Reader, v: std.json.Value, path: str, least: f64, what: str) -> f64 {
+    let .Some(x) = v.get_view("max") else { return least }
+    let .Some(q) = x.as_f64() else { r.no("$path.max", "expected a number, got ${shown(x)}"); return least }
+    if q <= 0.0 { r.no("$path.max", "expected a number above 0, got ${shown(x)}"); return least }
+    if q < least * 0.999999 { r.no("$path.max", "${short(q)} is less than $what, ${short(least)}"); return least }
+    q
+}
+
+/// The colour of every value: its own, or what "color" and "accent" say, or the next of a set that colour-blind eyes tell apart too.
+/// When one of them stands out the others step back.
+fn dyes_of(bits: Vec<Bit>, ring: bool, color: Option<Rgba>, accent: Option<Rgba>, quiet: Rgba, dark: bool) -> Vec<Rgba> {
+    let set = if dark { ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"] } else { ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"] }
+    let owned: u64 = 0
+    for b in bits { if b.own is .Some(_) { owned += 1 } }
+    let led = owned > 0 || accent is .Some(_)
+    let n = bits.len().to_f64()
+    let out: Vec<Rgba> = []
+    for i in 0..bits.len() {
+        // Parts of one ring touch: each is a step quieter than the one before.
+        let step = if ring { 1.0 - 0.72 * i.to_f64() / std.f64.max(1.0, n - 1.0) } else { 1.0 }
+        out.push(if bits[i].own is .Some(c) { c } else if i == 0 && accent is .Some(c) { c } else if color is .Some(c) { c.faded(step) } else if led { quiet.faded(if ring { 1.25 * step } else { 1.0 }) } else if !ring { dye(set[0]) } else if i < 8 { dye(set[i]) } else { quiet.faded(1.2 - 0.25 * (i - 8).to_f64()) })
+    }
+    out
+}
+
+fn Reader.chart(mut r: Reader, v: std.json.Value, path: str, start: f64) -> Board needs { std.sys.Fs } {
+    let u = std.f64.min(r.w, r.h) / 1080.0
+    let kind = r.pick(v, "kind", path, CHARTS, 0)
+    let ring = kind == 2
+    let had = r.bad.len()
+    let bits = r.bits(v, path)
+    let most = 0.0
+    let sum = 0.0
+    let whole = true
+    for b in bits { most = std.f64.max(most, b.v); sum += b.v; if std.f64.floor(b.v) != b.v { whole = false } }
+    let top = r.ceiling(v, path, if ring { sum } else { most }, if ring { "all the values together" } else { "the largest value" })
+    if ring && bits.len() > 0 && sum <= 0.0 && r.bad.len() == had { r.no("$path.data", "a ring needs at least one value above 0") }
+    let places = r.num(v, "decimals", path, if whole { 0.0 } else { 1.0 }, 0.0, 6.0)
+    if std.f64.floor(places) != places { r.no("$path.decimals", "expected a whole number from 0 to 6, got ${short(places)}") }
+    let prefix = r.text(v, "prefix", path, "")
+    let unit = r.text(v, "unit", path, "")
+    let comma = r.text(v, "thousands", path, ",")
+    let shows = r.flag(v, "showValues", path, true)
+    let gap = r.num(v, "stagger", path, 0.1, 0.0, 60.0)
+    let secs = r.num(v, "duration", path, 0.7, 0.0, 600.0)
+    let title = r.text(v, "title", path, "")
+    let under = r.text(v, "subtitle", path, "")
+    let wide = r.num(v, "w", path, 0.0, 1.0, 1.0e5)
+    let high = r.num(v, "h", path, 0.0, 1.0, 1.0e5)
+    let thick = r.num(v, "thickness", path, 0.0, 1.0, 5000.0)
+
+    // A card behind it all, when the file gives it a colour, a line or glass.
+    let frost = r.track(v, "backdropBlur", path, 0.0, 0.0)
+    let glass = !frost.is(0.0)
+    let card = glass || v.get_view("fill") is .Some(_) || v.get_view("stroke") is .Some(_)
+    let fill = r.paint(v, "fill", path, if !glass { CLEAR } else if r.paper < 0.5 { dye("#0e1117a6") } else { dye("#ffffffb3") })
+    let edge = r.tint(v, "stroke", path, CLEAR)
+    let line = r.num(v, "strokeWidth", path, if edge.a > 0 { 2.0 * u } else { 0.0 }, 0.0, 1000.0)
+    let pad = r.num(v, "padding", path, if card { 48.0 * u } else { 0.0 }, 0.0, 5000.0)
+    let radius = r.num(v, "radius", path, if card { 24.0 * u } else { 8.0 * u }, 0.0, 5000.0)
+    let round = r.num(v, "barRadius", path, if card { 8.0 * u } else { radius }, 0.0, 5000.0)
+    let shadow: Option<Shadow> = if card { r.shadow(v, path) } else { .None }
+
+    // Light letters on a dark ground, dark ones on a light ground.
+    let dark = fill.light(r.paper) < 0.5
+    let ink = r.tint(v, "textColor", path, if dark { dye("#f4f5f7") } else { dye("#15181f") })
+    let soft = r.tint(v, "mutedColor", path, ink.faded(if dark { 0.66 } else { 0.70 }))
+    let quiet = if v.get_view("mutedColor") is .Some(_) { soft } else { ink.faded(if dark { 0.40 } else { 0.48 }) }
+    let rail = r.tint(v, "trackColor", path, ink.faded(0.10))
+    let color: Option<Rgba> = if v.get_view("color") is .Some(_) { .Some(r.tint(v, "color", path, ink)) } else { .None }
+    let accent: Option<Rgba> = if v.get_view("accent") is .Some(_) { .Some(r.tint(v, "accent", path, ink)) } else { .None }
+    let dyes = dyes_of(bits, ring, color, accent, quiet, dark)
+    // What is in the middle of a ring: how much it all is, or one value when that says more.
+    let percents = ring && std.text.trim(unit) == "%" && std.f64.abs(sum - 100.0) < 0.51 && v.get_view("totalLabel") is .None
+    let middle = r.text(v, "totalLabel", path, if bits.len() == 1 || (percents && bits.len() > 0) { bits[0].name } else { "total" })
+
+    let names = ""
+    for b in bits { names.push(b.name) }
+    let digits = "0123456789.-$comma$prefix$unit"
+    r.wants(2, "$names$under$middle")
+    r.wants(3, "$digits$title")
+    if r.bad.len() > had || bits.len() == 0 { return Board.none() }
+
+    let p = Plot { path: path.clone(), bits, dyes, top: if top > 0.0 { top } else { 1.0 }, plain: r.ruler(2, "$names$under$middle"), bold: r.ruler(3, "$digits$title"), prefix, unit, decimals: places.to_u64(), comma, shows, ink, soft, rail, railed: v.get_view("trackColor") is .Some(_) || v.get_view("max") is .Some(_), k: u, least: 21.6 * u, start, gap, secs, thick, round, out: [] }
+    let n = p.bits.len().to_f64()
+    // How high it is at its own size, and how low it can be made before its letters have to shrink.
+    let head = (if title.len() > 0 { 32.0 } else { 0.0 }) + (if under.len() > 0 { 23.0 } else { 0.0 }) + (if title.len() > 0 && under.len() > 0 { 24.0 } else { 0.0 }) + (if title.len() + under.len() > 0 { 50.0 } else { 0.0 })
+    let body = if kind == 0 { n * 92.0 - 42.0 } else if kind == 1 { 470.0 } else { std.f64.max(400.0, n * 60.0) }
+    let low = if kind == 0 { n * 46.0 } else if kind == 1 { 200.0 } else { std.f64.max(200.0, n * 42.0) }
+    let w = if wide > 0.0 { wide } else { std.f64.min((if ring { 980.0 } else { 1100.0 }) * u + 2.0 * pad, r.w * 0.86) }
+    let inner = w - 2.0 * pad
+    if inner < 60.0 * u { if pad > 0.0 { r.no("$path.padding", "${short(pad)} on every side leaves no room for the chart, which is ${short(w)} wide") } else { r.no("$path.w", "${short(w)} is not wide enough for a chart") }; return Board.none() }
+    // In a large box everything is larger.
+    let grow = inner / ((if ring { 860.0 } else { 960.0 }) * u)
+    let room = (if high > 0.0 { high } else { r.h * 0.86 }) - 2.0 * pad
+    if high > 0.0 { grow = std.f64.min(grow, room / ((head + body) * u)) } else { grow = std.f64.min(1.25, grow) }
+    grow = std.f64.max(1.0, std.f64.min(1.6, grow))
+    if room < (head + low) * u { grow = room / ((head + low) * u) }
+    if grow < 0.2 { r.no("$path.h", "${short(room + 2.0 * pad)} is not high enough for a chart with ${p.bits.len()} values"); return Board.none() }
+    p.k = u * grow
+    let h = if high > 0.0 { high } else { std.f64.ceil(std.f64.min(room, (head + body) * p.k) + 2.0 * pad) }
+    if card {
+        let l = bare(path, Kind.Box { fill: move fill, line: edge, thick: line }, 0.0, 0.0)
+        l.w = Track.still(w)
+        l.h = Track.still(h)
+        l.radius = Track.still(radius)
+        l.thick = Track.still(line)
+        l.frost = move frost
+        l.shadow = shadow
+        p.out.push(move l)
+    }
+    let y = pad
+    if title.len() > 0 { p.heading("$path.title", title, 3, 44.0, p.ink, pad, y, inner); y += 32.0 * p.k }
+    if under.len() > 0 { if title.len() > 0 { y += 24.0 * p.k }; p.heading("$path.subtitle", under, 2, 31.0, p.soft, pad, y, inner); y += 23.0 * p.k }
+    let air = if y > pad { 50.0 * p.k } else { 0.0 }
+    let used = inner
+    let why = if kind == 0 { p.rows(pad, y, inner, h - pad - y, air > 0.0) } else if kind == 1 { p.columns(pad, y + air, inner, h - pad - y - air) } else { let (says, far) = p.ring(pad, y + air, inner, h - pad - y - air, wide > 0.0, sum, middle, percents); used = far; says }
+    if why.len() > 0 { r.no("$path.w", why); return Board.none() }
+    // A ring whose width nobody gave is as wide as what there is to see.
+    if ring && wide <= 0.0 {
+        used = std.f64.max(used, std.f64.max(room_of(p.bold, title, 44.0 * p.k, 700.0, 100.0).0, room_of(p.plain, under, 31.0 * p.k, 700.0, 100.0).0))
+        w = std.f64.min(w, std.f64.ceil(used + 2.0 * pad))
+        if card { p.out[0].w = Track.still(w) }
+    }
+    if r.ask.follow && v.get_view("sound") is .None && secs > 0.0 { r.ask.cues.push(Cue { kind: "counter", at: r.at + start, secs: gap * (n - 1.0) + secs, volume: 0.6, pitch: 0.0, pan: 0.0, n: 0, own: false, path: "$path.data" }) }
+    let Plot { out, .. } = move p
+    Board { inside: move out, w, h, shaded: card }
+}
+
+// ---- its parts
+
+/// From `a` to `b` while value `i` grows.
+fn Plot.grows(p: Plot, i: u64, a: f64, b: f64) -> Track { let t = p.start + i.to_f64() * p.gap; if p.secs <= 0.0 { Track.still(b) } else { glide_to(t, a, t + p.secs, b, "out-expo") } }
+
+/// Letters that had to be set too small are all of one size: `check` hears of them once, from the longest.
+fn Plot.speaks(p: Plot, all: Vec<str>, i: u64, size: f64) -> bool {
+    let far: u64 = 0
+    for k in 0..all.len() { if all[k].len() > all[far].len() { far = k } }
+    size * 0.72 >= p.least || i == far
+}
+
+/// What comes in with value `i`: a short way, out of nothing.
+fn Plot.comes(p: Plot, mut l: Layer, i: u64, dx: f64, dy: f64) {
+    l.start = p.start + i.to_f64() * p.gap
+    if p.secs > 0.0 { l.enter = Fx { kind: .Move, dx, dy, secs: std.f64.min(0.45, p.secs), ease: ease_or("out-cubic"), far: 14.0 * p.k, gap: 0.0, by: .All } }
+}
+
+/// A line of text that hangs on `ax, ay` of its box. `size` counts in pixels of the design.
+fn Plot.said(p: Plot, path: str, text: str, font: u64, size: f64, c: Rgba, x: f64, y: f64, ax: f64, ay: f64) -> Layer {
+    let l = bare(path, Kind.Words { w: Words.of([Span { text: text.clone(), c, font }], size, ax, false) }, x, y)
+    l.ax = ax
+    l.ay = ay
+    l
+}
+
+fn Plot.heading(mut p: Plot, path: str, text: str, font: u64, size: f64, c: Rgba, x: f64, y: f64, room: f64) {
+    let l = p.said(path, text, font, size * p.k, c, x, y, 0.0, 0.0)
+    l.kind = Kind.Words { w: { let q = Words.of([Span { text: text.clone(), c, font }], size * p.k, 0.0, false); q.most = room; q } }
+    p.comes(mut l, 0, 0.0, -1.0)
+    p.out.push(move l)
+}
+
+/// The number of value `i`, or of all of them together, that counts up to `v`.
+fn Plot.number(p: Plot, path: str, i: u64, v: f64, size: f64, c: Rgba, x: f64, y: f64, ax: f64, ay: f64) -> Layer {
+    let q = Words.of([Span { text: "${p.prefix}{value}${p.unit}", c, font: 3 }], size, ax, false)
+    q.tabular = true
+    q.live = true
+    q.decimals = p.decimals
+    q.comma = p.comma.clone()
+    let l = bare(path, Kind.Words { w: move q }, x, y)
+    l.ax = ax
+    l.ay = ay
+    l.value = p.grows(i, 0.0, v)
+    // Digits that change while the shutter is open would lie over each other.
+    l.smear = 0.0
+    l.start = p.start + i.to_f64() * p.gap
+    if p.secs > 0.0 { l.enter = Fx { kind: .Fade, dx: 0.0, dy: 0.0, secs: std.f64.min(0.2, p.secs), ease: ease_or("out-cubic"), far: 0.0, gap: 0.0, by: .All } }
+    l
+}
+
+/// How wide a value is once it is there.
+fn Plot.wide(p: Plot, v: f64, size: f64) -> f64 {
+    let q = Words.of([Span { text: "", c: CLEAR, font: 0 }], size, 0.0, false)
+    q.tabular = true
+    q.decimals = p.decimals
+    q.comma = p.comma.clone()
+    let s = "${p.prefix}${q.figure(v)}${p.unit}"
+    if p.bold.len() == 0 { room_of(p.bold, s, size, 700.0, 100.0).0 } else { lay(q, p.bold, [s], Wear.plain(), []).w }
+}
+
+/// A bar `long` by `thick` with its foot, which is square, on the zero line. It lies and grows to the right, or stands and grows up.
+fn Plot.bar(p: Plot, path: str, i: u64, x: f64, y: f64, long: f64, thick: f64, up: bool, c: Rgba, rail: bool) -> Option<Layer> {
+    if long <= 0.01 { return .None }
+    let r = std.f64.min(p.round, std.f64.min(thick / 2.0, long))
+    let (w, h) = if up { (thick, long) } else { (long, thick) }
+    let turn = if r > 0.01 { true } else { false }
+    let d = if !turn { "M0 0 H${fixed(w, 3)} V${fixed(h, 3)} H0 Z" } else if up { "M0 ${fixed(h, 3)} V${fixed(r, 3)} A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 ${fixed(r, 3)} 0 H${fixed(w - r, 3)} A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 ${fixed(w, 3)} ${fixed(r, 3)} V${fixed(h, 3)} Z" } else { "M0 0 H${fixed(w - r, 3)} A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 ${fixed(w, 3)} ${fixed(r, 3)} V${fixed(h - r, 3)} A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 ${fixed(w - r, 3)} ${fixed(h, 3)} H0 Z" }
+    let .Some(l) = filled(path, d, c) else { return .None }
+    let q = l.clone()
+    q.x = Track.still(x)
+    q.y = Track.still(y)
+    if up { q.ay = 1.0 }
+    if q.kind is .Path { shape } { let s = shape.clone(); s.free = false; q.kind = Kind.Path { shape: move s } }
+    q.w = Track.still(w)
+    q.h = Track.still(h)
+    if rail { return .Some(q) }
+    // A side of nothing at all would count as one that was not given.
+    if up { q.h = p.grows(i, 0.001, h) } else { q.w = p.grows(i, 0.001, w) }
+    q.start = p.start + i.to_f64() * p.gap
+    .Some(q)
+}
+
+/// Bars that lie, one under the other: label, bar, value. `headed`: there is a title above them. Says what is wrong when they do not fit.
+fn Plot.rows(mut p: Plot, x: f64, y: f64, w: f64, h: f64, headed: bool) -> str {
+    let k = p.k
+    let n = p.bits.len()
+    let some = n.to_f64()
+    // The title stands a little farther off than the bars do from each other.
+    let gaps = some - 1.0 + (if headed { 1.18 } else { 0.0 })
+    let thick = std.f64.min(0.54 * h / (some * 0.54 + gaps * 0.46), 60.0 * k)
+    if p.thick > 0.0 { thick = std.f64.min(p.thick, h / (some + gaps * 0.1)) }
+    let free = if gaps > 0.0 { (h - some * thick) / gaps } else { 0.0 }
+    let pitch = thick + free
+    let first = y + (if headed { 1.18 * free } else { 0.0 }) + (if n == 1 && !headed { (h - thick) / 2.0 } else { 0.0 })
+    let names: Vec<str> = []
+    for b in p.bits { names.push(b.name.clone()) }
+    let (size, labels) = fitted(p.plain, names, 34.0 * k, w * 0.36, n == 1 || pitch > 72.0 * k)
+    let side = 0.0
+    for s in labels { for q in s.split("\n") { side = std.f64.max(side, room_of(p.plain, q, size, 700.0, 100.0).0) } }
+    if side > 0.0 { side += 30.0 * k }
+    let room = w - side
+    let wides: Vec<f64> = []
+    let widest = 0.0
+    for b in p.bits { let q = p.wide(b.v, 36.0 * k); wides.push(q); widest = std.f64.max(widest, q) }
+    // Without a track behind the bars every value rides on the end of its own.
+    let full = room
+    if p.shows && p.railed { full = room - widest - 26.0 * k }
+    if p.shows && !p.railed { for i in 0..n { if p.bits[i].v > 0.0 { full = std.f64.min(full, (room - 20.0 * k - wides[i]) * p.top / p.bits[i].v) } } }
+    if full < 40.0 * k { return "${short(w)} wide leaves no room for bars between the labels and the values" }
+    let words: Vec<Layer> = []
+    for i in 0..n {
+        let b = p.bits[i]
+        let at = first + i.to_f64() * pitch
+        let mid = at + thick / 2.0
+        let long = full * b.v / p.top
+        if p.railed { if p.bar("${b.path} (track)", i, x + side, at, full, thick, false, p.rail, true) is .Some(l) { p.out.push(l) } }
+        if p.bar("${b.path} (bar)", i, x + side, at, long, thick, false, p.dyes[i], false) is .Some(l) { p.out.push(l) }
+        if labels[i].len() > 0 {
+            let l = p.said("${b.path}.label", labels[i], 2, size, p.ink, x, mid, 0.0, 0.5)
+            l.judged = p.speaks(labels, i, size)
+            p.comes(mut l, i, 1.0, 0.0)
+            words.push(move l)
+        }
+        if p.shows {
+            let l = p.number("${b.path}.value", i, b.v, 36.0 * k, p.ink, if p.railed { x + w } else { 0.0 }, mid, if p.railed { 1.0 } else { 0.0 }, 0.5)
+            if !p.railed { l.x = p.grows(i, x + side + 20.0 * k, x + side + long + 20.0 * k) }
+            words.push(move l)
+        }
+    }
+    for l in words { p.out.push(l.clone()) }
+    ""
+}
+
+/// Bars that stand side by side on one line: value, bar, label.
+fn Plot.columns(mut p: Plot, x: f64, y: f64, w: f64, h: f64) -> str {
+    let k = p.k
+    let n = p.bits.len()
+    let pitch = w / n.to_f64()
+    let thick = if p.thick > 0.0 { std.f64.min(p.thick, pitch) } else { std.f64.min(0.56 * pitch, 132.0 * k) }
+    let names: Vec<str> = []
+    for b in p.bits { names.push(b.name.clone()) }
+    let (size, labels) = fitted(p.plain, names, 34.0 * k, pitch - 18.0 * k, true)
+    let lines = 0.0
+    for s in labels { if s.len() > 0 { lines = std.f64.max(lines, s.split("\n").len().to_f64()) } }
+    let below = if lines > 0.0 { 26.0 * k + 0.73 * size + (lines - 1.0) * 1.2 * size } else { 2.0 * k }
+    let figure = 36.0 * k
+    for b in p.bits { figure = std.f64.min(figure, 36.0 * k * (pitch - 12.0 * k) / std.f64.max(1.0, p.wide(b.v, 36.0 * k))) }
+    let above = if p.shows { 0.73 * figure + 18.0 * k } else { 0.0 }
+    let foot = y + h - below
+    let full = foot - y - above
+    if full < 30.0 * k || pitch < 24.0 * k { return "${short(w)} x ${short(h)} leaves no room for $n columns with their labels and values" }
+    let words: Vec<Layer> = []
+    for i in 0..n {
+        let b = p.bits[i]
+        let mid = x + (i.to_f64() + 0.5) * pitch
+        let long = full * b.v / p.top
+        if p.railed { if p.bar("${b.path} (track)", i, mid - thick / 2.0, foot, full, thick, true, p.rail, true) is .Some(l) { p.out.push(l) } }
+        if p.bar("${b.path} (bar)", i, mid - thick / 2.0, foot, long, thick, true, p.dyes[i], false) is .Some(l) { p.out.push(l) }
+        if labels[i].len() > 0 {
+            let l = p.said("${b.path}.label", labels[i], 2, size, p.ink, mid, foot + 26.0 * k, 0.5, 0.0)
+            l.judged = p.speaks(labels, i, size)
+            p.comes(mut l, i, 0.0, -1.0)
+            words.push(move l)
+        }
+        if p.shows {
+            let l = p.number("${b.path}.value", i, b.v, figure, p.ink, mid, foot - full - 18.0 * k, 0.5, 1.0)
+            l.judged = figure * 0.72 >= p.least || i == 0
+            if !p.railed { l.y = p.grows(i, foot - 18.0 * k, foot - long - 18.0 * k) }
+            words.push(move l)
+        }
+    }
+    let ground = std.f64.max(1.0, 2.0 * k)
+    p.out.push(slab("${p.path} (zero)", x, foot, w, ground, 0.0, p.ink.faded(0.28)))
+    for l in words { p.out.push(l.clone()) }
+    ""
+}
+
+/// A part of a circle, from `a` to `b` of the way round, clockwise from the top.
+fn arc_of(cx: f64, cy: f64, r: f64, a: f64, b: f64) -> str {
+    let s = ""
+    // In steps of less than half a turn there is only one way round.
+    let n = std.num.max(1u64, std.f64.ceil((b - a) * 3.0).to_u64())
+    for i in 0..n + 1 {
+        let q = (a + (b - a) * i.to_f64() / n.to_f64()) * 6.283185307179586
+        s.push("${if i == 0 { "M" } else { " A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 " }}${fixed(cx + r * std.f64.sin(q), 3)} ${fixed(cy - r * std.f64.cos(q), 3)}")
+    }
+    s
+}
+
+fn Plot.arc(p: Plot, path: str, cx: f64, cy: f64, r: f64, thick: f64, a: f64, b: f64, c: Rgba) -> Option<Layer> {
+    let .Some(l) = filled(path, arc_of(cx, cy, r, a, b), CLEAR) else { return .None }
+    let q = l.clone()
+    if q.kind is .Path { shape } { let s = shape.clone(); s.ink = Paint.solid(c); q.kind = Kind.Path { shape: move s } }
+    q.thick = Track.still(thick)
+    .Some(q)
+}
+
+/// A ring with what it adds up to in its middle, and what each part is beside it or under it. `given`: the file says how wide it has to be. Says what is wrong when it does not fit, and how wide it came out.
+fn Plot.ring(mut p: Plot, x: f64, y: f64, w: f64, h: f64, given: bool, sum: f64, middle: str, percents: bool) -> (str, f64) {
+    let k = p.k
+    let n = p.bits.len()
+    let some = n.to_f64()
+    // One part needs no list: its name is in the middle.
+    let listed = n > 1
+    let widest = 0.0
+    for b in p.bits { widest = std.f64.max(widest, p.wide(b.v, 34.0 * k)) }
+    if !p.shows { widest = 0.0 }
+    let beside = !listed || w >= 700.0 * k
+    let row = std.f64.min(64.0 * k, if beside { h / some } else { h * 0.45 / some })
+    let names: Vec<str> = []
+    for b in p.bits { names.push(b.name.clone()) }
+    let mark = 22.0 * k
+    let air = 64.0 * k
+    let between = if p.shows { 36.0 * k } else { 0.0 }
+    let d = if beside { std.f64.min(h, if listed { w * 0.48 } else { w }) } else { std.f64.min(w, h - row * some - 30.0 * k) }
+    let size = 34.0 * k
+    let labels = names.clone()
+    if listed {
+        let aside = mark + 20.0 * k + between
+        let most = d
+        let best = 0.0
+        // Long names get more room from a smaller ring, and two lines each when there is height for them.
+        for step in 0..6u64 {
+            let try_d = if beside { most * (1.0 - 0.08 * step.to_f64()) } else { d }
+            let room = if beside { w - try_d - air - aside } else { w - aside }
+            if room < 40.0 * k { continue }
+            let two = h / some > 80.0 * k && beside
+            let (q, set) = fitted(p.plain, names, 34.0 * k, std.f64.max(1.0, room - widest), two)
+            if q < 34.0 * k {
+                // Names and values get smaller together: look for the size at which both just fit.
+                let fits = 0.0
+                let over = 34.0 * k
+                for _ in 0..7u64 {
+                    let mid = (fits + over) / 2.0
+                    let (can, lines) = fitted(p.plain, names, 34.0 * k, std.f64.max(1.0, room - widest * mid / (34.0 * k)), two)
+                    if can >= mid { fits = mid; set = lines.clone() } else { over = mid }
+                }
+                q = fits
+            }
+            if q > best * 1.04 { best = q; d = try_d; size = q; labels = move set }
+            if best >= 33.0 * k || !beside { break }
+        }
+        if best <= 0.0 { return ("${short(w)} wide leaves no room for the names beside the ring", w) }
+        for s in labels { if s.contains("\n") { row = std.f64.max(row, std.f64.min(h / some, 88.0 * k)) } }
+        if row < 1.28 * size { size = row / 1.28 }
+    }
+    if d < 90.0 * k { return ("${short(w)} x ${short(h)} leaves no room for a ring and its $n values", w) }
+    let thick = if p.thick > 0.0 { std.f64.min(p.thick, d / 2.0) } else { d * 0.15 }
+    let radius = (d - thick) / 2.0
+    let cx = if beside && listed { x + d / 2.0 } else { x + w / 2.0 }
+    let cy = if beside { y + h / 2.0 } else { y + d / 2.0 }
+    if p.arc("${p.path} (track)", cx, cy, radius, thick, 0.0, 1.0, p.rail) is .Some(l) { p.out.push(l) }
+    let at = 0.0
+    // A little of the ground shows between two parts.
+    let parts: u64 = 0
+    for b in p.bits { if b.v > 0.0 { parts += 1 } }
+    let seam = if parts > 1 || p.top > sum * 1.000001 { 4.0 * k / (6.283185307179586 * radius) } else { 0.0 }
+    for i in 0..n {
+        let b = p.bits[i]
+        let part = b.v / p.top
+        let cut = std.f64.min(seam / 2.0, part * 0.25)
+        if part > 0.0 { if p.arc("${b.path} (part)", cx, cy, radius, thick, at + cut, at + part - cut, p.dyes[i]) is .Some(l) {
+            let q = l.clone()
+            q.to = p.grows(i, 0.0, 1.0)
+            q.start = p.start + i.to_f64() * p.gap
+            p.out.push(move q)
+        } }
+        at += part
+    }
+    let hole = d - 2.0 * thick
+    if hole > 70.0 * k {
+        // All of it, or the first part when percents only add up to a hundred.
+        let v = if percents { p.bits[0].v } else { sum }
+        let size = std.f64.min(hole * 0.34, 120.0 * k)
+        if p.shows { size *= std.f64.min(1.0, hole * 0.76 / std.f64.max(1.0, p.wide(v, size))) }
+        let small = std.f64.min(32.0 * k, 32.0 * k * hole * 0.66 / std.f64.max(1.0, room_of(p.plain, middle, 32.0 * k, 700.0, 100.0).0))
+        if p.shows { small = std.f64.min(small, size * 0.84) }
+        let tall = (if p.shows { 0.73 * size } else { 0.0 }) + (if middle.len() > 0 { 0.73 * small } else { 0.0 }) + (if p.shows && middle.len() > 0 { 22.0 * k } else { 0.0 })
+        if p.shows {
+            let l = p.number("${p.path} (total)", 0, v, size, p.ink, cx, cy - tall / 2.0, 0.5, 0.0)
+            if p.secs > 0.0 && !percents { l.value = glide_to(p.start, 0.0, p.start + p.secs + (some - 1.0) * p.gap, v, "out-expo") }
+            p.out.push(move l)
+        }
+        if middle.len() > 0 {
+            let l = p.said("${p.path}.totalLabel", middle, 2, small, p.soft, cx, cy + tall / 2.0, 0.5, 1.0)
+            p.comes(mut l, 0, 0.0, -1.0)
+            p.out.push(move l)
+        }
+    }
+    if !listed { return ("", d) }
+    // What each part is called, how much it is, and its colour. Room that is left goes between them.
+    let long = 0.0
+    for s in labels { for q in s.split("\n") { long = std.f64.max(long, room_of(p.plain, q, size, 700.0, 100.0).0) } }
+    let figures = widest * size / (34.0 * k)
+    let free = if beside && given { std.f64.max(0.0, w - d - air - mark - 20.0 * k - long - between - figures) } else { 0.0 }
+    air += std.f64.min(free * 0.4, 50.0 * k)
+    if p.shows { between += std.f64.min(free * 0.6, 130.0 * k) }
+    let left = if beside { x + d + air } else { x }
+    let first = (if beside { y + (h - row * some) / 2.0 } else { y + d + 30.0 * k }) + row / 2.0
+    let right = if beside { left + mark + 20.0 * k + long + between + figures } else { x + w }
+    for i in 0..n {
+        let b = p.bits[i]
+        let mid = first + i.to_f64() * row
+        let l = slab("${b.path} (mark)", left, mid - mark / 2.0, mark, mark, 6.0 * k, p.dyes[i])
+        p.comes(mut l, i, 1.0, 0.0)
+        p.out.push(move l)
+        if labels[i].len() > 0 {
+            let l = p.said("${b.path}.label", labels[i], 2, size, p.ink, left + mark + 20.0 * k, mid, 0.0, 0.5)
+            l.judged = p.speaks(labels, i, size)
+            p.comes(mut l, i, 1.0, 0.0)
+            p.out.push(move l)
+        }
+        if p.shows { let l = p.number("${b.path}.value", i, b.v, size, p.ink, right, mid, 1.0, 0.5); l.judged = size * 0.72 >= p.least; p.out.push(move l) }
+    }
+    ("", right - x)
+}

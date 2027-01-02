@@ -1,0 +1,599 @@
+namespace arteria
+
+// "type": "code": a card with code on it, every word in the colour of what it is. All of it is rects, texts and a path in one group.
+
+const CODE_KEYS: [str; 17] = ["code", "lang", "theme", "fill", "stroke", "strokeWidth", "backdropBlur", "title", "chrome", "fontSize", "padding", "lineNumbers", "highlight", "dim", "reveal", "stagger", "speed"]
+const LANGS: [str; 8] = ["json", "js", "ts", "py", "rust", "sh", "blood", "plain"]
+const THEMES: [str; 5] = ["dark", "light", "warm", "cobalt", "ember"]
+
+@derive(Copy, Eq)
+pub enum Lang { Json, Js, Ts, Py, Rust, Sh, Blood, Plain }
+fn lang_of(k: u64) -> Lang { match k { 0 => .Json, 1 => .Js, 2 => .Ts, 3 => .Py, 4 => .Rust, 5 => .Sh, 6 => .Blood, _ => .Plain } }
+
+// ---- what each word is
+
+/// What a piece of code is. `Count` is a number or a fixed value such as true, `Note` a comment, `Name` a type, a function or the name of a JSON value, `Sign` punctuation.
+@derive(Copy, Eq)
+pub enum Lex { Plain, Word, Text, Count, Note, Name, Sign }
+
+/// The code from byte `from` up to `to`.
+@derive(Copy)
+pub struct Lexed { from: u64, to: u64, what: Lex }
+
+/// What begins code inside a text: nothing, `{` (Python), `${` (JavaScript), `$name` or `${` (Blood), and in a shell also `$(`.
+@derive(Copy, Eq)
+enum Inner { None, Brace, Dollar, Name, Shell }
+
+/// How a text ends. `raw`: a backslash is only a backslash. `line`: it cannot go past its line. `three` quotes, or a quote and `hashes` signs, close it.
+/// While the code inside a text is read, `opens` and `closes` are its brackets and `deep` how many more of them are open.
+@derive(Copy)
+struct Quote { mark: u8, three: bool, hashes: u64, raw: bool, line: bool, inner: Inner, opens: u8, closes: u8, deep: u64 }
+fn Quote.of(mark: u8, line: bool, inner: Inner) -> Quote { Quote { mark, three: false, hashes: 0, raw: false, line, inner, opens: 123, closes: 125, deep: 0 } }
+
+/// Goes through code from left to right. `waiting` are the texts with code inside them that is being read now; `first` says the next word of a shell line is a command.
+struct Lexer { code: str, at: u64, lang: Lang, out: Vec<Lexed>, waiting: Vec<Quote>, first: bool }
+
+fn numeral(c: u8) -> bool { c >= 48 && c <= 57 }
+fn wordy(c: u8) -> bool { (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || c >= 128 }
+fn blank(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
+
+fn Lexer.see(s: Lexer, i: u64) -> u8 { if i < s.code.len() { s.code.byte(i) } else { 0 } }
+/// The next byte from `i` on that is no space.
+fn Lexer.skip(s: Lexer, i: u64) -> u64 { let k = i; while k < s.code.len() && blank(s.code.byte(k)) { k += 1 }; k }
+/// Everything from here to `to` is one piece.
+fn Lexer.take(mut s: Lexer, to: u64, what: Lex) { let e = std.num.min(to, s.code.len()); if e > s.at { s.out.push(Lexed { from: s.at, to: e, what }); s.at = e } }
+/// The piece before this one, spaces left out.
+fn Lexer.last(s: Lexer) -> Option<Lexed> { let i = s.out.len(); while i > 0 { i -= 1; let q = s.out[i]; if !blank(s.see(q.from)) { return .Some(q) } }; .None }
+fn Lexer.said(s: Lexer) -> str { match s.last() { .Some(q) => s.code[q.from..q.to].clone(), .None => "" } }
+
+/// Whether a value cannot have ended just before: then "-" belongs to a number and "/" begins a pattern.
+fn Lexer.open(s: Lexer) -> bool { match s.last() { .Some(q) => q.what == .Word || (q.what == .Sign && { let c = s.see(q.to - 1); c != 41 && c != 93 && c != 125 && c != 62 && c != 60 }), .None => true } }
+
+/// Cuts code into pieces that cover all of it, spaces included.
+pub fn lex(code: str, lang: Lang) -> Vec<Lexed> {
+    let s = Lexer { code: code.clone(), at: 0, lang, out: [], waiting: [], first: true }
+    let n = code.len()
+    if lang == .Plain { s.take(n, .Plain) }
+    while s.at < n {
+        let c = s.see(s.at)
+        if blank(c) { let e = s.skip(s.at); for i in s.at..e { if s.see(i) == 10 { s.first = true } }; s.take(e, .Plain); continue }
+        if s.hand_back(c) || s.remark(c) || s.quoted(c) { continue }
+        if lang == .Sh { s.shell(c); continue }
+        if s.figure(c) || s.word(c) { continue }
+        s.take(s.at + 1, .Sign)
+    }
+    let Lexer { out, .. } = move s
+    out
+}
+
+/// Counts the brackets of code inside a text; at the last one the text goes on.
+fn Lexer.hand_back(mut s: Lexer, c: u8) -> bool {
+    let n = s.waiting.len()
+    if n == 0 { return false }
+    let q = s.waiting[n - 1]
+    if c == q.opens { s.waiting[n - 1].deep += 1; return false }
+    if c != q.closes { return false }
+    if q.deep > 0 { s.waiting[n - 1].deep -= 1; return false }
+    s.waiting.truncate(n - 1)
+    s.take(s.at + 1, .Sign)
+    s.text(q, s.at)
+    true
+}
+
+fn Lexer.remark(mut s: Lexer, c: u8) -> bool {
+    let i = s.at
+    let next = s.see(i + 1)
+    let hash = s.lang == .Py || s.lang == .Sh
+    // In a shell "#" only begins a comment where a word could begin.
+    let here = if hash { c == 35 && (s.lang == .Py || i == 0 || blank(s.see(i - 1)) || s.see(i - 1) == 59) } else { c == 47 && next == 47 }
+    if here { let e = i; while e < s.code.len() && s.see(e) != 10 { e += 1 }; s.take(e, .Note); return true }
+    if !hash && s.lang != .Json && s.lang != .Blood && c == 47 && next == 42 {
+        let e = i + 2
+        let deep: u64 = 1
+        while e < s.code.len() && deep > 0 { if s.see(e) == 42 && s.see(e + 1) == 47 { deep -= 1; e += 2 } else if s.lang == .Rust && s.see(e) == 47 && s.see(e + 1) == 42 { deep += 1; e += 2 } else { e += 1 } }
+        s.take(e, .Note)
+        return true
+    }
+    false
+}
+
+/// Reads on in a text whose first letter still to look at is at `from`: to its end, or to code inside it.
+fn Lexer.text(mut s: Lexer, q0: Quote, from: u64) {
+    let q = q0
+    let n = s.code.len()
+    let i = from
+    while i < n {
+        let c = s.see(i)
+        if c == 92 && !q.raw { i += 2; continue }
+        if c == 10 && q.line { s.take(i, .Text); return }
+        if c == q.mark {
+            let e = i + 1
+            let ends = true
+            if q.three { ends = s.see(i + 1) == c && s.see(i + 2) == c; e = i + 3 }
+            for _ in 0..q.hashes { if s.see(e) == 35 { e += 1 } else { ends = false } }
+            if ends { s.take(e, .Text); return }
+        }
+        let next = s.see(i + 1)
+        if q.inner == .Brace && c == 123 { if next == 123 { i += 2; continue }; s.step_in(mut q, i, 1); return }
+        if c == 36 && q.inner != .None && q.inner != .Brace {
+            if next == 36 && q.inner == .Name { i += 2; continue }
+            if next == 123 && q.inner != .Shell { s.step_in(mut q, i, 2); return }
+            if next == 40 && q.inner == .Shell { q.opens = 40; q.closes = 41; s.first = true; s.step_in(mut q, i, 2); return }
+            let e = if q.inner == .Dollar { i } else { s.variable(i) }
+            if e > i { s.take(i, .Text); s.take(e, .Name); i = e; continue }
+        }
+        i += 1
+    }
+    s.take(n, .Text)
+}
+
+/// Leaves the text at `i` for the code inside it, after an opening of `wide` bytes.
+fn Lexer.step_in(mut s: Lexer, mut q: Quote, i: u64, wide: u64) { q.deep = 0; s.take(i, .Text); s.take(i + wide, .Sign); s.waiting.push(q) }
+
+/// Where a name with "$" in front ends: "$name", and in a shell also "${name}", "$1" and "$?". `i` itself when it is none.
+fn Lexer.variable(s: Lexer, i: u64) -> u64 {
+    let e = i + 1
+    let c = s.see(e)
+    if s.lang == .Sh && c == 123 { while e < s.code.len() && s.see(e) != 125 && s.see(e) != 10 { e += 1 }; return if s.see(e) == 125 { e + 1 } else { e } }
+    if s.lang == .Sh && (numeral(c) || c == 63 || c == 64 || c == 35 || c == 42 || c == 33) { return e + 1 }
+    while wordy(s.see(e)) || (e > i + 1 && numeral(s.see(e))) { e += 1 }
+    if e > i + 1 { e } else { i }
+}
+
+/// Texts in quotes, with what may stand in front of them, and the patterns of JavaScript.
+fn Lexer.quoted(mut s: Lexer, c: u8) -> bool {
+    let i = s.at
+    match s.lang {
+        .Json => {
+            if c != 34 { return false }
+            s.text(Quote.of(c, true, .None), i + 1)
+            // A name is a text with ":" after it.
+            if s.see(s.skip(s.at)) == 58 { let k = s.out.len() - 1; s.out[k].what = .Name }
+            return true
+        }
+        .Js | .Ts => {
+            if c == 34 || c == 39 { s.text(Quote.of(c, true, .None), i + 1); return true }
+            if c == 96 { s.text(Quote.of(c, false, .Dollar), i + 1); return true }
+            if c != 47 || !s.open() { return false }
+            let e = i + 1
+            let set = false
+            while e < s.code.len() && s.see(e) != 10 && (set || s.see(e) != 47) { if s.see(e) == 92 { e += 1 } else if s.see(e) == 91 { set = true } else if s.see(e) == 93 { set = false }; e += 1 }
+            if s.see(e) != 47 { return false }
+            e += 1
+            while wordy(s.see(e)) { e += 1 }
+            s.take(e, .Text)
+            return true
+        }
+        .Py => {
+            let e = i
+            let q = Quote.of(34, true, .None)
+            while e < i + 2 && named(["r", "R", "b", "B", "f", "F", "u", "U"], if wordy(s.see(e)) && s.see(e) < 128 { s.code[e..e + 1].clone() } else { "" }) { let k = s.see(e); if k == 114 || k == 82 { q.raw = true }; if k == 102 || k == 70 { q.inner = .Brace }; e += 1 }
+            q.mark = s.see(e)
+            if q.mark != 34 && q.mark != 39 { return false }
+            if s.see(e + 1) == q.mark && s.see(e + 2) == q.mark { q.three = true; q.line = false; e += 2 }
+            s.text(q, e + 1)
+            return true
+        }
+        .Rust | .Blood => {
+            // b"..", r"..", br".." and r#".."#
+            let e = i
+            let q = Quote.of(34, s.lang == .Blood, if s.lang == .Blood { .Name } else { .None })
+            if s.lang == .Rust && (c == 98 || c == 99) { e += 1 }
+            if s.see(e) == 114 { let k = e + 1; while s.see(k) == 35 { k += 1 }; if s.see(k) == 34 { q.raw = true; q.inner = .None; q.hashes = k - e - 1; e = k } }
+            if s.see(e) == 34 {
+                if s.lang == .Blood && s.see(e + 1) == 34 && s.see(e + 2) == 34 { q.three = true; q.line = false; e += 2 }
+                s.text(q, e + 1)
+                return true
+            }
+            // One letter between quotes, b'x' too, or the name of a lifetime.
+            let o = if s.lang == .Rust && c == 98 { i + 1 } else { i }
+            if s.see(o) != 39 { return false }
+            let k = if s.see(o + 1) == 92 { o + 3 } else { let w = o + 2; while s.see(w) & 0xC0 == 0x80 { w += 1 }; w }
+            if s.see(o + 1) == 92 { while k < s.code.len() && s.see(k) != 39 && s.see(k) != 10 { k += 1 } }
+            if s.see(k) == 39 { s.take(k + 1, .Text); return true }
+            let w = o + 1
+            while wordy(s.see(w)) || numeral(s.see(w)) { w += 1 }
+            if w == o + 1 { return false }
+            s.take(w, .Name)
+            return true
+        }
+        .Sh => {
+            if c != 39 && c != 34 { return false }
+            let q = Quote.of(c, false, if c == 34 { .Shell } else { .None })
+            q.raw = c == 39
+            s.first = false
+            s.text(q, i + 1)
+            return true
+        }
+        .Plain => { return false }
+    }
+}
+
+/// Numbers, with their unit or type: 12, 0xff, 1.5e-3, 10u64, 60fps.
+fn Lexer.figure(mut s: Lexer, c: u8) -> bool {
+    let i = s.at
+    let e = i
+    let before = if i > 0 { s.see(i - 1) } else { 0 }
+    if c == 45 && (s.lang == .Json || s.open() || s.said() == ">" || s.said() == "<") { e += 1 }
+    // ".5", but not the ".0" of a pair.
+    if s.see(e) == 46 && !wordy(before) && !numeral(before) && before != 41 && before != 93 { e += 1 }
+    if !numeral(s.see(e)) { return false }
+    let hex = s.see(e) == 48 && (s.see(e + 1) == 120 || s.see(e + 1) == 88)
+    loop {
+        let q = s.see(e)
+        let was = s.see(e - std.num.min(e, 1))
+        if wordy(q) || numeral(q) { e += 1 } else if q == 46 && numeral(s.see(e + 1)) { e += 1 } else if (q == 43 || q == 45) && !hex && e > i + 1 && (was == 101 || was == 69) && numeral(s.see(e - 2)) && numeral(s.see(e + 1)) { e += 1 } else { break }
+    }
+    s.take(e, .Count)
+    true
+}
+
+const JS_WORDS: [str; 42] = ["as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "export", "extends", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new", "return", "static", "super", "switch", "this", "throw", "try", "typeof", "var", "while", "with", "yield", "enum", "implements", "package", "protected", "interface"]
+const TS_WORDS: [str; 14] = ["abstract", "asserts", "declare", "infer", "is", "keyof", "module", "namespace", "override", "private", "public", "readonly", "satisfies", "unique"]
+const PY_WORDS: [str; 34] = ["and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "self", "cls", "try", "while", "with", "yield"]
+const RUST_WORDS: [str; 37] = ["as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "type", "union", "unsafe", "use", "where", "while", "yield"]
+const BLOOD_WORDS: [str; 43] = ["assert", "break", "catch", "const", "continue", "defer", "else", "ensures", "enum", "errdefer", "fail", "fails", "fn", "for", "fork", "if", "impl", "in", "is", "let", "linear", "loop", "match", "move", "mut", "namespace", "needs", "priv", "provide", "pub", "requires", "return", "scope", "self", "struct", "test", "trait", "try", "type", "view", "where", "while", "with"]
+const SH_WORDS: [str; 27] = ["if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "select", "time", "return", "exit", "export", "local", "readonly", "declare", "set", "unset", "source", "break", "continue"]
+
+/// Words that only mean something special with a name or a text after them: "from", "type", "match".
+fn softly(l: Lang, w: str) -> bool { match l { .Js => named(["from", "of", "get", "set", "void"], w), .Ts => named(["from", "of", "get", "set", "type", "void"], w), .Py => named(["match", "case", "type"], w), .Blood => named(["from"], w), _ => false } }
+fn always(l: Lang, w: str) -> bool { match l { .Js => named(JS_WORDS, w), .Ts => named(JS_WORDS, w) || named(TS_WORDS, w), .Py => named(PY_WORDS, w), .Rust => named(RUST_WORDS, w), .Blood => named(BLOOD_WORDS, w), .Sh => named(SH_WORDS, w), _ => false } }
+fn fixed_value(l: Lang, w: str) -> bool { match l { .Json => named(["true", "false", "null"], w), .Js | .Ts => named(["true", "false", "null", "undefined", "NaN", "Infinity"], w), .Py => named(["True", "False", "None"], w), .Rust | .Blood => named(["true", "false"], w), _ => false } }
+fn small_type(l: Lang, w: str) -> bool {
+    match l {
+        .Ts => named(["any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown", "void"], w)
+        .Py => named(["bool", "bytes", "dict", "float", "int", "list", "object", "set", "str", "tuple"], w)
+        .Rust | .Blood => named(["bool", "buf", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16", "u32", "u64", "u128", "usize"], w)
+        _ => false
+    }
+}
+
+fn Lexer.word(mut s: Lexer, c: u8) -> bool {
+    let i = s.at
+    let script = s.lang == .Js || s.lang == .Ts
+    let e = i
+    // "@derive", "@app.route"
+    let at = c == 64 && wordy(s.see(i + 1)) && s.lang != .Json
+    if at { e += 1 }
+    while wordy(s.see(e)) || (e > i && numeral(s.see(e))) || (script && s.see(e) == 36) || (at && s.see(e) == 46 && wordy(s.see(e + 1))) { e += 1 }
+    if e == i { return false }
+    let w = s.code[i..e].clone()
+    if at { s.take(e, .Name); return true }
+    let next = s.see(e)
+    // A macro takes its "!" along.
+    if s.lang == .Rust && next == 33 && s.see(e + 1) != 61 { s.take(e + 1, .Name); return true }
+    // What comes after a dot is a name, whatever it is called elsewhere. Two dots are a range.
+    let part = i > 0 && s.see(i - 1) == 46 && !(i > 1 && s.see(i - 2) == 46)
+    let then = s.see(s.skip(e))
+    let free = !part || (s.lang == .Rust && w == "await")
+    // " ' ` { [ ( * and $, but "void {" is the type of a function.
+    let opens = then == 34 || then == 39 || then == 96 || then == 123 || then == 91 || then == 40 || then == 42 || then == 36
+    let soft = softly(s.lang, w) && (next == 32 || next == 9) && (wordy(then) || numeral(then) || (opens && w != "void"))
+    let named_here = named(["fn", "def", "function", "class", "struct", "enum", "trait", "interface", "type", "namespace", "mod"], s.said())
+    let what = if free && fixed_value(s.lang, w) { Lex.Count } else if free && (soft || always(s.lang, w)) { Lex.Word } else if s.lang != .Json && ((free && small_type(s.lang, w)) || next == 40 || (c >= 65 && c <= 90) || named_here) { Lex.Name } else { Lex.Plain }
+    s.take(e, what)
+    true
+}
+
+/// A shell line: the command, its options, what it works on and the signs between.
+fn Lexer.shell(mut s: Lexer, c: u8) {
+    let i = s.at
+    let n = s.code.len()
+    if c == 36 {
+        // "$ " at the start of a line is where one types, not a command.
+        if s.first && s.see(i + 1) == 32 { s.take(i + 1, .Note); return }
+        if s.see(i + 1) == 40 { s.take(i + 2, .Sign); s.first = true; return }
+        let e = s.variable(i)
+        if e > i { s.take(e, .Name); s.first = false; return }
+        s.take(i + 1, .Sign)
+        return
+    }
+    // A backslash at the end: the same command goes on.
+    if c == 92 && s.see(i + 1) == 10 { s.take(i + 2, .Sign); return }
+    // | & ; ( ) { } ` and !, each with a new command after it
+    if c == 124 || c == 38 || c == 59 || c == 40 || c == 41 || c == 123 || c == 125 || c == 96 || c == 33 { s.take(i + 1, .Sign); s.first = c != 41 && c != 125; return }
+    if c == 60 || c == 62 || c == 61 { s.take(i + 1, .Sign); return }
+    let e = i
+    while e < n { let q = s.see(e); if blank(q) || q == 34 || q == 39 || q == 36 || q == 124 || q == 38 || q == 59 || q == 40 || q == 41 || q == 96 || q == 60 || q == 62 || q == 61 { break }; e += if q == 92 && e + 1 < n { 2 } else { 1 } }
+    e = std.num.min(n, std.num.max(e, i + 1))
+    while e < n && s.see(e) & 0xC0 == 0x80 { e += 1 }
+    let w = s.code[i..e].clone()
+    let counts = numeral(c)
+    for k in i..e { let q = s.see(k); if !numeral(q) && q != 46 { counts = false } }
+    if c == 45 { s.take(e, .Word); s.first = false } else if counts { s.take(e, .Count); s.first = false } else if s.first {
+        if named(SH_WORDS, w) { s.take(e, .Word); s.first = named(["if", "then", "elif", "else", "while", "until", "do", "time"], w) } else if s.see(e) == 61 { s.take(e, .Name); s.take(e + 1, .Sign); if s.at < n && !blank(s.see(s.at)) { s.first = false } } else { s.take(e, .Name); s.first = false }
+    } else { let loops = w == "in" && { let hit = false; for q in s.out { if q.what == .Word && named(["for", "case", "select"], s.code[q.from..q.to].clone()) { hit = true } }; hit }; s.take(e, if loops { .Word } else { .Plain }) }
+}
+
+// ---- colours
+
+/// One set of colours. `edge`, `bar`, `hair`, `dots` and `lit` are see-through, so that they suit any ground: glass too, or a "fill" of your own.
+@derive(Copy)
+struct Theme { ground: Rgba, edge: Rgba, bar: Rgba, hair: Rgba, dots: Rgba, rows: Rgba, lit: Rgba, rail: Rgba, plain: Rgba, word: Rgba, text: Rgba, count: Rgba, note: Rgba, name: Rgba, sign: Rgba }
+
+fn dye(s: str) -> Rgba { match color(s) { .Some(c) => c, .None => Rgba { r: 255, g: 255, b: 255, a: 255 } } }
+
+/// Every ink stands out from its ground by 4.5 to 1 or more, line numbers by 3.
+fn theme_of(k: u64) -> Theme {
+    match k {
+        1 => Theme { ground: dye("#ffffff"), edge: dye("#0b122026"), bar: dye("#0b12200a"), hair: dye("#0b12201a"), dots: dye("#0b122029"), rows: dye("#8a94a5"), lit: dye("#2563eb1a"), rail: dye("#2563eb"), plain: dye("#1c2331"), word: dye("#c41d5e"), text: dye("#0b7a3e"), count: dye("#a84b00"), note: dye("#6a7486"), name: dye("#0b57c2"), sign: dye("#454b57") }
+        2 => Theme { ground: dye("#fbf3e6"), edge: dye("#3b24122b"), bar: dye("#3b24120d"), hair: dye("#3b24121f"), dots: dye("#3b24122e"), rows: dye("#98836a"), lit: dye("#d9481c1f"), rail: dye("#d9481c"), plain: dye("#33241a"), word: dye("#b4291d"), text: dye("#4f6a10"), count: dye("#93388c"), note: dye("#7d6a54"), name: dye("#0b6a80"), sign: dye("#5d4a38") }
+        3 => Theme { ground: dye("#0b2247"), edge: dye("#8fb8ff33"), bar: dye("#8fb8ff14"), hair: dye("#8fb8ff26"), dots: dye("#8fb8ff47"), rows: dye("#6685b8"), lit: dye("#ffc94d21"), rail: dye("#ffc94d"), plain: dye("#ecf3ff"), word: dye("#ffc94d"), text: dye("#8ff0a8"), count: dye("#ff9aae"), note: dye("#86a3d2"), name: dye("#62d4ff"), sign: dye("#c6cbe2") }
+        4 => Theme { ground: dye("#180e0c"), edge: dye("#ffb08a2e"), bar: dye("#ffb08a0f"), hair: dye("#ffb08a1f"), dots: dye("#ffb08a3d"), rows: dye("#806257"), lit: dye("#ff5a3326"), rail: dye("#ff5a33"), plain: dye("#fbeee8"), word: dye("#ff6f4d"), text: dye("#ffd480"), count: dye("#c7a6ff"), note: dye("#a58a7f"), name: dye("#8adbd2"), sign: dye("#cfb0a4") }
+        _ => Theme { ground: dye("#0e1117"), edge: dye("#ffffff24"), bar: dye("#ffffff0a"), hair: dye("#ffffff1a"), dots: dye("#ffffff33"), rows: dye("#66728a"), lit: dye("#4f9dff24"), rail: dye("#4f9dff"), plain: dye("#e6ebf4"), word: dye("#ff7b9c"), text: dye("#a5e3a0"), count: dye("#ffb566"), note: dye("#7e8aa5"), name: dye("#6fbcff"), sign: dye("#b5b9c2") }
+    }
+}
+fn Theme.ink(t: Theme, w: Lex) -> Rgba { match w { .Plain => t.plain, .Word => t.word, .Text => t.text, .Count => t.count, .Note => t.note, .Name => t.name, .Sign => t.sign } }
+
+/// The code as lines of coloured pieces. Spaces go with the piece before them.
+fn inked(code: str, lang: Lang, t: Theme, font: u64) -> Vec<Vec<Span>> {
+    let rows: Vec<Vec<Span>> = []
+    let row: Vec<Span> = []
+    for q in lex(code, lang) {
+        let i = q.from
+        while i < q.to {
+            let e = i
+            while e < q.to && code.byte(e) != 10 { e += 1 }
+            if e > i {
+                let n = row.len()
+                let c = t.ink(q.what)
+                if n > 0 && (row[n - 1].c == c || (q.what == .Plain && blank(code.byte(i)))) { row[n - 1].text.push(code[i..e]) } else { row.push(Span { text: code[i..e].clone(), c, font }) }
+            }
+            if e < q.to { rows.push(std.mem.take(mut row)); e += 1 }
+            i = e
+        }
+    }
+    rows.push(move row)
+    rows
+}
+
+// ---- the card
+
+/// The rounded top of a card, down to `h`: what the bar with the title is filled with. `r` is how round the card is.
+fn bar_shape(w: f64, h: f64, r0: f64) -> str {
+    let r = std.f64.max(0.0, std.f64.min(r0, w / 2.0))
+    if r < 0.5 { return "M0 0 H${fixed(w, 3)} V${fixed(h, 3)} H0 Z" }
+    // A corner that is rounder than the bar is high has not come to its side yet.
+    let x = if r > h { r - std.f64.sqrt(std.f64.max(0.0, r * r - (r - h) * (r - h))) } else { 0.0 }
+    let y = std.f64.min(r, h)
+    "M${fixed(x, 3)} ${fixed(h, 3)} V${fixed(y, 3)} A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 ${fixed(r, 3)} 0 H${fixed(w - r, 3)} A${fixed(r, 3)} ${fixed(r, 3)} 0 0 1 ${fixed(w - x, 3)} ${fixed(y, 3)} V${fixed(h, 3)} Z"
+}
+
+/// How far in from the side a rounded corner still is, `y` pixels below the top of its card.
+fn corner(r: f64, y: f64) -> f64 { let k = r - std.f64.max(0.0, y); if k <= 0.0 { 0.0 } else { r - std.f64.sqrt(std.f64.max(0.0, r * r - k * k)) } }
+
+/// The part of a card between `y0` and `y1`, its corners included. With a `rail` only a strip that wide, down its left side.
+fn band_shape(w: f64, h: f64, r: f64, y0: f64, y1: f64, rail: f64) -> str {
+    let n = std.f64.ceil((y1 - y0) / 1.5).to_u64()
+    let left = ""
+    let right = ""
+    for i in 0..n + 1 {
+        let y = y0 + (y1 - y0) * i.to_f64() / n.to_f64()
+        let x = std.f64.max(corner(r, y), corner(r, h - y))
+        left.push("${if i == 0 { "M" } else { "L" }}${fixed(x, 2)} ${fixed(y, 2)} ")
+        right = "L${fixed(if rail > 0.0 { x + rail } else { w - x }, 2)} ${fixed(y, 2)} $right"
+    }
+    "$left${right}Z"
+}
+
+/// A path that is filled and stays where its numbers say.
+fn filled(path: str, d: str, c: Rgba) -> Option<Layer> {
+    let line = try { read_path(d)? } catch { _ => { return .None } }
+    let b = line.bounds()
+    .Some(bare(path, Kind.Path { shape: Trace { line: move line, other: [], fill: Paint.solid(c), ink: Paint.solid(c), round: false, tail: 1.0, head: 1.0, on: 0.0, off: 0.0, free: true, across: false, tip: 0.0, x: b.0, y: b.1, w: std.f64.max(0.001, b.2 - b.0), h: std.f64.max(0.001, b.3 - b.1) } }, 0.0, 0.0))
+}
+
+/// "code": a text, or a list with one text for each line.
+fn Reader.source(mut r: Reader, v: std.json.Value, path: str) -> str {
+    let here = "$path.code"
+    let .Some(x) = v.get_view("code") else { r.no(here, "missing: write the code here, in one text with \\n between its lines or as a list of lines"); return "" }
+    let s = ""
+    if x.as_str() is .Some(q) { s = q } else if x.is_array() {
+        for i in 0..x.len() { if x.at_view(i) is .Some(q) { if i > 0 { s.push("\n") }; match q.as_str() { .Some(l) => s.push(l), .None => r.no("$here[$i]", "expected a line of code in quotes, got ${shown(q)}") } } }
+    } else { r.no(here, "expected the code in quotes or a list of its lines, got ${shown(x)}"); return "" }
+    s = s.replace("\r", "").replace("\t", "    ")
+    if std.text.trim(s).len() == 0 { r.no(here, "expected some code, got ${shown(x)}"); return "" }
+    std.text.trim_end(s)
+}
+
+/// "highlight": which of the `n` lines the code is about, in order.
+fn Reader.picked_lines(mut r: Reader, v: std.json.Value, path: str, n: u64) -> Vec<bool> {
+    let on: Vec<bool> = Vec.filled<bool>(n, false)
+    let .Some(x) = v.get_view("highlight") else { return on }
+    let here = "$path.highlight"
+    if !x.is_array() { r.no(here, "expected a list of line numbers like [2, 3], got ${shown(x)}"); return on }
+    for i in 0..x.len() {
+        let q = nth(x, i) ?? 0.0
+        if q < 1.0 || q > n.to_f64() || std.f64.floor(q) != q { r.no("$here[$i]", "expected the number of a line, from 1 to $n, got ${match x.at_view(i) { .Some(k) => shown(k), .None => "nothing" }}") } else { on[q.to_u64() - 1] = true }
+    }
+    on
+}
+
+fn Reader.code(mut r: Reader, v: std.json.Value, path: str, start: f64) -> Board needs { std.sys.Fs } {
+    // Sizes that nobody gives follow the frame: 30 pixels for letters in a frame 1080 high.
+    let side = std.f64.min(r.w, r.h)
+    let code = r.source(v, path)
+    let lang = lang_of(r.pick(v, "lang", path, LANGS, 7))
+    let t = theme_of(r.pick(v, "theme", path, THEMES, 0))
+    let size = r.num(v, "fontSize", path, 30.0 * side / 1080.0, 1.0, 1000.0)
+    let pad = r.num(v, "padding", path, size * 1.2, 0.0, 5000.0)
+    let radius = r.num(v, "radius", path, 20.0 * side / 1080.0, 0.0, 5000.0)
+    let numbers = r.flag(v, "lineNumbers", path, true)
+    let title = r.text(v, "title", path, "")
+    let chrome = r.flag(v, "chrome", path, title.len() > 0)
+    let dims = r.flag(v, "dim", path, true)
+    let reveal = r.pick(v, "reveal", path, ["none", "lines", "type"], 0)
+    let gap = r.num(v, "stagger", path, 0.12, 0.0, 60.0)
+    let speed = r.num(v, "speed", path, 40.0, 1.0, 10000.0)
+    let wide = r.num(v, "w", path, 0.0, 1.0, 1.0e5)
+    let high = r.num(v, "h", path, 0.0, 1.0, 1.0e5)
+    let frost = r.track(v, "backdropBlur", path, 0.0, 0.0)
+    // Glass needs a ground one can see through.
+    let fill = r.paint(v, "fill", path, if frost.is(0.0) { t.ground } else { Rgba { r: t.ground.r, g: t.ground.g, b: t.ground.b, a: 190 } })
+    let edge = r.tint(v, "stroke", path, t.edge)
+    let thick = r.num(v, "strokeWidth", path, 1.5 * side / 1080.0, 0.0, 1000.0)
+    let shadow = r.shadow(v, path)
+    let rows = inked(code, lang, t, 4)
+    let n = rows.len()
+    let on = r.picked_lines(v, path, n)
+    let some = on.contains(true)
+    if code.len() == 0 { return Board.none() }
+
+    // How large it all is. Code that does not fit is set smaller, never cut.
+    let said: Vec<str> = []
+    for row in rows { let s = ""; for q in row { s.push(q.text) }; said.push(s) }
+    let digits = "$n".len().to_f64()
+    let mono = r.ruler(4, "$code 0123456789")
+    let (zero, _) = room_of(mono, "0", size, 700.0, 100.0)
+    let (_, cap) = room_of(mono, "H", size, 700.0, 100.0)
+    let long = 0.0
+    for s in said { long = std.f64.max(long, room_of(mono, s, size, 700.0, 100.0).0) }
+    let gutter = if numbers { digits * zero + size * 1.1 } else { 0.0 }
+    let bar = if chrome || title.len() > 0 { std.f64.floor(size * 2.1 + 0.5) } else { 0.0 }
+    let lead = 1.56
+    let tall = (n - 1).to_f64() * size * lead + cap
+    let room_w = (if wide > 0.0 { wide } else { r.w * 0.9 }) - 2.0 * pad
+    let room_h = (if high > 0.0 { high } else { r.h * 0.9 }) - 2.0 * pad - bar
+    if room_w < size || room_h < 1.0 { r.no("$path.padding", "${short(pad)} on every side leaves no room for the code: the card is ${short(room_w + 2.0 * pad)} x ${short(room_h + 2.0 * pad + bar)}"); return Board.none() }
+    let k = std.f64.min(1.0, std.f64.min(room_w / (gutter + long), room_h / tall))
+    let w = if wide > 0.0 { wide } else { std.f64.ceil(std.f64.max(2.0 * pad + k * (gutter + long), size * 12.0)) }
+    let h = if high > 0.0 { high } else { std.f64.ceil(2.0 * pad + bar + k * tall) }
+    let px = size * k
+    let step = px * lead
+    let caps = cap * k
+    let least = side * 0.02
+    let bend = std.f64.min(radius, std.f64.min(w, h) / 2.0)
+
+    let out: Vec<Layer> = []
+    let card = bare(path, Kind.Box { fill: move fill, line: CLEAR, thick: 0.0 }, 0.0, 0.0)
+    card.w = Track.still(w)
+    card.h = Track.still(h)
+    card.radius = Track.still(radius)
+    card.frost = move frost
+    card.shadow = shadow
+    out.push(move card)
+    if bar > 0.0 {
+        let d = std.f64.floor(size * 0.42 + 0.5)
+        let from = std.f64.max(if chrome { std.f64.max(pad, size) * 0.7 } else { pad }, corner(bend, (bar - d) / 2.0) + d)
+        if chrome {
+            if filled("$path (bar)", bar_shape(w, bar, bend), t.bar) is .Some(q) { out.push(q) }
+            let hair = std.f64.max(1.0, side / 900.0)
+            let inset = corner(bend, bar)
+            out.push(slab("$path (line under the bar)", inset, bar - hair, w - 2.0 * inset, hair, 0.0, t.hair))
+            for i in 0..3u64 { out.push(slab("$path (dot ${i + 1})", from + i.to_f64() * d * 1.7, (bar - d) / 2.0, d, d, d / 2.0, t.dots)) }
+        }
+        if title.len() > 0 {
+            r.wants(2, title)
+            let q = Words.of([Span { text: title.clone(), c: t.sign, font: 2 }], size * 0.86, if chrome { 0.5 } else { 0.0 }, false)
+            q.most = std.f64.max(1.0, w - 2.0 * (from + (if chrome { d * 4.4 + size * 0.6 } else { 0.0 })))
+            let (long, tall) = room_of(r.ruler(2, title), title, q.size, 700.0, 100.0)
+            // A name that had to be set very small to fit is worth a word from `check`.
+            let tiny = long > q.most && tall * q.most / long < least * 0.6
+            let l = bare("$path.title", Kind.Words { w: move q }, if chrome { w / 2.0 } else { from }, bar / 2.0)
+            l.ax = if chrome { 0.5 } else { 0.0 }
+            l.ay = 0.5
+            l.judged = tiny
+            out.push(move l)
+        }
+    }
+
+    // When each line begins, and when all of them are there.
+    let begins: Vec<f64> = []
+    let secs: Vec<f64> = []
+    let clock = start
+    let letters: u64 = 0
+    for s in said {
+        let count: u64 = 0
+        for u in code_points(s) { if u != 32 { count += 1 } }
+        letters += count
+        begins.push(if reveal == 0 { 0.0 } else { clock })
+        secs.push(count.to_f64() / speed)
+        clock += if reveal == 2 { count.to_f64() / speed + gap } else { gap }
+    }
+    let there = if reveal == 2 { clock - gap + 0.1 } else { begins[n - 1] + 0.35 }
+
+    let top = bar + pad + (if high > 0.0 { std.f64.max(0.0, room_h - k * tall) / 2.0 } else { 0.0 })
+    let left = pad
+    // The lines it is about: neighbours share one bar.
+    let i: u64 = 0
+    while i < n {
+        if !on[i] { i += 1; continue }
+        let j = i
+        while j < n && on[j] { j += 1 }
+        let y = std.f64.max(bar, top + i.to_f64() * step - (step - caps) / 2.0)
+        let deep = std.f64.min(h, top + j.to_f64() * step - (step - caps) / 2.0) - y
+        let rail = std.f64.max(2.0, px * 0.14)
+        for both in [(false, t.lit), (true, t.rail)] {
+            let (thin, c) = both
+            let name = "$path.highlight (${if thin { "rail" } else { "line" }} ${i + 1})"
+            let l = slab(name, 0.0, y, if thin { rail } else { w }, deep, 0.0, c)
+            // Where the card is round, so are they.
+            if corner(bend, y) > 0.0 || corner(bend, h - y - deep) > 0.0 { if filled(name, band_shape(w, h, bend, y, y + deep, if thin { rail } else { 0.0 }), c) is .Some(q) { l = q.clone() } }
+            if reveal > 0 { l.start = there; l.enter = Fx { kind: .Fade, dx: 0.0, dy: 0.0, secs: 0.35, ease: ease_or("out-cubic"), far: 0.0, gap: 0.0, by: .All } }
+            out.push(move l)
+        }
+        i = j
+    }
+
+    r.wants(4, code)
+    if numbers { r.wants(4, "0123456789") }
+    for i in 0..n {
+        let y = top + i.to_f64() * step
+        let quiet = if !some || on[i] || !dims { Track.still(1.0) } else if reveal == 0 { Track.still(0.45) } else { glide_to(there, 1.0, there + 0.4, 0.45, "in-out-cubic") }
+        let come = if reveal == 1 { Fx { kind: .Move, dx: 0.0, dy: -1.0, secs: 0.45, ease: ease_or("out-cubic"), far: px * 0.6, gap: 0.0, by: .All } } else { no_fx() }
+        if numbers {
+            let q = Words.of([Span { text: "${i + 1}", c: if on[i] { t.plain } else { t.rows }, font: 4 }], px, 1.0, false)
+            q.tabular = true
+            let l = bare("$path (number ${i + 1})", Kind.Words { w: move q }, left + k * digits * zero, y)
+            l.ax = 1.0
+            l.start = begins[i]
+            l.enter = come
+            l.opacity = quiet.clone()
+            l.judged = false
+            out.push(move l)
+        }
+        if std.text.trim(said[i]).len() == 0 { continue }
+        let q = Words.of(rows[i].clone(), px, 0.0, false)
+        let l = bare("$path.code (line ${i + 1})", Kind.Words { w: move q }, left + k * gutter, y)
+        l.start = begins[i]
+        l.enter = come
+        l.opacity = move quiet
+        l.judged = false
+        if reveal != 2 { out.push(move l); continue }
+        l.enter = Fx { kind: .Type, dx: 0.0, dy: 0.0, secs: secs[i], ease: ease_or("linear"), far: 0.0, gap: 0.0, by: .All }
+        // The cursor stands behind the line that is being typed, and blinks at the end of the last one.
+        let next = i + 1
+        while next < n && std.text.trim(said[next]).len() == 0 { next += 1 }
+        let typed = l.clone()
+        // A cursor has the colour of the first piece of its text.
+        let inks: Vec<Span> = [Span { text: "", c: t.rail, font: 4 }]
+        for c in rows[i] { inks.push(c.clone()) }
+        let c = Words.of(move inks, px, 0.0, false)
+        c.cursor = true
+        typed.kind = Kind.Words { w: move c }
+        if next < n { typed.end = begins[next]; l.start = begins[next]; l.enter.secs = 0.0 }
+        out.push(move typed)
+        if next < n { out.push(move l) }
+    }
+    // One text stands for the whole card when `check` looks at it: all of the code once more, see-through, there as soon as the last line is.
+    // Letters a little under what it asks for are the picture of code on a card. They pass: these are higher then, and as wide as the others.
+    let up = if caps >= least || caps < least * 0.75 { 1.0 } else { 4.0 / 3.0 }
+    let whole = Words.of([Span { text: code.clone(), c: CLEAR, font: 4 }], px * up, 0.0, false)
+    whole.lead = lead / up
+    let all = bare("$path.code", Kind.Words { w: move whole }, left + k * gutter, top - caps * (up - 1.0) / 2.0)
+    all.space = Track.still(zero / size * (1.0 / up - 1.0))
+    if reveal > 0 { all.start = there }
+    all.enter = Fx { kind: .Type, dx: 0.0, dy: 0.0, secs: 0.0, ease: ease_or("linear"), far: 0.0, gap: 0.0, by: .All }
+    out.push(move all)
+    if thick > 0.0 && edge.a > 0 {
+        let l = bare("$path (edge)", Kind.Box { fill: Paint.solid(CLEAR), line: edge, thick }, 0.0, 0.0)
+        l.w = Track.still(w)
+        l.h = Track.still(h)
+        l.radius = Track.still(radius)
+        l.thick = Track.still(thick)
+        l.judged = false
+        out.push(move l)
+    }
+    if reveal == 2 && r.ask.follow && v.get_view("sound") is .None { r.ask.cues.push(Cue { kind: "typing", at: r.at + start, secs: clock - gap - start, volume: 0.5, pitch: 0.0, pan: 0.0, n: letters, own: false, path: "$path.reveal" }) }
+    Board { inside: move out, w, h, shaded: true }
+}

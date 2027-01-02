@@ -32,6 +32,8 @@ pub struct Desk {
     below: Vec<Canvas>, glass: Vec<Canvas>,
     // The lines around letters, kept from one frame to the next.
     rims: Vec<Rim>,
+    // When true, scene backgrounds clear to transparent (0, 0, 0, 0) for alpha exports.
+    transparent: bool,
 }
 
 /// The line around one letter as last asked for, in ems.
@@ -40,7 +42,7 @@ struct Rim { font: u64, slot: u64, b: Blendin, fine: bool, wide: f64, o: Outline
 pub fn Desk.new(w: u64, h: u64) -> Desk {
     Desk {
         cv: Canvas.new(w, h), spare: Canvas.new(0, 0), brush: Brush.new(w), frame: 0, kept: Canvas.new(0, 0), kept_of: NOTHING, pool: [], soft: Soft.new(), pile: Pile.new(), lens: Lens.new(w.to_f64(), h.to_f64()), part: NOTHING,
-        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false, marks: Marks.none(), held: [], measure: false, took: [], dust: Dust.new(), sums: Sums.new(), tagged: [], since: 0.0, pulses: [], below: [], glass: [], rims: [],
+        dark: [], dark_of: -1.0, open: 0.0, row: [], shape: Outline.new(), faces: [], film: Mips { levels: [] }, film_of: (NOTHING, 0), nested: false, marks: Marks.none(), held: [], measure: false, took: [], dust: Dust.new(), sums: Sums.new(), tagged: [], since: 0.0, pulses: [], below: [], glass: [], rims: [], transparent: false,
     }
 }
 
@@ -938,6 +940,15 @@ fn Desk.back(mut d: Desk, sh: Show, p: Paint, id: u64, base: Affine, clip: Clip)
     let w = sh.scene.w.to_f64()
     let h = sh.scene.h.to_f64()
     let q = clip.meet(cover(base, 0.0, 0.0, w, h))
+    if d.transparent {
+        if !q.empty() {
+            for y in q.y0.to_u64()..q.y1.to_u64() {
+                let row = d.cv.px.items.slice_mut((y * d.cv.w + q.x0.to_u64()) * 4, (y * d.cv.w + q.x1.to_u64()) * 4)
+                std.slice.fill(mut row, 0u8)
+            }
+        }
+        return
+    }
     if p.fill == .Solid { d.cv.flood(q, p.c); return }
     let still = base.a == 1.0 && base.d == 1.0 && base.e == 0.0 && base.f == 0.0 && q == clip && q.x0 == 0 && q.y0 == 0 && q.x1 == sh.scene.w.to_i64() && q.y1 == sh.scene.h.to_i64()
     if still && d.kept_of == id { let _ = std.slice.copy_bytes(mut d.cv.px.view_of_mut(), d.kept.px.view_of()); return }

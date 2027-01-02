@@ -1,0 +1,967 @@
+namespace arteria
+
+// ---- what these tests share
+
+const HERE: str = "scenes[0].layers[0]"
+
+fn rows_of(v: Vec<str>) -> str { let s = ""; for x in v { s.push(x); s.push("\n") }; s }
+
+/// A film of one scene with these layers, four seconds long at 60 frames a second. `more` is what the file says besides.
+fn studio(w: u64, h: u64, more: str, layers: str) -> Show needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let text = "{\"size\": [$w, $h], \"fps\": 60, $more\"scenes\": [{\"duration\": 4, \"layers\": [$layers]}]}"
+    assert rows_of(wrong(text)) == ""
+    try { load(read_scene(text, "", false)?, 0, 0, "", 1.0)? } catch { _ => { assert false } }
+}
+
+/// Its picture at `t` seconds.
+fn shown_at(sh: Show, t: f64) -> Canvas needs { std.sys.Fs } {
+    let d = Desk.new(sh.scene.w, sh.scene.h)
+    try { d.draw(sh, std.f64.floor(t * 60.0 + 0.5).to_u64())? } catch { _ => { assert false } }
+    let Desk { cv, .. } = move d
+    cv
+}
+
+fn seek(ls: Vec<Layer>, path: str) -> Option<Layer> {
+    for l in ls {
+        if l.path == path { return .Some(l.clone()) }
+        if l.kind is .Group { inside, .. } { if seek(inside, path) is .Some(q) { return .Some(q.clone()) } }
+    }
+    .None
+}
+/// A layer the first one is made of, or the group they are in when `what` is nothing.
+fn piece(sh: Show, what: str) -> Layer {
+    let q = seek(sh.scene.parts[0].layers, "$HERE$what")
+    // When there is none, this says which.
+    assert (if q is .Some(_) { what.clone() } else { "no such layer" }) == what
+    match q { .Some(l) => l.clone(), .None => { assert false } }
+}
+
+/// Which pixels have this colour, give or take 3: how many, and the box around them.
+@derive(Copy)
+struct Spot { n: u64, x0: u64, y0: u64, x1: u64, y1: u64 }
+fn Spot.w(s: Spot) -> f64 { s.x1.to_f64() - s.x0.to_f64() }
+fn Spot.h(s: Spot) -> f64 { s.y1.to_f64() - s.y0.to_f64() }
+
+fn spot_in(c: Canvas, q: str, x0: f64, y0: f64, x1: f64, y1: f64) -> Spot {
+    let k = dye(q)
+    let s = Spot { n: 0, x0: c.w, y0: c.h, x1: 0, y1: 0 }
+    for y in std.f64.max(0.0, y0).to_u64()..std.num.min(y1.to_u64(), c.h) { for x in std.f64.max(0.0, x0).to_u64()..std.num.min(x1.to_u64(), c.w) {
+        let (r, g, b) = at(c, x, y)
+        if std.num.max(r, k.r) - std.num.min(r, k.r) > 3 || std.num.max(g, k.g) - std.num.min(g, k.g) > 3 || std.num.max(b, k.b) - std.num.min(b, k.b) > 3 { continue }
+        s = Spot { n: s.n + 1, x0: std.num.min(s.x0, x), y0: std.num.min(s.y0, y), x1: std.num.max(s.x1, x + 1), y1: std.num.max(s.y1, y + 1) }
+    } }
+    s
+}
+fn spot(c: Canvas, q: str) -> Spot { spot_in(c, q, 0.0, 0.0, c.w.to_f64(), c.h.to_f64()) }
+
+fn in_reach(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+// ---- what was asked for, word by word
+
+const CODE_ASKED: str = """
+    {
+      "type": "code",
+      "code": "const fast = true;\\n// rendered natively\\nrender('film.json', 60);",
+      "lang": "ts",
+      "theme": "dark",
+      "title": "render.ts",
+      "w": 960,
+      "fontSize": 26,
+      "padding": 36,
+      "radius": 20,
+      "backdropBlur": 32,
+      "lineNumbers": true,
+      "highlight": [3],
+      "reveal": "lines",
+      "stagger": 0.14,
+      "chrome": true
+    }
+    """
+const CHART_ASKED: str = """
+    {
+      "type": "chart",
+      "kind": "hbar",
+      "title": "5s 1080p60 render",
+      "unit": " s",
+      "decimals": 1,
+      "w": 960,
+      "h": 420,
+      "stagger": 0.12,
+      "duration": 0.75,
+      "data": [
+        {"label": "Arteria", "value": 1.7, "color": "#ff3b1f"},
+        {"label": "Remotion", "value": 8.0},
+        {"label": "MoviePy", "value": 30.8}
+      ]
+    }
+    """
+const CAPTIONS_ASKED: str = """
+    {
+      "type": "captions",
+      "style": "pill",
+      "maxWords": 4,
+      "size": 68,
+      "color": "#f5f3ee",
+      "activeColor": "#ffffff",
+      "pillColor": "#ff3b1f",
+      "y": 900,
+      "words": [
+        {"at": 0.2, "to": 0.55, "text": "Stop"},
+        {"at": 0.55, "to": 0.95, "text": "rendering"},
+        {"at": 0.95, "to": 1.30, "text": "video"},
+        {"at": 1.30, "to": 1.75, "text": "in a browser."}
+      ]
+    }
+    """
+
+test "code, charts and captions pass the layout check as they come" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for l in [CODE_ASKED, CHART_ASKED, CAPTIONS_ASKED] { assert rows_of(advice(studio(1920, 1080, "", l))) == "" }
+        for size in [(1920u64, 1080u64), (1080, 1920), (1080, 1080), (3840, 2160)] {
+            let (w, h) = size
+            for theme in THEMES { assert rows_of(advice(studio(w, h, "", "{\"type\": \"code\", \"theme\": \"$theme\", \"title\": \"a.py\", \"reveal\": \"type\", \"speed\": 80, \"lang\": \"py\", \"code\": \"def area(r):\\n    return 3.14 * r ** 2\"}"))) == "" }
+            for kind in CHARTS { assert rows_of(advice(studio(w, h, "", "{\"type\": \"chart\", \"kind\": \"$kind\", \"title\": \"Visits\", \"subtitle\": \"A thousand a day\", \"data\": [{\"label\": \"Spring\", \"value\": 12}, {\"label\": \"Summer\", \"value\": 31}, {\"label\": \"Autumn\", \"value\": 24}, {\"label\": \"Winter\", \"value\": 9}]}"))) == "" }
+            for look in CAPTION_LOOKS { assert rows_of(advice(studio(w, h, "", "{\"type\": \"captions\", \"style\": \"$look\", \"cues\": [{\"at\": 0, \"to\": 2, \"text\": \"An extraordinarily long-winded sentence, responsibly typeset everywhere.\"}, {\"at\": 2, \"to\": 3.5, \"text\": \"Short. And sweet.\"}]}"))) == "" }
+        }
+    }
+}
+
+test "the layout check still sees code, charts and captions that are in the wrong place" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for l in [CODE_ASKED, CHART_ASKED, CAPTIONS_ASKED.replace("\"y\": 900,", "")] {
+            let out = advice(studio(1920, 1080, "", l.replace("\"type\"", "\"x\": 300, \"type\"")))
+            assert out.len() > 0 && out[0].contains("outside the frame")
+            assert advice(studio(1920, 1080, "", l.replace("\"type\"", "\"x\": 300, \"check\": false, \"type\""))).len() == 0
+            assert rows_of(advice(studio(1920, 1080, "", l.replace("\"type\"", "\"scale\": 0.3, \"type\"")))).contains("hard to read")
+        }
+    }
+}
+
+// ---- code: reading it
+
+/// What every byte of some code was taken for: `k`eyword, `s`tring, `n`umber, `c`omment, `t`ype or name that stands out, `p`lain, and a point for signs. Spaces stay as they are.
+fn inks(code: str, lang: Lang) -> str {
+    let s = ""
+    let upto: u64 = 0
+    for q in lex(code, lang) {
+        // The pieces follow each other and leave nothing out.
+        assert q.from == upto && q.to > q.from
+        upto = q.to
+        for i in q.from..q.to { s.push(if q.what == .Plain && blank(code.byte(i)) { code[i..i + 1] } else { match q.what { .Plain => "p", .Word => "k", .Text => "s", .Count => "n", .Note => "c", .Name => "t", .Sign => "." } }) }
+    }
+    assert upto == code.len()
+    s
+}
+
+test "json keys, texts, numbers and words have colours of their own" {
+    assert inks("{\"size\": [1920, -1.5e3], \"on\": true, \"no\": null}", .Json) ==
+                ".tttttt. .nnnn. nnnnnn.. tttt. nnnn. tttt. nnnn."
+    // A name inside a text is no key, and a key may stand away from its colon.
+    assert inks("{\"a\" : \"x \\\"y\\\": z\"}", .Json) ==
+                ".ttt . ssssssssssss."
+    assert inks("{\n  \"type\": \"text\",\n  \"x\": 12\n}", .Json) ==
+                ".\n  tttttt. ssssss.\n  ttt. nn\n."
+}
+
+test "typescript and javascript are read like their compiler reads them" {
+    assert inks("const fast: boolean = true; // ok", .Ts) ==
+                "kkkkk pppp. ttttttt . nnnn. ccccc"
+    assert inks("render('film.json', 0x1F, 1_000n, .5);", .Ts) ==
+                "tttttt.sssssssssss. nnnn. nnnnnn. nn.."
+    assert inks("class Film extends Base<number> { readonly x?: string }", .Ts) ==
+                "kkkkk tttt kkkkkkk tttt.tttttt. . kkkkkkkk p.. tttttt ."
+    assert inks("type Id = string | undefined; let type = 1;", .Ts) ==
+                "kkkk tt . tttttt . nnnnnnnnn. kkk pppp . n."
+    assert inks("const f = async (x) => await x.y;", .Js) ==
+                "kkkkk p . kkkkk .p. .. kkkkk p.p."
+    // Code inside a text is code again, as deep as it goes.
+    assert inks("`$${a + 1} px $${`in $${b}`}`", .Ts) ==
+                "s..p . n.ssss..ssss..p.s.s"
+    // A slash divides after a value and begins a pattern elsewhere.
+    assert inks("s.replace(/[/\"]+/g, \"\")", .Js) ==
+                "p.ttttttt.ssssssss. ss."
+    assert inks("a / b / c", .Js) == "p . p . p"
+    assert inks("/* a\n b */ x", .Js) == "cccccccccc p"
+    // What nobody closed ends with its line.
+    assert inks("'it\\'s' + \"no end\nx", .Js) == "sssssss . sssssss\np"
+}
+
+test "python is read like its interpreter reads it" {
+    assert inks("@cache\ndef area(r: float) -> float:", .Py) ==
+                "tttttt\nkkk tttt.p. ttttt. .. ttttt."
+    assert inks("\"\"\"Doc \"q\".\"\"\"\nreturn x if r else None  # done", .Py) ==
+                "ssssssssssssss\nkkkkkk p kk p kkkk nnnn  cccccc"
+    assert inks("f\"{r ** 2:.1f} px {{x}}\"", .Py) ==
+                "ss.p .. n.nnn.ssssssssss"
+    assert inks("x = rb'\\d' + 0b101 + 3.5e-2j", .Py) ==
+                "p . ssssss . nnnnn . nnnnnnn"
+    assert inks("from os import path as p", .Py) ==
+                "kkkk pp kkkkkk pppp kk p"
+}
+
+test "rust is read like its compiler reads it" {
+    assert inks("fn first<'a>(s: &'a str) -> Option<u8> { println!(\"{}\", 'x'); }", .Rust) ==
+                "kk ttttt.tt..p. .tt ttt. .. tttttt.tt. . tttttttt.ssss. sss.. ."
+    assert inks("/* a /* b */ c */ let s = r#\"a\"b\"#; 1..10; 2.5_f32; b'\\n'", .Rust) ==
+                "ccccccccccccccccc kkk p . ssssssss. n.nnn. nnnnnnn. sssss"
+    assert inks("#[derive(Clone)]\npub struct Film { secs: f64 }", .Rust) ==
+                "..tttttt.ttttt..\nkkk kkkkkk tttt . pppp. ttt ."
+}
+
+test "blood and shell are read like themselves, and plain text is left alone" {
+    assert inks("pub fn hi(name: str) -> str { \"Hi $$name, $${1 + n} $$$$5\" } // ok", .Blood) ==
+                "kkk kk tt.pppp. ttt. .. ttt . sssstttttss..n . p.sssss . ccccc"
+    assert inks("test \"a bar\" { assert lit(c) == 255u8 }", .Blood) ==
+                "kkkk sssssss . kkkkkk ttt.p. .. nnnnn ."
+    assert inks("export A=\"x $$HOME\" && npm run build --watch | tee log.txt # go", .Sh) ==
+                "kkkkkk p.sssttttts .. ttt ppp ppppp kkkkkkk . ttt ppppppp cccc"
+    assert inks("echo 'a $$b' \"$$(date +%s)\"", .Sh) ==
+                "tttt ssssss s..tttt ppp.s"
+    assert inks("const x = \"1\" // no", .Plain) ==
+                "ppppp p p ppp pp pp"
+}
+
+test "no code trips the reader, however broken" {
+    for lang in [Lang.Json, Lang.Js, Lang.Ts, Lang.Py, Lang.Rust, Lang.Sh, Lang.Blood, Lang.Plain] {
+        for code in ["\"", "'", "`", "`$${", "`$${`$${", "\"\\", "/*", "/* /*", "f\"{", "f'''", "r#\"", "b'", "'\\", "$$(", "\"$$(", "\"$$", "0x", "1.", ".", "#", "@", "}", "{}}", "\n\n", " ", "\t\r\n", "\u{e9}t\u{e9} = '\u{f1}' // \u{2713}", "'\u{2713}'", "\u{2713}"] { assert inks(code, lang).len() == code.len() }
+    }
+}
+
+// ---- code: drawing it
+
+/// Two lines of Python with nothing around them: a keyword, a name, a number, a note.
+const LINES: str = "{\"type\": \"code\", \"lang\": \"py\", \"code\": \"def HHHH(HH):\\n    return 88888 # HHH\", \"fontSize\": 40, \"strokeWidth\": 0}"
+
+test "a code block is a card with its lines in colour" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for k in 0..THEMES.len {
+            let sh = studio(960, 540, "\"background\": \"#ff00ff\", ", LINES.replace("\"lang\"", "\"theme\": \"${THEMES[k]}\", \"lang\""))
+            let c = shown_at(sh, 1.0)
+            let t = theme_of(k)
+            let card = piece(sh, "")
+            let (x, y, w, h) = (card.x.at(0.0), card.y.at(0.0), card.w.at(0.0), card.h.at(0.0))
+            // The card is in the middle of the frame, in the colour of its theme, and nothing is drawn around it.
+            assert in_reach(x + w / 2.0, 480.0, 0.01) && in_reach(y + h / 2.0, 270.0, 0.01)
+            assert at(c, (x + w / 2.0).to_u64(), y.to_u64() + 12) == (t.ground.r, t.ground.g, t.ground.b)
+            assert at(c, x.to_u64() - 3, 270) == (255, 0, 255) && at(c, 480, (y + h).to_u64() + 3) == (255, 0, 255)
+            for q in [t.word, t.name, t.count, t.note, t.sign] { assert spot(c, hex_of(q)).n > 20 }
+            // Every ink can be read on it.
+            for q in [t.plain, t.word, t.text, t.count, t.note, t.name, t.sign] { assert stands_out(q, t.ground) >= 4.5 }
+            assert stands_out(t.rows, t.ground) >= 3.0
+        }
+        let own = shown_at(studio(960, 540, "", LINES.replace("\"lang\"", "\"fill\": \"#204060\", \"stroke\": \"#ffcc00\", \"strokeWidth\": 6, \"lang\"").replace(", \"strokeWidth\": 0", "")), 1.0)
+        assert spot(own, "#204060").n > 20000 && spot(own, "#ffcc00").n > 2000
+    }
+}
+
+fn hex_of(c: Rgba) -> str { let d = "0123456789abcdef"; let s = "#"; for v in [c.r, c.g, c.b] { let k = v.to_u64(); s.push(d[k / 16..k / 16 + 1]); s.push(d[k % 16..k % 16 + 1]) }; s }
+
+/// How much lighter one colour is than the other, as WCAG counts it: 1 to 21.
+fn stands_out(a: Rgba, b: Rgba) -> f64 {
+    let most = std.f64.max(how_light(a), how_light(b))
+    let least = std.f64.min(how_light(a), how_light(b))
+    (most + 0.05) / (least + 0.05)
+}
+fn how_light(c: Rgba) -> f64 { 0.2126 * straight_light(c.r) + 0.7152 * straight_light(c.g) + 0.0722 * straight_light(c.b) }
+fn straight_light(v: u8) -> f64 { let k = v.to_f64() / 255.0; if k <= 0.04045 { k / 12.92 } else { std.f64.pow((k + 0.055) / 1.055, 2.4) } }
+
+/// Code in the plain colour of the dark theme, with thick letters, on a card of its own.
+fn block(code: str, more: str) -> str { "{\"type\": \"code\", \"code\": ${js(code)}, \"fontSize\": 40, \"strokeWidth\": 0$more}" }
+/// The band of a code block that line `i` is in, from a little above its capitals to a little below.
+fn band(sh: Show, i: u64) -> (f64, f64, f64, f64) {
+    let card = piece(sh, "")
+    let y = card.y.at(0.0) + piece(sh, ".code (line $i)").y.at(0.0)
+    (card.x.at(0.0) + 12.0, y - 4.0, card.x.at(0.0) + card.w.at(0.0) - 2.0, y + 34.0)
+}
+fn ink_of_line(sh: Show, c: Canvas, i: u64, q: str) -> Spot { let (x0, y0, x1, y1) = band(sh, i); spot_in(c, q, x0, y0, x1, y1) }
+
+test "a code block is as high as its lines, and code without room is set smaller" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let high = { "{\"type\": \"code\", \"fontSize\": 30, \"code\": CODE}" }
+        let one = piece(studio(960, 540, "", high.replace("CODE", "\"a\"")), "").h.at(0.0)
+        let four = piece(studio(960, 540, "", high.replace("CODE", "\"a\\nb\\n\\nd\"")), "").h.at(0.0)
+        assert in_reach(four - one, 3.0 * 1.56 * 30.0, 1.01)
+        // A list of lines says the same as one text with breaks, and a header takes the room it needs.
+        assert piece(studio(960, 540, "", high.replace("CODE", "[\"a\", \"b\", \"\", \"d\"]")), "").h.at(0.0) == four
+        assert piece(studio(960, 540, "", high.replace("CODE", "\"a\", \"title\": \"a.js\"")), "").h.at(0.0) == one + 63.0
+        // 40 letters do not go into 400 pixels at this size. They are all there, inside the card.
+        let sh = studio(960, 540, "", block("HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH", ", \"w\": 400"))
+        let (card, s) = (piece(sh, ""), spot(shown_at(sh, 0.0), "#e6ebf4"))
+        assert card.w.at(0.0) == 400.0
+        assert s.x0.to_f64() > card.x.at(0.0) + 40.0 && s.x1.to_f64() < card.x.at(0.0) + 400.0 - 40.0 && s.w() > 250.0
+        // The lines stand in the middle of a card that is higher than they need.
+        let tall = studio(960, 540, "", block("HHHH", ", \"h\": 400, \"lineNumbers\": false"))
+        let q = spot(shown_at(tall, 0.0), "#e6ebf4")
+        assert in_reach((q.y0 + q.y1).to_f64() / 2.0, 270.0, 1.5)
+    }
+}
+
+test "line numbers, a title and three dots come when asked for" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let code = "HH\nHH\nHH\nHH\nHH\nHH\nHH\nHH\nHH\nHH"
+        let with = studio(960, 960, "", block(code, ", \"title\": \"a.js\""))
+        let without = studio(960, 960, "", block(code, ", \"title\": \"a.js\", \"lineNumbers\": false, \"chrome\": false"))
+        let rows = hex_of(theme_of(0).rows)
+        assert spot(shown_at(with, 0.0), rows).n > 200 && spot(shown_at(without, 0.0), rows).n == 0
+        // 9 and 10 end at the same column.
+        let (nine, ten) = (piece(with, " (number 9)"), piece(with, " (number 10)"))
+        assert nine.x.at(0.0) == ten.x.at(0.0) && nine.ax == 1.0 && ten.ax == 1.0
+        // A title brings its bar; "chrome" alone decides about the dots.
+        let all = with.scene.parts[0].layers
+        assert seek(all, "$HERE (dot 3)") is .Some(_) && seek(all, "$HERE.title") is .Some(_) && seek(all, "$HERE (bar)") is .Some(_)
+        let bare = without.scene.parts[0].layers
+        assert seek(bare, "$HERE (dot 1)") is .None && seek(bare, "$HERE.title") is .Some(_)
+        let plain = studio(960, 960, "", block(code, ", \"chrome\": true")).scene.parts[0].layers
+        assert seek(plain, "$HERE (dot 1)") is .Some(_) && seek(plain, "$HERE.title") is .None
+    }
+}
+
+test "highlighted lines have a bar and a rail, and the others step back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", block("HHHH\nHHHH\nHHHH\nHHHH", ", \"w\": 500, \"highlight\": [2]"))
+        let c = shown_at(sh, 0.0)
+        let card = piece(sh, "")
+        let (rail, tint) = (spot(c, "#4f9dff"), spot(c, "#172538"))
+        // The rail is at the edge of the card, the bar goes all the way across, both beside line 2 and no other.
+        assert rail.x0.to_f64() == card.x.at(0.0) && rail.w() >= 5.0 && rail.w() <= 6.0
+        assert tint.n > 15000 && tint.x1.to_f64() == card.x.at(0.0) + 500.0
+        let (one, two, three) = (band(sh, 1), band(sh, 2), band(sh, 3))
+        for s in [rail, tint] { assert s.y0.to_f64() > one.3 - 6.0 && s.y0.to_f64() < two.1 && s.y1.to_f64() > two.3 - 6.0 && s.y1.to_f64() < three.1 + 4.0 }
+        assert ink_of_line(sh, c, 2, "#e6ebf4").n > 300
+        for i in [1u64, 3, 4] { assert ink_of_line(sh, c, i, "#e6ebf4").n == 0 }
+        // Neighbours share one bar, and nothing has to step back.
+        let both = studio(960, 540, "", block("HHHH\nHHHH\nHHHH\nHHHH", ", \"w\": 500, \"highlight\": [3, 2], \"dim\": false"))
+        let d = shown_at(both, 0.0)
+        assert in_reach(spot(d, "#4f9dff").h(), rail.h() + 62.4, 1.5)
+        for i in 1..5u64 { assert ink_of_line(both, d, i, "#e6ebf4").n > 300 }
+    }
+}
+
+test "with \"lines\" each line arrives at its own time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", block("HHHH\nHHHH\nHHHH", ", \"reveal\": \"lines\", \"stagger\": 0.5, \"start\": 0.25, \"highlight\": [3]"))
+        let ground = hex_of(theme_of(0).ground)
+        for i in 1..4u64 {
+            let begins = 0.25 + 0.5 * (i - 1).to_f64()
+            let (x0, y0, x1, y1) = band(sh, i)
+            // Until then there is nothing but the card, and a moment later the line is on its way.
+            let before = if i == 1 { shown_at(sh, begins) } else { shown_at(sh, begins - 1.0 / 60.0) }
+            if i > 1 { assert ink_of_line(sh, before, i, ground).n.to_f64() >= (std.f64.floor(x1) - std.f64.floor(x0)) * (std.f64.floor(y1) - std.f64.floor(y0)) }
+            assert ink_of_line(sh, shown_at(sh, begins + 0.1), i, ground).n < ink_of_line(sh, before, i, ground).n
+            assert ink_of_line(sh, shown_at(sh, begins + 0.46), i, "#e6ebf4").n > 300
+        }
+        // Only when all of them are there does the one it is about light up.
+        assert spot(shown_at(sh, 1.5), "#4f9dff").n == 0
+        let c = shown_at(sh, 2.5)
+        assert spot(c, "#4f9dff").n > 200 && ink_of_line(sh, c, 1, "#e6ebf4").n == 0 && ink_of_line(sh, c, 3, "#e6ebf4").n > 300
+    }
+}
+
+test "with \"type\" the letters come one by one, line after line" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", block("HHHHHHHHHH\n\nHHHHHHHHHH", ", \"reveal\": \"type\", \"speed\": 20, \"stagger\": 0.1"))
+        // Ten letters at twenty a second take half a second. Lines without any take none.
+        let (half, whole) = (shown_at(sh, 0.25), shown_at(sh, 3.0))
+        let (a, b) = (ink_of_line(sh, half, 1, "#e6ebf4"), ink_of_line(sh, whole, 1, "#e6ebf4"))
+        assert a.w() > b.w() * 0.35 && a.w() < b.w() * 0.65
+        assert ink_of_line(sh, half, 3, "#e6ebf4").n == 0
+        assert ink_of_line(sh, shown_at(sh, 0.69), 3, "#e6ebf4").n == 0 && ink_of_line(sh, shown_at(sh, 0.95), 3, "#e6ebf4").n > 100
+        assert in_reach(ink_of_line(sh, whole, 3, "#e6ebf4").w(), b.w(), 1.0)
+        // The cursor is behind the last letter.
+        let cursor = spot(half, "#4f9dff")
+        assert cursor.n > 20 && cursor.x0 >= a.x1 - 1 && cursor.x0.to_f64() < a.x1.to_f64() + 30.0
+        // With music it can be heard too, unless the layer says otherwise.
+        let typed = { "{\"sound\": \"warm\", \"scenes\": [{\"duration\": 3, \"layers\": [{\"type\": \"code\", \"code\": \"ab cd\", \"reveal\": \"type\", \"start\": 0.5MORE}]}]}" }
+        let cues = heard(typed.replace("MORE", "")).score.cues
+        assert cues.len() == 1 && cues[0].kind == "typing" && cues[0].at == 0.5 && cues[0].n == 4
+        assert heard(typed.replace("MORE", ", \"sound\": \"none\"")).score.cues.len() == 0
+    }
+}
+
+test "what is wrong with a code block is said by its field" {
+    provide { std.sys.Host } {
+        let bad = { "{\"type\": \"code\", FIELDS}" }
+        let cases = [
+            ("\"lang\": \"ts\"", "code: missing"),
+            ("\"code\": \"\"", "code: expected some code"),
+            ("\"code\": 3", "code: expected"),
+            ("\"code\": [\"a\", 3]", "code[1]: expected"),
+            ("\"code\": \"a\", \"lang\": \"typescript\"", "lang: expected one of \"json\", \"js\", \"ts\", \"py\", \"rust\", \"sh\", \"blood\", \"plain\""),
+            ("\"code\": \"a\", \"theme\": \"drak\"", "theme: expected one of"),
+            ("\"code\": \"a\", \"reveal\": \"line\"", "reveal: expected one of \"none\", \"lines\", \"type\""),
+            ("\"code\": \"a\", \"highlight\": 2", "highlight: expected a list of line numbers"),
+            ("\"code\": \"a\\nb\", \"highlight\": [3]", "highlight[0]: expected"),
+            ("\"code\": \"a\", \"highlight\": [0]", "highlight[0]: expected"),
+            ("\"code\": \"a\", \"chrome\": \"yes\"", "chrome: expected true or false"),
+            ("\"code\": \"a\", \"fontSize\": 0", "fontSize: expected a number from 1 to 1000, got 0"),
+            ("\"code\": \"a\", \"stagger\": -1", "stagger: expected a number from 0 to 60, got -1"),
+            ("\"code\": \"a\", \"fill\": \"blue\"", "fill: expected a colour"),
+            ("\"code\": \"a\", \"w\": 50", "padding: "),
+            ("\"code\": \"a\", \"lineNumber\": true", "lineNumber: unknown field. Did you mean \"lineNumbers\"?"),
+            ("\"code\": \"a\", \"animate\": {\"w\": [[0, 1], [1, 2]]}", "animate.w: unknown field"),
+            ("\"code\": \"a\", \"shadow\": 3", "shadow: expected an object"),
+        ]
+        for q in cases {
+            let list = wrong(with_layer(bad.replace("FIELDS", q.0)))
+            assert list.len() == 1
+            assert list[0][0..std.num.min(list[0].len(), HERE.len() + 1 + q.1.len())] == "$HERE.${q.1}"
+        }
+        assert wrong(with_layer(bad.replace("FIELDS", "\"code\": \"a\", \"theme\": \"drak\"")))[0].contains("Did you mean \"dark\"?")
+        // All of it at once.
+        assert wrong(with_layer(bad.replace("FIELDS", "\"lang\": 1, \"theme\": 2, \"padding\": -3"))).len() == 4
+    }
+}
+
+// ---- charts
+
+/// Three values in red, green and blue, each a fifth of a second after the one before.
+const THREE: str = "{\"type\": \"chart\", \"kind\": \"KIND\", \"w\": 800, \"h\": 420, \"stagger\": 0.2, \"duration\": 0.8, \"data\": [{\"label\": \"One\", \"value\": 1.7, \"color\": \"#ff0000\"}, {\"label\": \"Two\", \"value\": 8, \"color\": \"#00ff00\"}, {\"label\": \"Three\", \"value\": 30.8, \"color\": \"#0000ff\"}]MORE}"
+const RGB: [str; 3] = ["#ff0000", "#00ff00", "#0000ff"]
+const HOW_MUCH: [f64; 3] = [1.7, 8.0, 30.8]
+
+fn trio(kind: str, more: str) -> str { THREE.replace("KIND", kind).replace("MORE", more) }
+/// What a text says at `t`.
+fn says(l: Layer, t: f64) -> str { if l.kind is .Words { w } { let s = ""; for q in w.told(l.value.at(t), 0, 60.0, []) { s.push(q) }; return s }; "" }
+/// The box around everything that is not the colour of the first pixel.
+fn all_ink(c: Canvas) -> Spot {
+    let none = at(c, 0, 0)
+    let s = Spot { n: 0, x0: c.w, y0: c.h, x1: 0, y1: 0 }
+    for y in 0..c.h { for x in 0..c.w { if at(c, x, y) != none { s = Spot { n: s.n + 1, x0: std.num.min(s.x0, x), y0: std.num.min(s.y0, y), x1: std.num.max(s.x1, x + 1), y1: std.num.max(s.y1, y + 1) } } } }
+    s
+}
+
+test "bars grow from nothing to exactly their value" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for up in [false, true] {
+            let sh = studio(960, 540, "", trio(if up { "bar" } else { "hbar" }, ""))
+            let end = shown_at(sh, 3.0)
+            let full: Vec<f64> = []
+            for q in RGB { let s = spot(end, q); full.push(if up { s.h() } else { s.w() }) }
+            for i in 0..3u64 {
+                // As long as they are much, from zero.
+                assert in_reach(full[i] / full[2], HOW_MUCH[i] / HOW_MUCH[2], 0.006)
+                let begins = 0.2 * i.to_f64()
+                assert spot(shown_at(sh, begins), RGB[i]).n == 0
+                // An eighth of the way through the movement "out-expo" has gone 58 % of it.
+                let s = spot(shown_at(sh, begins + 0.1), RGB[i])
+                assert in_reach((if up { s.h() } else { s.w() }) / full[i], 1.0 - std.f64.pow(2.0, -1.25), 0.06)
+                let q = spot(shown_at(sh, begins + 0.8), RGB[i])
+                assert in_reach(if up { q.h() } else { q.w() }, full[i], 1.0)
+            }
+            // They all stand on one line.
+            let (a, b) = (spot(end, RGB[0]), spot(end, RGB[2]))
+            assert if up { a.y1 == b.y1 } else { a.x0 == b.x0 }
+        }
+    }
+}
+
+test "the numbers count up with their bars and end on the value that was given" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for kind in CHARTS {
+            let sh = studio(960, 540, "", trio(kind, ", \"unit\": \" s\""))
+            for i in 0..3u64 {
+                let l = piece(sh, ".data[$i].value")
+                let begins = 0.2 * i.to_f64()
+                assert says(l, begins) == "0.0 s" && l.value.at(begins + 0.8) == HOW_MUCH[i]
+                assert in_reach(l.value.at(begins + 0.1) / HOW_MUCH[i], 1.0 - std.f64.pow(2.0, -1.25), 0.001)
+                assert says(l, 3.0) == ["1.7 s", "8.0 s", "30.8 s"][i]
+                if l.kind is .Words { w } { assert w.tabular }
+            }
+        }
+        let worth = { "{\"type\": \"chart\", \"data\": [{\"label\": \"A\", \"value\": VALUE}]MORE}" }
+        for q in [("1250", "", "1,250"), ("1250.5", ", \"prefix\": \"$$\"", "$$1,250.5"), ("1250", ", \"decimals\": 2, \"thousands\": \" \", \"unit\": \"x\"", "1 250.00x"), ("0", "", "0"), ("7", ", \"unit\": \"%\"", "7%")] {
+            assert says(piece(studio(960, 540, "", worth.replace("VALUE", q.0).replace("MORE", q.1)), ".data[0].value"), 3.0) == q.2
+        }
+        assert seek(studio(960, 540, "", trio("hbar", ", \"showValues\": false")).scene.parts[0].layers, "$HERE.data[0].value") is .None
+    }
+}
+
+test "a donut is a ring of parts as large as their share" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let ring = { "{\"type\": \"chart\", \"kind\": \"donut\", \"thickness\": 50, \"trackColor\": \"#ffff00\", \"data\": [{\"label\": \"One\", \"value\": 1, \"color\": \"#ff0000\"}, {\"label\": \"Two\", \"value\": 1, \"color\": \"#00ff00\"}, {\"label\": \"Three\", \"value\": 2, \"color\": \"#0000ff\"}]MORE}" }
+        let sh = studio(960, 540, "", ring.replace("MORE", ""))
+        // The marks in the legend have these colours too: the ring is what is left of them.
+        let edge = piece(sh, ".data[0] (mark)").x.at(0.0) + piece(sh, "").x.at(0.0) - 4.0
+        let c = shown_at(sh, 3.0)
+        let (a, b, d) = (spot_in(c, RGB[0], 0.0, 0.0, edge, 540.0), spot_in(c, RGB[1], 0.0, 0.0, edge, 540.0), spot_in(c, RGB[2], 0.0, 0.0, edge, 540.0))
+        assert in_reach(a.n.to_f64() / d.n.to_f64(), 0.5, 0.02) && in_reach(b.n.to_f64() / d.n.to_f64(), 0.5, 0.02)
+        // Clockwise from the top: the first quarter, the second, and the other half.
+        assert a.y1 <= b.y0 && a.x0 >= d.x1 && b.x0 >= d.x1 && in_reach(d.h(), 2.0 * a.h(), 6.0)
+        // It is as thick as it says, with a hole in the middle.
+        let middle = (d.y0 + d.y1) / 2
+        assert in_reach(spot_in(c, RGB[2], 0.0, middle.to_f64(), edge, middle.to_f64() + 1.0).n.to_f64(), 50.0, 2.0)
+        // It is drawn from nothing.
+        assert spot_in(shown_at(sh, 0.0), RGB[0], 0.0, 0.0, edge, 540.0).n == 0
+        let some = spot_in(shown_at(sh, 0.1), RGB[0], 0.0, 0.0, edge, 540.0).n
+        assert some > a.n / 3 && some < a.n * 4 / 5
+        assert says(piece(sh, " (total)"), 3.0) == "4" && says(piece(sh, ".totalLabel"), 3.0) == "total"
+        // With a "max" above their sum, part of the ring stays empty.
+        let half = studio(960, 540, "", ring.replace("MORE", ", \"max\": 8"))
+        let e = shown_at(half, 3.0)
+        assert in_reach(spot_in(e, RGB[2], 0.0, 0.0, edge, 540.0).n.to_f64() / d.n.to_f64(), 0.5, 0.02)
+        assert in_reach(spot_in(e, "#ffff00", 0.0, 0.0, edge, 540.0).n.to_f64() / d.n.to_f64(), 1.0, 0.03)
+    }
+}
+
+test "what stands in the middle of a donut" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let ring = { "{\"type\": \"chart\", \"kind\": \"donut\", \"unit\": \"%\", \"data\": [DATA]MORE}" }
+        // Shares of a hundred: their sum says nothing, the first one does.
+        let share = studio(960, 540, "", ring.replace("DATA", "{\"label\": \"Paid\", \"value\": 64}, {\"label\": \"Free\", \"value\": 36}").replace("MORE", ""))
+        assert says(piece(share, " (total)"), 3.0) == "64%" && says(piece(share, ".totalLabel"), 3.0) == "Paid"
+        // One value on its own, against its "max".
+        let one = studio(960, 540, "", ring.replace("DATA", "{\"label\": \"Done\", \"value\": 73}").replace("MORE", ", \"max\": 100"))
+        assert says(piece(one, " (total)"), 3.0) == "73%" && says(piece(one, ".totalLabel"), 3.0) == "Done"
+        let own = studio(960, 540, "", ring.replace("DATA", "{\"label\": \"Paid\", \"value\": 64}, {\"label\": \"Free\", \"value\": 36}").replace("MORE", ", \"totalLabel\": \"of all\""))
+        assert says(piece(own, " (total)"), 3.0) == "100%" && says(piece(own, ".totalLabel"), 3.0) == "of all"
+    }
+}
+
+test "a chart measures against \"max\", and never against less than its largest value" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", "{\"type\": \"chart\", \"max\": 100, \"trackColor\": \"#00ff00\", \"data\": [{\"label\": \"A\", \"value\": 25, \"color\": \"#ff0000\"}]}")
+        let c = shown_at(sh, 3.0)
+        let (bar, rest) = (spot(c, "#ff0000"), spot(c, "#00ff00"))
+        assert in_reach(bar.w() / (rest.x1.to_f64() - bar.x0.to_f64()), 0.25, 0.005)
+        assert wrong(with_layer(trio("hbar", ", \"max\": 20")))[0].starts_with("$HERE.max: ") && wrong(with_layer(trio("donut", ", \"max\": 35")))[0].starts_with("$HERE.max: ")
+        assert wrong(with_layer(trio("hbar", ", \"max\": 30.8"))).len() == 0
+    }
+}
+
+test "a chart can be read on light and on dark" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chart = { "{\"type\": \"chart\", \"title\": \"Visits\", \"data\": [{\"label\": \"A\", \"value\": 2}]MORE}" }
+        for q in [("#0b0d12", "", true), ("#f4f1ea", "", false), ("#0b0d12", ", \"fill\": \"#ffffff\"", false), ("#ffffff", ", \"fill\": \"#101820\"", true)] {
+            let sh = studio(960, 540, "\"background\": \"${q.0}\", ", chart.replace("MORE", q.1))
+            for what in [".title", ".data[0].label", ".data[0].value"] { if piece(sh, what).kind is .Words { w } { assert (how_light(w.spans[0].c) > 0.5) == q.2 } }
+        }
+        // A scene with a background of its own goes before the one of the film.
+        let own = heard("{\"background\": \"#000000\", \"scenes\": [{\"duration\": 2, \"background\": \"#ffffff\", \"layers\": [${chart.replace("MORE", "")}]}, {\"duration\": 2, \"layers\": [${chart.replace("MORE", "")}]}]}")
+        for i in 0..2u64 { if seek(own.parts[i].layers, "scenes[$i].layers[0].title") is .Some(l) { if l.kind is .Words { w } { assert (how_light(w.spans[0].c) > 0.5) == (i == 1) } } else { assert false } }
+        let told = studio(960, 540, "", chart.replace("MORE", ", \"textColor\": \"#ff00ff\", \"accent\": \"#00ffff\""))
+        let c = shown_at(told, 3.0)
+        assert spot(c, "#ff00ff").n > 100 && spot(c, "#00ffff").n > 1000
+    }
+}
+
+test "a chart stays inside its box, whatever its names are" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for kind in CHARTS {
+            let sh = studio(960, 540, "", "{\"type\": \"chart\", \"kind\": \"$kind\", \"w\": 520, \"h\": 380, \"title\": \"A heading that is a good deal longer than the chart is wide\", \"unit\": \" milliseconds\", \"data\": [{\"label\": \"Cold start of a serverless browser\", \"value\": 9400}, {\"label\": \"Arteria\", \"value\": 0}, {\"label\": \"Installing everything it needs\", \"value\": 31000}]}")
+            let s = all_ink(shown_at(sh, 3.0))
+            assert s.n > 1000
+            // Only the tails of letters such as "y" may hang out below.
+            assert s.x0 >= 219 && s.x1 <= 741 && s.y0 >= 79 && s.y1 <= 468
+        }
+    }
+}
+
+test "what is wrong with a chart is said by its field" {
+    provide { std.sys.Host } {
+        let good = { "{\"label\": \"A\", \"value\": 1}" }
+        let many = { let s = good.clone(); for _ in 0..12u64 { s.push(", $good") }; s }
+        let cases = [
+            ("\"kind\": \"hbar\"", "data: missing"),
+            ("\"data\": []", "data: expected"),
+            ("\"data\": 3", "data: expected"),
+            ("\"data\": [$many]", "data: "),
+            ("\"data\": [3]", "data[0]: expected an object"),
+            ("\"data\": [$good, {\"label\": \"B\", \"value\": -3}]", "data[1].value: expected a number of at least 0, got -3"),
+            ("\"data\": [{\"label\": \"B\", \"value\": \"3\"}]", "data[0].value: expected a number, got \"3\""),
+            ("\"data\": [{\"label\": \"B\"}]", "data[0].value: missing"),
+            ("\"data\": [{\"value\": 2}]", "data[0].label: missing"),
+            ("\"data\": [{\"label\": \"B\", \"value\": 2, \"colour\": \"#fff\"}]", "data[0].colour: unknown field. Did you mean \"color\"?"),
+            ("\"data\": [{\"label\": \"B\", \"value\": 2, \"color\": \"red\"}]", "data[0].color: expected a colour"),
+            ("\"kind\": \"donut\", \"data\": [{\"label\": \"B\", \"value\": 0}]", "data: a ring needs at least one value above 0"),
+            ("\"data\": [$good], \"kind\": \"pie\"", "kind: expected one of \"hbar\", \"bar\", \"donut\""),
+            ("\"data\": [$good], \"decimals\": 1.5", "decimals: expected a whole number"),
+            ("\"data\": [$good], \"max\": 0", "max: "),
+            ("\"data\": [$good], \"duration\": -1", "duration: expected a number"),
+            ("\"data\": [$good], \"unit\": 3", "unit: expected text in quotes"),
+            ("\"data\": [$good], \"units\": \"s\"", "units: unknown field. Did you mean \"unit\"?"),
+            ("\"data\": [$good], \"animate\": {\"w\": [[0, 1], [1, 2]]}", "animate.w: unknown field"),
+        ]
+        for q in cases {
+            let list = wrong(with_layer("{\"type\": \"chart\", ${q.0}}"))
+            assert list.len() == 1
+            assert list[0][0..std.num.min(list[0].len(), HERE.len() + 1 + q.1.len())] == "$HERE.${q.1}"
+        }
+        assert wrong(with_layer("{\"type\": \"chart\", \"data\": [$good], \"w\": 50}")) == ["$HERE.w: 50 is not wide enough for a chart"]
+        assert wrong(with_layer("{\"type\": \"chart\", \"data\": [$good], \"w\": 400, \"padding\": 180}"))[0].starts_with("$HERE.padding: 180 on every side leaves no room")
+        assert wrong(with_layer("{\"type\": \"chart\", \"data\": [$good], \"h\": 8}"))[0].starts_with("$HERE.h: 8 is not high enough")
+        assert wrong(with_layer("{\"type\": \"chart\", \"kind\": 1, \"data\": [{\"label\": 2, \"value\": -1}]}")).len() == 3
+    }
+}
+
+// ---- captions: what is said and when
+
+fn secs_of(s: str) -> f64 { srt_time(s) ?? -1.0 }
+
+test "subtitle times, with or without hours" {
+    assert secs_of("00:01:02,500") == 62.5 && secs_of(" 01:00:00.250 ") == 3600.25 && secs_of("02:03.5") == 123.5 && secs_of("00:00:07") == 7.0
+    for s in ["", "12", "00:00", "0:0:0:0", "00:00:01,x", "00:60:00,000", "00:00:60,000", "-1:00:00", "00:,5", "00:00:01,", "a:b:c"] { assert secs_of(s) == (if s == "00:00" { 0.0 } else if s == "00:00:01," { 1.0 } else { -1.0 }) }
+}
+
+test "an .srt file is read the way people write them" {
+    let bad: Vec<str> = []
+    // A byte order mark, line ends of Windows, tags, two lines of text, and cues that are not in order.
+    let text = "\u{FEFF}1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hello</i> there,\r\n<font color=\"#fff\">you &amp; me</font>\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000 X1:10 Y1:20\r\n{\\an8}3 < 4\r\n\r\n3\r\n00:00:02,500 --> 00:00:04,000\r\n  in between  \r\n\r\n4\r\n00:00:06,000 --> 00:00:07,000\r\n\r\n"
+    let all = read_srt(text, mut bad)
+    assert bad.len() == 0 && all.len() == 3
+    assert all[0].at == 1.0 && all[0].to == 2.5 && all[0].text == "Hello there, you & me"
+    assert all[1].at == 2.5 && all[1].to == 4.0 && all[1].text == "in between"
+    assert all[2].at == 4.0 && all[2].text == "3 < 4"
+    // WebVTT, and an empty line that somebody forgot.
+    let web = read_srt("WEBVTT\n\n00:01.000 --> 00:02.000 align:start\n<v Ann>One\n2\n00:02.000 --> 00:03.000\nTwo\nlines", mut bad)
+    assert bad.len() == 0 && web.len() == 2 && web[0].text == "One" && web[1].text == "Two lines"
+    assert read_srt("", mut bad).len() == 0 && read_srt("no times here\n\nat all", mut bad).len() == 0 && bad.len() == 0
+    // What cannot be right is said with its line, and the rest is read.
+    let some = read_srt("1\n00:00:01,000 --> 00:00:0x,000\nA\n\n2\n00:00:05,000 --> 00:00:04,000\nB\n\n3\n00:00:06,000 --> 00:00:07,000\nC\n", mut bad)
+    assert some.len() == 1 && some[0].text == "C"
+    assert bad.len() == 2 && bad[0].starts_with("line 2: expected times like 00:00:01,000 --> 00:00:04,000, got \"00:00:01,000 --> 00:00:0x,000\"") && bad[1].starts_with("line 6: ")
+}
+
+test "the words of a cue share its time by their letters" {
+    let w = split_cue(Spoken { at: 1.0, to: 5.0, text: "ab  cd\nefgh", last: true })
+    assert w.len() == 3
+    assert w[0].text == "ab" && w[0].at == 1.0 && w[0].to == 2.0 && !w[0].last
+    assert w[1].text == "cd" && w[1].at == 2.0 && w[1].to == 3.0
+    assert w[2].text == "efgh" && w[2].at == 3.0 && w[2].to == 5.0 && w[2].last
+    assert split_cue(Spoken { at: 0.0, to: 1.0, text: "  ", last: true }).len() == 0
+    // A letter counts once, however many bytes it takes.
+    assert split_cue(Spoken { at: 0.0, to: 2.0, text: "\u{e9}\u{e9} ab", last: true })[1].at == 1.0
+}
+
+/// Words that follow each other: `text` from `at`, a quarter of a second each, and what comes after `/` waits for 0.7 seconds more.
+fn in_time(text: str) -> Vec<Spoken> {
+    let out: Vec<Spoken> = []
+    let t: f64 = 0.0
+    for w in text.split(" ") { if w == "/" { t += 0.7; continue }; out.push(Spoken { at: t, to: t + 0.25, text: w.clone(), last: ends_sentence(w) }); t += 0.25 }
+    out
+}
+fn as_phrases(text: str, most: u64) -> str {
+    let all = in_time(text)
+    let s = ""
+    for p in phrases(all, most) { if s.len() > 0 { s.push(" | ") }; for i in p.a..p.b { if i > p.a { s.push(" ") }; s.push(all[i].text) } }
+    s
+}
+
+test "cues that overlap take turns" {
+    let bad: Vec<str> = []
+    let all = in_turn(read_srt("1\n00:00:01,000 --> 00:00:04,000\none two three four\n\n2\n00:00:02,000 --> 00:00:05,000\n- Hi.\n\n3\n00:00:02,000 --> 00:00:06,000\n- Ho.\n\n4\n00:00:07,000 --> 00:00:08,000\nend\n", mut bad))
+    assert bad.len() == 0 && all.len() == 3
+    assert all[0].to == 2.0 && all[1].at == 2.0 && all[1].to == 6.0 && all[1].text == "- Hi. - Ho." && all[2].at == 7.0
+    provide { std.sys.Host } {
+        // However they are cut into phrases, no two of those are there at once.
+        let s = heard("{\"scenes\": [{\"duration\": 9, \"layers\": [{\"type\": \"captions\", \"maxWords\": 2, \"cues\": [{\"at\": 1, \"to\": 6, \"text\": \"a b c d e f\"}, {\"at\": 2, \"to\": 7, \"text\": \"g h i\"}, {\"at\": 2, \"to\": 4, \"text\": \"j\"}]}]}]}")
+        if s.parts[0].layers[0].kind is .Group { inside, .. } { assert inside.len() == 5; for i in 1..inside.len() { assert inside[i].start >= inside[i - 1].end && inside[i].end > inside[i].start } } else { assert false }
+    }
+}
+
+test "phrases end with a sentence, a silence, or when they are long enough" {
+    assert as_phrases("a b c", 4) == "a b c"
+    assert as_phrases("a b c d e f g h i", 4) == "a b c | d e f | g h i"
+    assert as_phrases("a b c d e", 4) == "a b c | d e"
+    assert as_phrases("a b. c d! e f? g", 4) == "a b. | c d! | e f? | g"
+    assert as_phrases("a b / c d", 4) == "a b | c d"
+    assert as_phrases("a b c", 1) == "a | b | c"
+    assert as_phrases("\"a b.\" c\u{2026} d", 12) == "\"a b.\" | c\u{2026} | d"
+    // One that was cut only for its length stays until the next; before a silence it goes when its last word is over.
+    let all = in_time("a b c d e / f")
+    let p = phrases(all, 4)
+    assert p.len() == 3 && p[0].to == all[3].at && p[1].to == all[4].to && p[2].to == all[5].to
+    assert phrases([], 4).len() == 0
+}
+
+test "lines are as few as it takes, and even" {
+    assert broken([100.0, 100.0, 100.0, 100.0], 10.0, 430.0).0 == [0]
+    let (two, wide) = broken([100.0, 100.0, 100.0, 100.0], 10.0, 429.0)
+    assert two == [0, 2] && wide == 210.0
+    assert broken([300.0, 50.0, 50.0, 50.0], 10.0, 320.0).0 == [0, 1]
+    assert broken([100.0, 100.0, 100.0], 10.0, 120.0).0 == [0, 1, 2]
+    // What is too wide for anything stays too wide: it is set smaller then.
+    assert broken([500.0], 10.0, 120.0) == ([0], 500.0)
+}
+
+// ---- captions: what is on screen
+
+/// Three words of half a second each from 0.5 on: blue, yellow while they are said, on red.
+fn aloud(look: str, more: str) -> str { "{\"type\": \"captions\", \"style\": \"$look\", \"size\": 60, \"color\": \"#0000ff\", \"activeColor\": \"#ffff00\", \"pillColor\": \"#ff0000\", \"words\": [{\"at\": 0.5, \"to\": 1, \"text\": \"Stop\"}, {\"at\": 1, \"to\": 1.5, \"text\": \"rendering\"}, {\"at\": 1.5, \"to\": 2, \"text\": \"video\"}]$more}" }
+const ALOUD: [str; 3] = ["Stop", "rendering", "video"]
+/// Where the middle of a word is.
+fn middle_of(sh: Show, phrase: u64, word: str) -> (f64, f64) { let (g, l) = (piece(sh, ""), piece(sh, " (phrase $phrase).$word")); (g.x.at(0.0) + l.x.at(0.0), g.y.at(0.0) + l.y.at(0.0)) }
+
+test "the word that is said changes colour on its exact frame, and nothing moves" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", aloud("highlight", ""))
+        // Before the first word and after the last there is nothing at all.
+        for t in [0.0f64, 0.5 - 1.0 / 60.0, 2.0] { assert all_ink(shown_at(sh, t)).n == 0 }
+        let whole = all_ink(shown_at(sh, 0.5))
+        for i in 0..3u64 {
+            let begins = 0.5 + 0.5 * i.to_f64()
+            for t in [begins, begins + 0.25, begins + 0.5 - 1.0 / 60.0] {
+                let c = shown_at(sh, t)
+                let s = spot(c, "#ffff00")
+                // Yellow is around the middle of this word, and ends before the middle of the others.
+                assert s.n > 200
+                for j in 0..3u64 { let (x, y) = middle_of(sh, 1, ALOUD[j]); assert (x > s.x0.to_f64() && x < s.x1.to_f64() && y > s.y0.to_f64() && y < s.y1.to_f64()) == (i == j) }
+                let q = all_ink(c)
+                assert q.x0 == whole.x0 && q.x1 == whole.x1 && q.y0 == whole.y0 && q.y1 == whole.y1
+            }
+        }
+        // In the middle of the frame, in its lower part.
+        assert in_reach((whole.x0 + whole.x1).to_f64() / 2.0, 480.0, 3.0) && in_reach(middle_of(sh, 1, "Stop").1, 540.0 * 0.84, 0.01)
+        // Words nobody is saying are there too, a little softer.
+        assert spot(shown_at(sh, 0.5), "#0000d6").n > 400
+    }
+}
+
+test "the pill is behind the word that is said" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", aloud("pill", ""))
+        for i in 0..3u64 {
+            let begins = 0.5 + 0.5 * i.to_f64()
+            for t in [begins, begins + 0.3, begins + 0.5 - 1.0 / 60.0] {
+                let c = shown_at(sh, t)
+                let (word, pill) = (spot(c, "#ffff00"), spot(c, "#ff0000"))
+                let (x, y) = middle_of(sh, 1, ALOUD[i])
+                // All the way around the word, as much on the left as on the right, and around no other.
+                assert pill.x0 + 5 < word.x0 && pill.x1 > word.x1 + 5 && pill.y0 + 5 < word.y0 && pill.y1 >= word.y1
+                assert in_reach((pill.x0 + pill.x1).to_f64() / 2.0, x, 1.0) && in_reach((pill.y0 + pill.y1).to_f64() / 2.0, y, 1.0)
+                for j in 0..3u64 { if j != i { let other = middle_of(sh, 1, ALOUD[j]).0; assert other < pill.x0.to_f64() || other > pill.x1.to_f64() } }
+                // The other words keep the whole of their colour.
+                assert spot(c, "#0000ff").n > 400
+            }
+        }
+        // "radius" is how round it is.
+        let (soft, hard) = (spot(shown_at(sh, 0.9), "#ff0000").n, spot(shown_at(studio(960, 540, "", aloud("pill", ", \"radius\": 0")), 0.9), "#ff0000").n)
+        assert hard > soft + 100
+    }
+}
+
+test "with \"pop\" the word that is said gets an eighth larger, and goes back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", aloud("pop", ""))
+        let (first, large) = (spot(shown_at(sh, 1.0), "#ffff00"), spot(shown_at(sh, 1.2), "#ffff00"))
+        assert in_reach(large.w() / first.w(), 1.12, 0.012) && in_reach(large.h() / first.h(), 1.12, 0.05)
+        assert in_reach((large.x0 + large.x1).to_f64(), (first.x0 + first.x1).to_f64(), 2.0)
+        let l = piece(sh, " (phrase 1).rendering")
+        assert l.scale.at(0.9) == 1.0 && l.scale.at(1.2) == 1.12 && l.scale.at(1.7) == 1.0
+        // Not even the largest word touches the next.
+        assert all_ink(shown_at(sh, 1.2)).n > 0 && spot_in(shown_at(sh, 1.2), "#000000", large.x1.to_f64(), 440.0, large.x1.to_f64() + 6.0, 470.0).n == 180
+    }
+}
+
+test "clean subtitles fade in and out, all of them at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let sh = studio(960, 540, "", aloud("clean", ", \"backdrop\": \"#00ff00\""))
+        let c = shown_at(sh, 1.2)
+        let (words, box) = (spot(c, "#0000ff"), spot(c, "#00ff00"))
+        assert words.n > 2000 && spot(c, "#ffff00").n == 0
+        assert box.x0 + 20 < words.x0 && box.x1 > words.x1 + 20 && box.y0 + 15 < words.y0 && box.y1 > words.y1 + 8
+        let (early, late) = (shown_at(sh, 0.5 + 2.0 / 60.0), shown_at(sh, 2.0 - 2.0 / 60.0))
+        for q in [early, late] { assert spot(q, "#00ff00").n == 0 && light(q) > 0 && light(q) < light(c) }
+        for t in [0.45f64, 2.0] { assert light(shown_at(sh, t)) == 0 }
+        // A whole subtitle stays together, up to twelve words of it. Other looks show four at a time.
+        let cue = ", \"cues\": [{\"at\": 0, \"to\": 3, \"text\": \"one two three four five six seven eight nine\"}]}"
+        assert piece(studio(960, 540, "", "{\"type\": \"captions\", \"style\": \"clean\"$cue"), " (phrase 1)").end > 2.99
+        assert in_reach(piece(studio(960, 540, "", "{\"type\": \"captions\"$cue"), " (phrase 1)").end, 3.0 * 11.0 / 36.0, 0.001)
+    }
+}
+
+test "only one phrase is there at a time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let words = { let s = ""; for i in 0..12u64 { if i > 0 { s.push(", ") }; s.push("{\"at\": ${0.25 * i.to_f64()}, \"to\": ${0.25 * i.to_f64() + 0.3}, \"text\": \"word$i\"}") }; s }
+        for look in CAPTION_LOOKS {
+            let sh = studio(960, 540, "", "{\"type\": \"captions\", \"style\": \"$look\", \"maxWords\": 3, \"words\": [$words]}")
+            if piece(sh, "").kind is .Group { inside, .. } {
+                assert inside.len() == 4
+                for n in 0..240u64 {
+                    let t = n.to_f64() / 60.0
+                    let there: u64 = 0
+                    for g in inside { if t >= g.start && t < g.end { there += 1 } }
+                    // What is said at once is cut where the next begins. The last word is there for all of its time.
+                    assert there == (if t < 3.05 { 1 } else { 0 })
+                }
+            } else { assert false }
+        }
+    }
+}
+
+test "cues are split into words, and a subtitle file is found next to the scene" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.sys.temp_dir()
+        let name = "arteria-test-${std.sys.Clock.now()}.srt"
+        defer { try { std.sys.Fs.remove("$dir/$name")? } catch { _ => {} } }
+        std.sys.Fs.write("$dir/$name", std.bytes.of_str("1\n00:00:10,000 --> 00:00:12,000\n<b>ab cd</b>\nefgh\n\n2\n00:00:12,000 --> 00:00:13,000\nnext\n"))?
+        let scene = { "{\"scenes\": [{\"duration\": 20, \"layers\": [{\"type\": \"captions\", FROM}]}]}" }
+        let lit = dye("#ffffff")
+        // The same words at 0, at 10, and at 1 when the layer begins there and "from" skips the first ten seconds.
+        for q in [("\"cues\": [{\"at\": 0, \"to\": 2, \"text\": \"ab cd efgh\"}, {\"at\": 2, \"to\": 3, \"text\": \"next\"}]", 0.0f64), ("\"src\": \"$name\"", 10.0), ("\"src\": \"$name\", \"from\": 10, \"start\": 1", 1.0)] {
+            let s = try { read_scene(scene.replace("FROM", q.0), dir, true)? } catch { _ => { assert false } }
+            for w in [("ab", 1u64, 0.0f64, 0.5f64), ("cd", 1, 0.5, 1.0), ("efgh", 1, 1.0, 2.0), ("next", 2, 2.0, 3.0)] {
+                let (word, phrase, a, b) = w
+                if seek(s.parts[0].layers, "$HERE (phrase $phrase).$word") is .Some(l) {
+                    assert hue_at(l.hue, q.1 + a) == lit && hue_at(l.hue, q.1 + b - 0.001) == lit && hue_at(l.hue, q.1 + a - 0.001) != lit && hue_at(l.hue, q.1 + b) != lit
+                } else { assert false }
+            }
+        }
+        // From the middle of a cue on, and nothing of what was before.
+        let s = try { read_scene(scene.replace("FROM", "\"src\": \"$name\", \"from\": 12"), dir, true)? } catch { _ => { assert false } }
+        assert seek(s.parts[0].layers, "$HERE (phrase 1).next") is .Some(_) && seek(s.parts[0].layers, "$HERE (phrase 1).ab") is .None
+    }
+}
+
+test "captions have a place, a look and an edge of their own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Higher up in a tall frame, where no buttons are.
+        assert piece(studio(540, 960, "", aloud("pill", "")), "").y.at(0.0) + piece(studio(540, 960, "", aloud("pill", "")), "").h.at(0.0) / 2.0 == 960.0 * 0.72
+        // The edge lies under the letters, and is as thick as it says on the outside.
+        let (bare, edged) = (shown_at(studio(960, 540, "", aloud("clean", "")), 1.2), shown_at(studio(960, 540, "", aloud("clean", ", \"stroke\": \"#00ff00\", \"strokeWidth\": 6")), 1.2))
+        let (a, b) = (spot(bare, "#0000ff"), spot(edged, "#0000ff"))
+        assert in_reach(a.n.to_f64(), b.n.to_f64(), a.n.to_f64() * 0.02) && in_reach(all_ink(edged).w(), all_ink(bare).w() + 12.0, 2.0)
+        // A phrase too wide for "fitWidth" goes into more lines, then gets smaller. It never goes past it.
+        for look in CAPTION_LOOKS {
+            let s = all_ink(shown_at(studio(960, 540, "", aloud(look, ", \"fitWidth\": 240, \"y\": 270, \"backdrop\": \"#00ff00\"")), 1.2))
+            let q = all_ink(shown_at(studio(960, 540, "", aloud(look, ", \"fitWidth\": 240, \"y\": 270")), 1.2))
+            assert s.w() <= 241.0 && s.w() > 230.0 && q.w() <= 241.0 && q.w() > 200.0 && q.h() > 100.0
+        }
+        // The edge that "anchor" names is the one that stays.
+        let left = all_ink(shown_at(studio(960, 540, "", aloud("highlight", ", \"anchor\": \"left\", \"x\": 100")), 1.2))
+        assert in_reach(left.x0.to_f64(), 100.0, 5.0)
+        // A style can carry a look, and say anything else about captions.
+        let s = studio(960, 540, "\"styles\": {\"sub\": {\"type\": \"captions\", \"style\": \"pill\", \"pillColor\": \"#00ff00\"}}, ", "{\"style\": \"sub\", \"words\": [{\"at\": 0, \"to\": 1, \"text\": \"Hi\"}]}")
+        assert spot(shown_at(s, 0.5), "#00ff00").n > 1000
+    }
+}
+
+test "what is wrong with captions is said by its field" {
+    provide { std.sys.Host } {
+        let good = { "\"words\": [{\"at\": 0, \"to\": 1, \"text\": \"Hi\"}]" }
+        let cases = [
+            ("\"size\": 50", "words: missing"),
+            ("$good, \"cues\": []", "cues: give \"words\", \"cues\" or \"src\", only one of them"),
+            ("\"words\": []", "words: expected a list like"),
+            ("\"cues\": \"Hi\"", "cues: expected a list like"),
+            ("\"words\": [\"Hi\"]", "words[0]: expected an object like"),
+            ("\"words\": [{\"at\": 0, \"text\": \"Hi\"}]", "words[0].to: missing"),
+            ("\"words\": [{\"at\": 0, \"to\": 1}]", "words[0].text: missing"),
+            ("\"words\": [{\"at\": 1, \"to\": 1, \"text\": \"Hi\"}]", "words[0].to: expected a time after \"at\" (1), got 1"),
+            ("\"words\": [{\"at\": -1, \"to\": 1, \"text\": \"Hi\"}]", "words[0].at: expected a number of at least 0, got -1"),
+            ("\"cues\": [{\"at\": 1, \"to\": 1.5, \"text\": \"a\"}, {\"at\": 0, \"to\": 1, \"text\": \"b\"}]", "cues[1].at: times must go forward"),
+            ("\"words\": [{\"at\": 0, \"to\": 1, \"text\": \" \"}]", "words[0].text: expected what is said"),
+            ("\"words\": [{\"at\": 0, \"to\": 1, \"text\": \"a\", \"word\": \"b\"}]", "words[0].word: unknown field"),
+            ("\"words\": [{\"at\": 5, \"to\": 6, \"text\": \"Late\"}]", "words: \"Late\" begins at 5 but its scene lasts 2 seconds"),
+            ("$good, \"style\": \"pil\"", "style: unknown style \"pil\". Did you mean \"pill\"?"),
+            ("$good, \"maxWords\": 13", "maxWords: expected a number from 1 to 12, got 13"),
+            ("$good, \"maxWords\": 2.5", "maxWords: expected a whole number"),
+            ("$good, \"pillColor\": \"red\"", "pillColor: expected a colour"),
+            ("$good, \"activecolor\": \"#fff\"", "activecolor: unknown field. Did you mean \"activeColor\"?"),
+            ("$good, \"font\": \"comic\"", "font: unknown font \"comic\""),
+            ("$good, \"w\": 300", "w: unknown field"),
+            ("\"src\": 3", "src: expected text in quotes"),
+        ]
+        for q in cases {
+            let list = wrong(with_layer("{\"type\": \"captions\", ${q.0}}"))
+            assert list.len() == 1
+            assert list[0][0..std.num.min(list[0].len(), HERE.len() + 1 + q.1.len())] == "$HERE.${q.1}"
+        }
+        // Files: one that is not there, one without times, and one with a wrong time.
+        let path = "${std.sys.temp_dir()}/arteria-test-${std.sys.Clock.now()}-bad.srt"
+        let of_file = { "{\"scenes\": [{\"duration\": 2, \"layers\": [{\"type\": \"captions\", \"src\": \"$path\"}]}]}" }
+        assert (try { let _ = read_scene(of_file, "", true)?; "" } catch { Wrong { list } => list[0].clone() }).starts_with("$HERE.src: file not found")
+        defer { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+        for q in [("no times", "$HERE.src: no subtitles in "), ("1\n00:00:01,000 -> 00:00:02,000\nHi\n", "$HERE.src: no subtitles in "), ("1\n00:00:02,000 --> 00:00:01,000\nHi\n", "$HERE.src: line 2: a subtitle that begins at 2 cannot end at 1"), ("1\n00:01:00,000 --> 00:01:01,000\nHi\n", "$HERE.src: nothing is said in the 2 seconds")] {
+            std.sys.Fs.write(path, std.bytes.of_str(q.0))?
+            assert (try { let _ = read_scene(of_file, "", true)?; "" } catch { Wrong { list } => list[0].clone() }).starts_with(q.1)
+        }
+    }
+}
+
+// ---- all three together
+
+/// One of each, in the middle of a frame of 640 by 360, with something more.
+fn each_kind(more: str) -> Vec<str> {
+    [
+        "{\"type\": \"code\", \"code\": \"let a = 1\\nlet b = 2\", \"lang\": \"js\", \"y\": 180$more}",
+        "{\"type\": \"chart\", \"w\": 320, \"h\": 160, \"y\": 180, \"fill\": \"#182030\", \"duration\": 0.3, \"data\": [{\"label\": \"A\", \"value\": 3}, {\"label\": \"B\", \"value\": 5}]$more}",
+        "{\"type\": \"captions\", \"y\": 180, \"style\": \"clean\", \"backdrop\": \"#182030\", \"words\": [{\"at\": 0, \"to\": 4, \"text\": \"Hello\"}]$more}",
+    ]
+}
+
+test "code, charts and captions do all that other layers do" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let white = { "\"background\": \"#ffffff\", " }
+        let plain = each_kind("")
+        for i in 0..3u64 {
+            let usual = shown_at(studio(640, 360, white, plain[i]), 1.0)
+            let box = all_ink(usual)
+            // A shadow darkens the paper around it, without touching the layer itself.
+            let shaded = shown_at(studio(640, 360, white, each_kind(", \"shadow\": {\"blur\": 20, \"y\": 14, \"color\": \"#000000c0\"}")[i]), 1.0)
+            assert at(shaded, (box.x0 + box.x1) / 2, box.y1 + 10).0 < 200 && at(usual, (box.x0 + box.x1) / 2, box.y1 + 10).0 == 255
+            assert at(shaded, box.x0 + 12, (box.y0 + box.y1) / 2) == at(usual, box.x0 + 12, (box.y0 + box.y1) / 2)
+            // It can be moved, made smaller, turned in space and seen through, all as one.
+            let moved = all_ink(shown_at(studio(640, 360, white, each_kind(", \"x\": 300, \"scale\": 0.5")[i]), 1.0))
+            assert in_reach(moved.w(), box.w() / 2.0, 2.0) && in_reach((moved.x0 + moved.x1).to_f64() / 2.0, 300.0, 1.5) && in_reach((moved.y0 + moved.y1).to_f64() / 2.0, (box.y0 + box.y1).to_f64() / 2.0, 1.5)
+            assert all_ink(shown_at(studio(640, 360, white, each_kind(", \"rotateY\": 60")[i]), 1.0)).w() < box.w() * 0.75
+            let faint = at(shown_at(studio(640, 360, white, each_kind(", \"opacity\": 0.5")[i]), 1.0), box.x0 + 12, (box.y0 + box.y1) / 2)
+            assert in_reach(faint.0.to_f64(), (255.0 + at(usual, box.x0 + 12, (box.y0 + box.y1) / 2).0.to_f64()) / 2.0, 2.0)
+            // It comes and goes like any other.
+            let timed = studio(640, 360, white, each_kind(", \"start\": 0.5, \"end\": 2, \"enter\": {\"type\": \"fade\", \"duration\": 0.2}")[i])
+            assert all_ink(shown_at(timed, 0.48)).n == 0 && all_ink(shown_at(timed, 1.5)).n > 2000 && all_ink(shown_at(timed, 2.0)).n == 0
+            // A beat makes it larger for a moment.
+            let beating = studio(640, 360, "$white\"sound\": {\"music\": \"club\", \"tempo\": 120}, ", each_kind(", \"onBeat\": {\"scale\": 0.2}")[i])
+            let (on, off) = (all_ink(shown_at(beating, 1.5 + 1.0 / 60.0)).w(), all_ink(shown_at(beating, 1.5 - 1.0 / 60.0)).w())
+            assert on > off * 1.05 && on < box.w() * 1.25
+        }
+    }
+}
+
+test "glass shows what is behind it, out of focus" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Black and white stripes, eight pixels wide.
+        let stripes = { "{\"type\": \"rect\", \"x\": 0, \"y\": 180, \"anchor\": \"left\", \"w\": 8, \"h\": 360, \"fill\": \"#ffffff\", \"repeat\": {\"count\": 40, \"x\": 16}}, " }
+        for q in [
+            ("{\"type\": \"code\", \"code\": \"a\", \"w\": 400, \"h\": 200, \"y\": 180, \"lineNumbers\": falseMORE}", "\"fill\": \"#10182080\""),
+            ("{\"type\": \"chart\", \"w\": 400, \"h\": 200, \"y\": 180, \"padding\": 60, \"data\": [{\"label\": \"A\", \"value\": 1}]MORE}", "\"fill\": \"#10182080\""),
+            ("{\"type\": \"captions\", \"y\": 180, \"size\": 90, \"words\": [{\"at\": 0, \"to\": 4, \"text\": \"Hello\"}]MORE}", "\"backdrop\": \"#10182080\""),
+        ] {
+            let clear = shown_at(studio(640, 360, "", "$stripes${q.0.replace("MORE", ", ${q.1}")}"), 1.0)
+            let frosted = shown_at(studio(640, 360, "", "$stripes${q.0.replace("MORE", ", ${q.1}, \"backdropBlur\": 16")}"), 1.0)
+            // A row just under the top of the card: nothing is written there.
+            let top = piece(studio(640, 360, "", q.0.replace("MORE", ", ${q.1}")), "").y.at(0.0)
+            let y = (if q.1.contains("backdrop") { top - 24.0 } else { top + 12.0 }).to_u64()
+            let (a, b) = (span(clear, y, 260, 380), span(frosted, y, 260, 380))
+            assert a.1 - a.0 > 110 && b.1 - b.0 < 20
+        }
+    }
+}
+
+test "copies of code, charts and captions are late as a whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for l in [
+            "{\"type\": \"code\", \"code\": \"let a = 1\\nlet b = 2\", \"reveal\": \"lines\", \"highlight\": [1], \"y\": 90MORE}",
+            "{\"type\": \"chart\", \"w\": 300, \"h\": 120, \"y\": 90, \"data\": [{\"label\": \"A\", \"value\": 3}, {\"label\": \"B\", \"value\": 5}]MORE}",
+            "{\"type\": \"captions\", \"y\": 90, \"style\": \"pop\", \"words\": [{\"at\": 0.2, \"to\": 0.5, \"text\": \"Hello\"}, {\"at\": 0.5, \"to\": 1, \"text\": \"you\"}]MORE}",
+        ] {
+            let sh = studio(640, 360, "", l.replace("MORE", ", \"repeat\": {\"count\": 2, \"y\": 180, \"delay\": 0.5}"))
+            // The lower one does now what the upper one did half a second ago.
+            for t in [0.1f64, 0.3, 0.65] {
+                let (then, now) = (shown_at(sh, t), shown_at(sh, t + 0.5))
+                let differ: u64 = 0
+                for y in 0..180u64 { for x in 0..640u64 { let (p, q) = (at(then, x, y), at(now, x, y + 180)); if std.num.max(p.1, q.1) - std.num.min(p.1, q.1) > 2 { differ += 1 } } }
+                assert differ == 0
+            }
+        }
+    }
+}
+
+test "the three words are layers like any other in lists, groups and errors" {
+    provide { std.sys.Host } {
+        assert wrong(with_layer("{\"type\": \"cod\", \"code\": \"a\"}"))[0].contains("Did you mean \"code\"?") && wrong(with_layer("{\"type\": \"caption\"}"))[0].contains("Did you mean \"captions\"?")
+        let deep = { "{\"type\": \"group\", \"layers\": [{\"type\": \"rect\", \"w\": 9, \"h\": 9}, {\"type\": \"TYPE\"}]}" }
+        for q in [("code", "code"), ("chart", "data"), ("captions", "words")] { assert wrong(with_layer(deep.replace("TYPE", q.0)))[0].starts_with("$HERE.layers[1].${q.1}: missing") }
+        // A field that is read more than once is complained about once.
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"style\": \"nope\"}")).len() == 1
+    }
+}

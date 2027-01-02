@@ -662,3 +662,48 @@ test "glass frosts over while it is animated" {
         assert steps[0] > 12 && steps[0] < 220 && steps[1] < steps[0] && steps[2] < 12
     }
 }
+
+test "straight_rgba unpremultiplies translucent pixels and preserves opaque and empty ones" {
+    let c = Canvas.clear(10, 1)
+    // Pixel 0: transparent
+    // Pixel 1: opaque coral
+    c.px[4] = 240; c.px[5] = 80; c.px[6] = 40; c.px[7] = 255
+    // Pixel 2: half-alpha premultiplied pure red (r=128, a=128 -> straight r=255, a=128)
+    c.px[8] = 128; c.px[9] = 64; c.px[10] = 0; c.px[11] = 128
+    // Pixel 9 (scalar tail past 8-wide SIMD): quarter-alpha premultiplied (50, 25, 0, 100 -> 128, 64, 0, 100)
+    c.px[36] = 50; c.px[37] = 25; c.px[38] = 0; c.px[39] = 100
+    let out: Vec<u8> = Vec.filled<u8>(40, 0)
+    c.straight_rgba(mut out.view_of_mut())
+    assert out[0] == 0 && out[3] == 0
+    assert out[4] == 240 && out[5] == 80 && out[6] == 40 && out[7] == 255
+    assert out[8] == 255 && out[9] == 128 && out[10] == 0 && out[11] == 128
+    assert out[36] == 128 && out[37] == 64 && out[38] == 0 && out[39] == 100
+}
+
+test "alpha and ProRes mov encoder profiles validate and emit expected ffmpeg arguments" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = try { read_scene("{\"size\": [64, 64], \"fps\": 30, \"scenes\": [{\"duration\": 1, \"background\": \"#000000\", \"layers\": [{\"type\": \"rect\", \"x\": 32, \"y\": 32, \"w\": 20, \"h\": 20, \"fill\": \"#ff0000\"}]}]}", "", false)? } catch { _ => { assert false; return } }
+        assert format_problem("mov", false).len() == 0
+        assert format_problem("mov", true).len() > 0
+        assert alpha_problem("mp4", true).len() > 0
+        assert alpha_problem("webm", true).len() == 0
+        assert alpha_problem("mov", true).len() == 0
+        assert alpha_problem("png", true).len() == 0
+
+        let a_webm = encoder_args(s, Job { from: 0, to: 30, jobs: 2, crf: 20, preset: "medium", out: "o.webm", draw_only: false, gpu: false, format: "webm", alpha: true })
+        assert a_webm.contains("rgba") && a_webm.contains("yuva420p") && a_webm.contains("-auto-alt-ref")
+
+        let a_mov = encoder_args(s, Job { from: 0, to: 30, jobs: 2, crf: 20, preset: "medium", out: "o.mov", draw_only: false, gpu: false, format: "mov", alpha: true })
+        assert a_mov.contains("prores_ks") && a_mov.contains("4444") && a_mov.contains("yuva444p10le") && a_mov.contains("rgba")
+
+        let a_png = encoder_args(s, Job { from: 0, to: 30, jobs: 2, crf: 20, preset: "medium", out: "o.png", draw_only: false, gpu: false, format: "png", alpha: true })
+        assert a_png.contains("png") && a_png.contains("rgba")
+
+        let sh = try { load(move s, 0, 1, "", 1.0)? } catch { _ => { assert false; return } }
+        let im = try { still_with(sh, 0, true)? } catch { _ => { assert false; return } }
+        // Corner (0,0) must be fully transparent; center (32,32) must be opaque red.
+        assert im.pixels[3] == 0
+        let mid = (32 * 64 + 32) * 4
+        assert im.pixels[mid] == 255 && im.pixels[mid + 1] == 0 && im.pixels[mid + 3] == 255
+    }
+}
