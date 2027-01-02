@@ -29,6 +29,6 @@ body:
     id: system
     attributes:
       label: System and versions
-      placeholder: Linux x86-64, Blood 0.0.19, ffmpeg 7.1
+      placeholder: Linux x86-64, Blood 0.0.30, ffmpeg 7.1
     validations:
       required: true
