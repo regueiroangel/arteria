@@ -46,11 +46,11 @@ To uninstall: **Settings → Apps → Installed apps** on Windows, `rm -r ~/.loc
 
 ### Build from source
 
-You need Linux or macOS, [Blood](https://github.com/anomalyco/blood) 0.0.28, Clang 19 or later, LLD (`ld.lld`) and `ffmpeg`:
+You need Linux or macOS, [Blood](https://github.com/anomalyco/blood) 0.0.30, Clang 19 or later, LLD (`ld.lld`) and `ffmpeg`:
 
 ```sh
-# Blood 0.0.28 into ~/.blood
-curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh | BLOOD_VERSION=0.0.28 sh
+# Blood 0.0.30 into ~/.blood
+curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.30/tools/install/install.sh | BLOOD_VERSION=0.0.30 sh
 
 git clone https://github.com/regueiroangel/arteria
 cd arteria
@@ -128,7 +128,7 @@ Full numbers, VMAF quality measurements and methodology in [BENCHMARKS.md](BENCH
 - Clips are unpacked to disk while it works: up to 190 MB for each second of a full-screen clip at 60 fps.
 - About half the time of a render is x264, and no drawing engine can take that away. `--gpu` gives that half to an NVIDIA card: a third sooner, but the file is 1.7 times as big.
 - `check` looks at boxes and letters. It does not see poor contrast, dull scenes or text over a busy picture: look at the contact sheet.
-- Tried on Linux x86-64 and, in CI, Windows x86-64. Blood is at 0.0.28, so a later version may need changes here.
+- Tried on Linux x86-64 and, in CI, Windows x86-64. Blood is at 0.0.30, so a later version may need changes here.
 
 ## Documentation
 
