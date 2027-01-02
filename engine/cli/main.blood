@@ -9,12 +9,13 @@ const HELP: str = "arteria: motion graphics from one JSON file
                                                       --point up to 4 times, --figure up to 3; --from brief.json
                                                       reads the same from a file; \"arteria new\" lists the styles
   arteria check  scene.json                      find mistakes and texts that are cut, small or too quick
-  arteria frame  scene.json --at 2.5 -o f.png    one frame (or --frame 150)
+  arteria frame  scene.json --at 2.5 -o f.png    one frame (or --frame 150); --alpha for transparent PNG
   arteria sheet  scene.json -o sheet.png         contact sheet; --at 0,1,2.5 or --count 12 or --every 0.5
                                                       or --scene ID for one scene; --cols 4 --width 480
   arteria boxes  scene.json --at 2.5             where every layer is, in pixels
   arteria render scene.json -o out.mp4           the whole video; --from 2 --to 5 for a part (seconds),
-                                                      --format mp4, webm or png (default mp4; webm inferred from .webm),
+                                                      --format mp4, webm, mov (ProRes 4444) or png (inferred from .webm/.mov/.png),
+                                                      --alpha for transparent background (webm, mov or png),
                                                       --crf 20, --preset medium, --jobs N, --draw-only to time it,
                                                       --gpu to encode on an NVIDIA card (sooner, larger file),
                                                       --timings ms.json for how long each frame took to draw
@@ -26,7 +27,7 @@ SKILL.md explains the scene file.
 /// The command line: words, then options with a value.
 struct Asked { words: Vec<str>, names: Vec<str>, values: Vec<str> }
 
-const FLAGS: [str; 25] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect", "--at", "--frame", "-o", "--count", "--every", "--scene", "--cols", "--width", "--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings", "--format"]
+const FLAGS: [str; 26] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect", "--at", "--frame", "-o", "--count", "--every", "--scene", "--cols", "--width", "--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings", "--format", "--alpha"]
 
 const NEW_FLAGS: [str; 10] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect", "--from", "-o"]
 const NEW_ONLY: [str; 8] = ["--style", "--name", "--line", "--point", "--figure", "--link", "--color", "--aspect"]
@@ -34,10 +35,10 @@ const NEW_ONLY: [str; 8] = ["--style", "--name", "--line", "--point", "--figure"
 fn allowed_flag(what: str, flag: str) -> bool {
     if what == "new" { return arteria.named(NEW_FLAGS, flag) }
     if what == "check" { return false }
-    if what == "frame" { return arteria.named(["--at", "--frame", "-o"], flag) }
+    if what == "frame" { return arteria.named(["--at", "--frame", "--alpha", "-o"], flag) }
     if what == "sheet" { return arteria.named(["--at", "--every", "--scene", "--cols", "--width", "--count", "-o", "--jobs"], flag) }
     if what == "boxes" { return arteria.named(["--at", "--frame"], flag) }
-    if what == "render" { return arteria.named(["--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings", "--format", "-o"], flag) }
+    if what == "render" { return arteria.named(["--from", "--to", "--crf", "--preset", "--jobs", "--draw-only", "--gpu", "--timings", "--format", "--alpha", "-o"], flag) }
     if what == "sound" { return arteria.named(["-o"], flag) }
     false
 }
@@ -58,7 +59,7 @@ fn asked_for(a: Vec<str>) -> Asked fails { arteria.Broken } {
         if a[i].starts_with("-") && a[i].len() > 1 {
             if !arteria.named(FLAGS, a[i]) { fail arteria.Broken { why: "unknown option ${a[i]}.${arteria.guess(a[i], FLAGS)} Options: ${arteria.quoted(FLAGS)}" } }
             q.names.push(a[i].clone())
-            if a[i] == "--draw-only" || a[i] == "--gpu" { q.values.push("yes"); i += 1; continue }
+            if a[i] == "--draw-only" || a[i] == "--gpu" || a[i] == "--alpha" { q.values.push("yes"); i += 1; continue }
             if i + 1 >= a.len() { fail arteria.Broken { why: "${a[i]} needs a value" } }
             q.values.push(a[i + 1].clone())
             i += 2
@@ -81,13 +82,13 @@ fn frame_at(s: arteria.Scene, secs: f64, name: str) -> u64 fails { arteria.Broke
 
 fn say(s: str) needs { std.sys.Stdio } { let b = std.bytes.of_str("$s\n"); try { std.sys.Stdio.write_out(b.view_of())? } catch { _ => {} } }
 
-/// The format of a render: --format when given, webm when the output ends in .webm, mp4 otherwise. Other commands take no format.
+/// The format of a render: --format when given, else inferred from .webm, .mov or .png, or mp4 by default.
 pub fn render_format(what: str, asked: Option<str>, out: str, gpu: bool) -> str fails { arteria.Broken } {
     if what != "render" {
         if asked is .Some(_) { fail arteria.Broken { why: "--format is only for \"render\", not for \"$what\". Run \"arteria help\"" } }
         return ""
     }
-    let fmt = match asked { .Some(f) => f.trim().clone(), .None => if out.ends_with(".webm") { "webm".clone() } else { "mp4".clone() } }
+    let fmt = match asked { .Some(f) => f.trim().clone(), .None => if out.ends_with(".webm") { "webm".clone() } else if out.ends_with(".mov") { "mov".clone() } else if out.ends_with(".png") { "png".clone() } else { "mp4".clone() } }
     let problem = arteria.format_problem(fmt, gpu)
     if problem.len() > 0 { fail arteria.Broken { why: problem } }
     fmt
@@ -135,13 +136,18 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
         return 0
     }
     let out = match q.get("-o") { .Some(o) => o, .None => if what == "render" { "out.mp4" } else if what == "sheet" { "sheet.png" } else { "frame.png" } }
+    let alpha = q.get("--alpha") is .Some(_)
     let format = render_format(what, q.get("--format"), out.clone(), q.get("--gpu") is .Some(_))?
+    if what == "render" {
+        let aproblem = arteria.alpha_problem(format.clone(), alpha)
+        if aproblem.len() > 0 { fail arteria.Broken { why: aproblem } }
+    }
     let tmp = "$out.tmp"
     if what == "frame" {
         let n = match q.get("--frame") { .Some(_) => q.num("--frame", 0.0)?.to_u64(), .None => frame_at(scene, q.num("--at", 0.0)?, "--at")? }
         if n >= total { fail arteria.Broken { why: "--frame: the last frame is ${total - 1}" } }
         let sh = arteria.load(move scene, n, n + 1, tmp, 1.0)?
-        let im = arteria.still(sh, n)?
+        let im = arteria.still_with(sh, n, alpha)?
         sh.clean(tmp)
         save(im, out)?
         say("$out: frame $n, ${arteria.fixed(n.to_f64() / fps, 3)} s")
@@ -189,7 +195,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, 
     arteria.hear(mut scene)?
     let sh = arteria.load(move scene, from, to, tmp, 1.0)?
     if !only { arteria.score(mut sh.scene, tmp)? }
-    let j = arteria.Job { from, to, jobs, crf: q.num("--crf", 20.0)?.to_u64(), preset, out: out.clone(), draw_only: only, gpu: q.get("--gpu") is .Some(_), format: format.clone() }
+    let j = arteria.Job { from, to, jobs, crf: q.num("--crf", 20.0)?.to_u64(), preset, out: out.clone(), draw_only: only, gpu: q.get("--gpu") is .Some(_), format: format.clone(), alpha }
     let times = arteria.Times { ms: [] }
     // The clip frames go away whether or not the arteria.render works.
     let bad: Option<str> = try { arteria.render(sh, j, mut times)?; Option.None } catch { arteria.Broken { why } => .Some(why) }

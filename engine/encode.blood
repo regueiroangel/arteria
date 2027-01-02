@@ -1,13 +1,19 @@
 namespace arteria
 
-pub const FORMATS: [str; 3] = ["mp4", "webm", "png"]
+pub const FORMATS: [str; 4] = ["mp4", "webm", "mov", "png"]
 
-pub struct Job { from: u64, to: u64, jobs: u64, crf: u64, preset: str, out: str, draw_only: bool, gpu: bool, format: str = "mp4" }
+pub struct Job { from: u64, to: u64, jobs: u64, crf: u64, preset: str, out: str, draw_only: bool, gpu: bool, format: str = "mp4", alpha: bool = false }
 
 /// What is wrong with a format and the options given with it, or nothing.
 pub fn format_problem(fmt: str, gpu: bool) -> str {
-    if !named(FORMATS, fmt) { return "unknown format \"$fmt\".${guess(fmt, FORMATS)} Formats: mp4, webm or png" }
+    if !named(FORMATS, fmt) { return "unknown format \"$fmt\".${guess(fmt, FORMATS)} Formats: mp4, webm, mov or png" }
     if gpu && fmt != "mp4" { return "--gpu applies to mp4 H.264 only; leave it out with --format $fmt" }
+    ""
+}
+
+/// What is wrong with --alpha for the chosen format, or nothing.
+pub fn alpha_problem(fmt: str, alpha: bool) -> str {
+    if alpha && fmt == "mp4" { return "--alpha needs webm, mov (ProRes 4444) or png; mp4 H.264 carries no transparency" }
     ""
 }
 
@@ -24,15 +30,16 @@ pub struct Times { ms: Vec<f64> }
 struct Done { n: u64, px: Vec<u8>, ms: f64 }
 
 /// Draws frames until there are none left. It takes an empty buffer first and a number second, so the frame everyone waits for always has a buffer.
-fn worker(sh: Show, last: u64, next: std.sync.Atomic<u64>, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) needs { std.sys.Fs, std.sys.Clock } {
+fn worker(sh: Show, last: u64, alpha: bool, next: std.sync.Atomic<u64>, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) needs { std.sys.Fs, std.sys.Clock } {
     let desk = Desk.new(sh.scene.w, sh.scene.h)
+    desk.transparent = alpha
     loop () {
         let b = try { free.recv()? } catch { _ => return }
         let n = next.fetch_add(1, std.sync.Ordering.AcqRel)
         if n >= last { return }
         let since = std.sys.Clock.now()
         try { desk.draw(sh, n)? } catch { _ => { std.sync.Channel.close(done); return } }
-        desk.cv.yuv(mut b.view_of_mut())
+        if alpha { desk.cv.straight_rgba(mut b.view_of_mut()) } else { desk.cv.yuv(mut b.view_of_mut()) }
         let ms = (std.sys.Clock.now() - since).to_f64() / 1.0e6
         if done.send(Done { n, px: move b, ms }) is .Err(_) { return }
         continue()
@@ -64,11 +71,16 @@ fn drop_all(j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, done: std
     for want in j.from..j.to { let Done { px, ms, .. } = await(want, mut held, done)?; times.ms.push(ms); let _ = free.send(move px) }
 }
 
-/// ffmpeg's arguments: raw frames on standard input, sounds mixed, MP4 (H.264 and AAC), WebM (VP9 and Opus) or PNG frames out.
+/// ffmpeg's arguments: raw frames on standard input, sounds mixed, MP4 (H.264/AAC), WebM (VP9/Opus), MOV (ProRes 4444/PCM) or PNG frames out.
 pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
-    let a: Vec<str> = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "${s.w}x${s.h}", "-framerate", "${s.fps}", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "-"]
+    let a: Vec<str> = if j.alpha {
+        ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-video_size", "${s.w}x${s.h}", "-framerate", "${s.fps}", "-i", "-"]
+    } else {
+        ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "${s.w}x${s.h}", "-framerate", "${s.fps}", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "-"]
+    }
     if j.format == "png" {
-        for x in ["-c:v", "png", "-pix_fmt", "rgb24", "-frames:v", "${j.to - j.from}", png_pattern(j.out)] { a.push(x.clone()) }
+        let pix = if j.alpha { "rgba" } else { "rgb24" }
+        for x in ["-c:v", "png", "-pix_fmt", pix, "-frames:v", "${j.to - j.from}", png_pattern(j.out)] { a.push(x.clone()) }
         return a
     }
     for x in s.sounds { a.push("-i"); a.push(x.file.clone()) }
@@ -96,11 +108,23 @@ pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
             f.push("amix=inputs=${talk.len()}:normalize=0:duration=longest,apad,asplit[voice][key];[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=30:release=400:detection=rms:mix=0.74[low];[low][voice]")
         } else { for i in 0..s.sounds.len() { f.push("[s$i]") } }
         f.push("amix=inputs=${if talk.len() > 0 && rest.len() > 0 { 2 } else { s.sounds.len() }}:normalize=0:duration=longest,alimiter=limit=0.89:level=0:latency=1,apad,atrim=start=${fixed(begin, 6)}:duration=${fixed(long, 6)},asetpts=PTS-STARTPTS[mix]")
-        let sound = if j.format == "webm" { "libopus" } else { "aac" }
-        for x in ["-filter_complex", f, "-map", "0:v", "-map", "[mix]", "-c:a", sound, "-b:a", "192k"] { a.push(x.clone()) }
+        if j.format == "mov" {
+            for x in ["-filter_complex", f, "-map", "0:v", "-map", "[mix]", "-c:a", "pcm_s16le"] { a.push(x.clone()) }
+        } else {
+            let sound = if j.format == "webm" { "libopus" } else { "aac" }
+            for x in ["-filter_complex", f, "-map", "0:v", "-map", "[mix]", "-c:a", sound, "-b:a", "192k"] { a.push(x.clone()) }
+        }
     }
     if j.format == "webm" {
-        for x in ["-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-row-mt", "1", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-frames:v", "${j.to - j.from}", j.out.clone()] { a.push(x.clone()) }
+        let pix = if j.alpha { "yuva420p" } else { "yuv420p" }
+        for x in ["-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-speed", "2", "-tile-columns", "2", "-row-mt", "1", "-pix_fmt", pix] { a.push(x.clone()) }
+        if j.alpha { a.push("-auto-alt-ref"); a.push("0") }
+        for x in ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-frames:v", "${j.to - j.from}", j.out.clone()] { a.push(x.clone()) }
+        return a
+    }
+    if j.format == "mov" {
+        let pix = if j.alpha { "yuva444p10le" } else { "yuv444p10le" }
+        for x in ["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0", "-pix_fmt", pix, "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-frames:v", "${j.to - j.from}", j.out.clone()] { a.push(x.clone()) }
         return a
     }
     // NVENC's scale of quality looks like x264's six steps further on.
@@ -115,18 +139,21 @@ pub fn encoder_args(s: Scene, j: Job) -> Vec<str> {
 pub fn render(sh: Show, j: Job, mut times: Times) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Broken } {
     let problem = format_problem(j.format, j.gpu)
     if problem.len() > 0 { fail Broken { why: problem } }
+    let aproblem = alpha_problem(j.format, j.alpha)
+    if aproblem.len() > 0 { fail Broken { why: aproblem } }
     if j.format == "png" && !j.draw_only {
         let dir = folder(png_pattern(j.out))
         if dir.len() > 0 { try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail Broken { why: "cannot make the folder $dir for the png frames" } } }
     }
     let free = std.sync.Channel.new<Vec<u8>>(0)
     let done = std.sync.Channel.new<Done>(0)
-    let size = sh.scene.w * sh.scene.h * 3 / 2
-    for _ in 0..j.jobs * 2 { let _ = free.send(Vec.filled<u8>(size, 0)) }
+    let size = if j.alpha { sh.scene.w * sh.scene.h * 4 } else { sh.scene.w * sh.scene.h * 3 / 2 }
+    let pool_n = std.num.min(48u64, j.jobs * 3)
+    for _ in 0..pool_n { let _ = free.send(Vec.filled<u8>(size, 0)) }
     let next = std.sync.Atomic.new<u64>(j.from)
     let bad = scope {
         let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..j.jobs { crew.push_linear(fork { worker(sh, j.to, next, free, done) }) }
+        for _ in 0..j.jobs { crew.push_linear(fork { worker(sh, j.to, j.alpha, next, free, done) }) }
         let bad = if j.draw_only { try { drop_all(j, mut times, free, done)?; "" } catch { _ => "a clip's frames could not be read" } } else { encode(sh.scene, j, mut times, free, done) }
         next.store(j.to, std.sync.Ordering.Release)
         std.sync.Channel.close(free)
@@ -142,6 +169,8 @@ pub fn render(sh: Show, j: Job, mut times: Times) needs { std.sys.Fs, std.sys.Pr
 fn encode(s: Scene, j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, done: std.sync.Channel<Done>) -> str needs { std.sys.Process } {
     let problem = format_problem(j.format, j.gpu)
     if problem.len() > 0 { return problem }
+    let aproblem = alpha_problem(j.format, j.alpha)
+    if aproblem.len() > 0 { return aproblem }
     let c = std.sys.command("ffmpeg")
     c.args = encoder_args(s, j)
     let p = try { std.sys.spawn_stdin(c)? } catch { _ => return "cannot run ffmpeg: is it installed and on PATH?" }
@@ -153,8 +182,19 @@ fn encode(s: Scene, j: Job, mut times: Times, free: std.sync.Channel<Vec<u8>>, d
 
 /// One frame as a picture.
 pub fn still(sh: Show, n: u64) -> image.Image needs { std.sys.Fs } fails { Broken } {
+    still_with(sh, n, false)?
+}
+
+/// One frame as a picture, optionally over a transparent background (unpremultiplied straight RGBA).
+pub fn still_with(sh: Show, n: u64, alpha: bool) -> image.Image needs { std.sys.Fs } fails { Broken } {
     let d = Desk.new(sh.scene.w, sh.scene.h)
+    d.transparent = alpha
     try { d.draw(sh, n)? } catch { _ => fail Broken { why: "a clip's frames could not be read" } }
+    if alpha {
+        let out: Vec<u8> = Vec.filled<u8>(d.cv.w * d.cv.h * 4, 0)
+        d.cv.straight_rgba(mut out.view_of_mut())
+        return image.Image { w: d.cv.w.to_u32(), h: d.cv.h.to_u32(), pixels: move out }
+    }
     let Desk { cv, .. } = move d
     let Canvas { w, h, px, .. } = move cv
     image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px }

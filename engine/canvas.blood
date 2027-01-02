@@ -801,3 +801,49 @@ pub fn yuv_to_rgba(s: [u8], w: u64, h: u64, mut out: Vec<u8>) {
 }
 
 fn clamp8(x: i32) -> u8 { (if x < 0 { 0 } else if x > 255 { 255 } else { x }).to_u8() }
+
+/// Straight RGBA bytes for transparent video/PNG export: opaque pixels copy verbatim, translucent pixels unpremultiply in 8-wide SIMD.
+@overflow(wrap)
+pub fn Canvas.straight_rgba(cv: Canvas, mut out: [u8]) {
+    let s = cv.px.view_of()
+    let n = cv.w * cv.h
+    if out.len() != n * 4 { return }
+    let low = px_all(255)
+    let zero = px_all(0)
+    let top = all(255.0f32)
+    let half = all(0.5f32)
+    let one = all(1.0f32)
+    let i: u64 = 0
+    while i + 8 <= n {
+        let j = i * 4
+        let v = std.simd.u32x8.load(s, j)
+        let alpha = v >> 24
+        if std.simd.boolx8.all(alpha == low) || std.simd.boolx8.all(alpha == zero) {
+            std.simd.u32x8.store(v, mut out, j)
+        } else {
+            let af = std.simd.f32x8.max(px_float(alpha), one)
+            let k = top / af
+            let r = px_trunc(std.simd.f32x8.min(top, px_float(v & low) * k + half))
+            let g = px_trunc(std.simd.f32x8.min(top, px_float((v >> 8) & low) * k + half))
+            let b = px_trunc(std.simd.f32x8.min(top, px_float((v >> 16) & low) * k + half))
+            let straight = r | (g << 8) | (b << 16) | (alpha << 24)
+            let kept = std.simd.u32x8.select(alpha == zero, zero, std.simd.u32x8.select(alpha == low, v, straight))
+            std.simd.u32x8.store(kept, mut out, j)
+        }
+        i += 8
+    }
+    for i in i..n {
+        let j = i * 4
+        let a = s[j + 3]
+        if a == 255 || a == 0 {
+            out[j] = s[j]; out[j + 1] = s[j + 1]; out[j + 2] = s[j + 2]; out[j + 3] = a
+        } else {
+            let af = a.to_f32()
+            let k = 255.0f32 / af
+            out[j] = std.f32.min(255.0f32, s[j].to_f32() * k + 0.5f32).to_u8()
+            out[j + 1] = std.f32.min(255.0f32, s[j + 1].to_f32() * k + 0.5f32).to_u8()
+            out[j + 2] = std.f32.min(255.0f32, s[j + 2].to_f32() * k + 0.5f32).to_u8()
+            out[j + 3] = a
+        }
+    }
+}

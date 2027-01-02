@@ -97,11 +97,12 @@ pub struct Scene {
     fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, sounds: Vec<Sound>, data: Vec<Series>, made: u64, score: Score,
 }
 
-/// What the reader carries along: the folder of the scene file, the names defined at the top, and what went wrong so far.
-struct Reader { dir: str, colors: Vec<Named>, styles: std.json.Value, bad: Vec<str>, fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, w: f64, h: f64, at: f64, secs: f64, files: bool, zoom: f64, data: Vec<Series>, smear: f64, made: u64, ask: Asking }
+/// What the reader carries along: the folder of the scene file, the names defined at the top, and what went wrong so far. `paper` is how light the background is, from 0 to 1.
+struct Reader { dir: str, colors: Vec<Named>, styles: std.json.Value, bad: Vec<str>, fonts: Vec<FontUse>, pics: Vec<PicUse>, clips: Vec<ClipUse>, w: f64, h: f64, at: f64, secs: f64, files: bool, zoom: f64, data: Vec<Series>, smear: f64, made: u64, ask: Asking, paper: f64 }
 struct Named { name: str, c: Rgba }
 
-fn Reader.no(mut r: Reader, path: str, what: str) { r.bad.push("$path: $what") }
+/// Some fields are read more than once, such as "style": what is wrong with them is said once.
+fn Reader.no(mut r: Reader, path: str, what: str) { let s = "$path: $what"; if !r.bad.contains(s) { r.bad.push(s) } }
 
 /// What a wrong value looks like in a message.
 fn shown(v: std.json.Value) -> str {
@@ -455,13 +456,19 @@ fn Reader.wants(mut r: Reader, font: u64, s: str) {
 
 const LAYER_KEYS: [str; 35] = ["type", "id", "style", "x", "y", "z", "anchor", "scale", "rotate", "rotateX", "rotateY", "opacity", "start", "end", "enter", "exit", "animate", "w", "h", "radius", "shadow", "blur", "glow", "blend", "mask", "follow", "progress", "repeat", "motionBlur", "check", "note", "cells", "track", "sound", "onBeat"]
 const MOVES: [str; 16] = ["x", "y", "z", "w", "h", "scale", "rotate", "rotateX", "rotateY", "opacity", "radius", "blur", "glow", "progress", "cells", "cellSize"]
-const KINDS: [str; 9] = ["text", "rect", "image", "video", "group", "path", "particles", "points", "pixels"]
+const KINDS: [str; 12] = ["text", "rect", "image", "video", "group", "path", "particles", "points", "pixels", "code", "chart", "captions"]
+/// What can move of a layer that is made of others: its own sides are worked out once.
+const MADE_MOVES: [str; 14] = ["x", "y", "z", "scale", "rotate", "rotateX", "rotateY", "opacity", "blur", "glow", "progress", "cells", "cellSize", "backdropBlur"]
 const ANCHORS: [str; 9] = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"]
 
-/// `v` with whatever its style adds.
+fn is_kind(v: std.json.Value, kind: str) -> bool { match v.get_view("type") { .Some(t) => (t.as_str() ?? "") == kind, .None => false } }
+
+/// `v` with whatever its style adds. On captions "style" can also be one of their own looks, and a preset for captions may name one.
 fn Reader.styled(mut r: Reader, v: std.json.Value, path: str) -> std.json.Value {
     let .Some(x) = v.get_view("style") else { return v.clone() }
     let .Some(name) = x.as_str() else { r.no("$path.style", "expected the name of a style, got ${shown(x)}"); return v.clone() }
+    if is_kind(v, "captions") && named(CAPTION_LOOKS, name) { return v.clone() }
+    let look: Option<std.json.Value> = .None
     let keys: Vec<str> = []
     let vals: Vec<std.json.Value> = []
     if v is .Object { keys: k, values: q } { for i in 0..k.len() { keys.push(k[i].clone()); vals.push(q[i].clone()) } }
@@ -472,12 +479,17 @@ fn Reader.styled(mut r: Reader, v: std.json.Value, path: str) -> std.json.Value 
             known.push(k[i].clone())
             if k[i] != name { continue }
             found = true
-            if q[i] is .Object { keys: sk, values: sv } { for j in 0..sk.len() { if !keys.contains(sk[j]) { keys.push(sk[j].clone()); vals.push(sv[j].clone()) } } }
+            if q[i] is .Object { keys: sk, values: sv } { for j in 0..sk.len() { if sk[j] == "style" { look = .Some(sv[j].clone()) }; if !keys.contains(sk[j]) { keys.push(sk[j].clone()); vals.push(sv[j].clone()) } } }
         }
     }
-    if !found { r.no("$path.style", "unknown style \"$name\".${guess(name, known.view_of())} Styles: ${quoted(known.view_of())}") }
+    let captions = false
+    for i in 0..keys.len() { if keys[i] == "type" && (vals[i].as_str() ?? "") == "captions" { captions = true } }
+    if !found {
+        if captions { for n in CAPTION_LOOKS { known.push(n.clone()) } }
+        r.no("$path.style", "unknown style \"$name\".${guess(name, known.view_of())} Styles: ${quoted(known.view_of())}")
+    }
     let o = std.json.object()
-    for i in 0..keys.len() { o.push(keys[i], vals[i]) }
+    for i in 0..keys.len() { if captions && keys[i] == "style" { if look is .Some(q) { o.push("style", q.clone()) } } else { o.push(keys[i], vals[i]) } }
     o.finish()
 }
 
@@ -515,7 +527,8 @@ fn Reader.copies(mut r: Reader, raw: std.json.Value, path: str, y: Layer, mut ou
     if !q.is_object() { r.no(here, "expected an object like {\"count\": 12, \"x\": 80, \"delay\": 0.05}, got ${shown(q)}"); return }
     let steps = ["x", "y", "z", "w", "h", "scale", "rotate", "rotateX", "rotateY", "opacity", "radius", "progress", "weight", "width"]
     let names: Vec<str> = ["count", "delay", "scatter", "seed"]
-    for s in steps { names.push(s.clone()) }
+    let made = is_kind(v, "code") || is_kind(v, "chart") || is_kind(v, "captions")
+    for s in steps { if !made || named(MADE_MOVES, s) { names.push(s.clone()) } }
     r.keys(q, here, names.view_of())
     let n = r.num(q, "count", here, 2.0, 1.0, 5000.0).to_u64()
     let late = r.num(q, "delay", here, 0.0, -600.0, 600.0)
@@ -543,6 +556,8 @@ fn Reader.copies(mut r: Reader, raw: std.json.Value, path: str, y: Layer, mut ou
         for j in 0..c.letters.len() { c.letters[j].delay(o) }
         let w = std.mem.replace(mut c.kind, Kind.Picture { id: 0, fit: .Cover, crisp: false })
         c.kind = numbered(move w, "${i + 1}")
+        // What a made layer does by itself is late too.
+        if made && o != 0.0 { c.kind = match move c.kind { .Group { inside, px, py, cut, sort } => { let q = inside.clone(); for p in mut q { p.later(o) }; Kind.Group { inside: move q, px, py, cut, sort } }, other => other.clone() } }
         c.path = "$path (copy ${i + 1})"
         out.push(move c)
     }
@@ -574,13 +589,109 @@ fn Reader.letters(mut r: Reader, v: std.json.Value, path: str) -> Vec<Letters> {
     }]
 }
 
+/// What code, a chart or captions are made of: ordinary layers in a box `w` by `h`, measured from its top left. `shaded` says one of them already carries the shadow.
+struct Board { inside: Vec<Layer>, w: f64, h: f64, shaded: bool }
+const CLEAR: Rgba = Rgba { r: 0, g: 0, b: 0, a: 0 }
+fn Board.none() -> Board { Board { inside: [], w: 0.0, h: 0.0, shaded: false } }
+
+/// Text with nothing special about it. `font` is its place among the fonts of the scene.
+fn Words.of(move spans: Vec<Span>, size: f64, align: f64, flex: bool) -> Words {
+    Words { spans: move spans, size, align, lead: 1.2, wide: 0.0, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], line: CLEAR, flex, laid: Laid.none() }
+}
+
+/// A layer that only stands there, with its top left at `x, y`: what made layers start from.
+fn bare(path: str, move kind: Kind, x: f64, y: f64) -> Layer {
+    Layer {
+        path: path.clone(), name: "", kind: move kind, start: 0.0, end: 1.0e12,
+        x: Track.still(x), y: Track.still(y), w: Track.still(0.0), h: Track.still(0.0), scale: Track.still(1.0), rotate: Track.still(0.0), opacity: Track.still(1.0), radius: Track.still(0.0), value: Track.still(0.0),
+        ax: 0.0, ay: 0.0, fx: 0.5, fy: 0.5, enter: no_fx(), exit: no_fx(), shadow: .None,
+        z: Track.still(0.0), rx: Track.still(0.0), ry: Track.still(0.0), blur: Track.still(0.0), glow: Track.still(0.0), glow_r: 30.0, glow_c: .None, blend: .Normal, mask: [], outside: false,
+        weight: Track.still(700.0), width: Track.still(100.0), space: Track.still(0.0), from: Track.still(0.0), to: Track.still(1.0), shift: Track.still(0.0), morph: Track.still(0.0),
+        progress: Track.still(0.0), thick: Track.still(0.0), frost: Track.still(0.0), depth: Track.still(0.0), side: .None, hue: [],
+        letters: [], follow: [], orient: false, smear: -1.0, judged: true, grid: [], tag: [], on_beat: .None,
+    }
+}
+
+/// A box of one colour.
+fn slab(path: str, x: f64, y: f64, w: f64, h: f64, radius: f64, c: Rgba) -> Layer {
+    let l = bare(path, Kind.Box { fill: Paint.solid(c), line: CLEAR, thick: 0.0 }, x, y)
+    l.w = Track.still(w)
+    l.h = Track.still(h)
+    l.radius = Track.still(radius)
+    l
+}
+
+/// From one value to another between two times, after a curve.
+fn glide_to(t0: f64, v0: f64, t1: f64, v1: f64, curve: str) -> Track {
+    let k = Track.still(v0)
+    k.keys = [Key { t: t0, v: v0, ease: ease_or("linear") }, Key { t: t1, v: v1, ease: ease_or(curve) }]
+    k
+}
+
+/// Everything a made layer does, `o` seconds later.
+fn Layer.later(mut l: Layer, o: f64) {
+    l.start += o
+    if l.end < 1.0e11 { l.end += o }
+    l.x = l.x.shifted(o, 0.0); l.y = l.y.shifted(o, 0.0); l.w = l.w.shifted(o, 0.0); l.h = l.h.shifted(o, 0.0)
+    l.scale = l.scale.shifted(o, 0.0); l.opacity = l.opacity.shifted(o, 0.0); l.value = l.value.shifted(o, 0.0); l.to = l.to.shifted(o, 0.0); l.frost = l.frost.shifted(o, 0.0)
+    for q in mut l.hue { q.t += o }
+    let k = std.mem.replace(mut l.kind, Kind.Picture { id: 0, fit: .Cover, crisp: false })
+    l.kind = match move k { .Group { inside, px, py, cut, sort } => { let all = inside.clone(); for q in mut all { q.later(o) }; Kind.Group { inside: move all, px, py, cut, sort } }, other => other.clone() }
+}
+
+/// The part of its box a layer hangs on, from 0 to 1 each way. A wrong name is reported where every layer's anchor is read.
+fn hung(v: std.json.Value) -> (f64, f64) {
+    let s = match v.get_view("anchor") { .Some(x) => x.as_str() ?? "", .None => "" }
+    for i in 0..ANCHORS.len { if ANCHORS[i] == s { return ((i % 3).to_f64() / 2.0, (i / 3).to_f64() / 2.0) } }
+    (0.5, 0.5)
+}
+
+/// What is left to read of a made layer once its parts are there: what every layer has, without its sides.
+fn left_over(v: std.json.Value, shaded: bool) -> std.json.Value {
+    let o = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let k = keys[i].clone()
+            if !named(LAYER_KEYS, k) || named(["w", "h", "radius"], k) || (shaded && k == "shadow") { continue }
+            o.push(k, values[i].clone())
+        }
+    }
+    o.finish()
+}
+
+/// A font with the letters of `said`, to measure words while the scene is still being read. One that cannot be read measures like "sans": `load` says what is wrong with it.
+fn Reader.ruler(r: Reader, font: u64, said: str) -> Vec<Font> needs { std.sys.Fs } {
+    let chars: Vec<u32> = []
+    for u in code_points(said) { if !chars.contains(u) { chars.push(u) } }
+    let u = r.fonts[font]
+    let own: Vec<Font> = try { if u.file.len() > 0 { [Font.read(std.sys.Fs.read(u.file)?, chars)?] } else if u.name == "flex" { [flex_font(chars)?] } else { [Font.read(font_bytes(u.name)?, chars)?] } } catch { _ => [] }
+    if own.len() > 0 { return own }
+    try { [Font.read(font_bytes("sans")?, chars)?] } catch { _ => [] }
+}
+
+/// How much room a line of text takes: its width, and the height of its capitals.
+fn room_of(fonts: Vec<Font>, text: str, size: f64, weight: f64, width: f64) -> (f64, f64) {
+    if fonts.len() == 0 { return (text.len().to_f64() * size * 0.6, size * 0.7) }
+    let l = lay(Words.of([Span { text: text.clone(), c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size, 0.0, fonts[0].masters.len() > 0), fonts, [text.clone()], Wear { weight, width, space: 0.0, t: 0.0 }, [])
+    (l.w, l.cap)
+}
+
+/// "shadow" of a layer.
+fn Reader.shadow(mut r: Reader, v: std.json.Value, path: str) -> Option<Shadow> {
+    let .Some(s) = v.get_view("shadow") else { return .None }
+    let here = "$path.shadow"
+    if !s.is_object() { r.no(here, "expected an object like {\"blur\": 40, \"y\": 16, \"color\": \"#00000080\"}, got ${shown(s)}"); return .None }
+    r.keys(s, here, ["color", "blur", "x", "y", "grow"])
+    .Some(Shadow { c: r.tint(s, "color", here, Rgba { r: 0, g: 0, b: 0, a: 128 }), blur: r.num(s, "blur", here, 40.0, 0.0, 2000.0), x: r.num(s, "x", here, 0.0, -5000.0, 5000.0), y: r.num(s, "y", here, 16.0, -5000.0, 5000.0), grow: r.num(s, "grow", here, 0.0, -1000.0, 1000.0) })
+}
+
 fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> needs { std.sys.Fs } {
     if !raw.is_object() { r.no(path, "expected a layer like {\"type\": \"text\", \"text\": \"Hello\"}, got ${shown(raw)}"); return .None }
     let v = r.styled(raw, path)
     if v.get_view("type") is .None { r.no("$path.type", "missing: say which kind of layer this is, one of ${quoted(KINDS)}"); return .None }
     let k = r.pick(v, "type", path, KINDS, 99)
     if k == 99 { return .None }
-    let names = { let t: Vec<str> = []; for n in LAYER_KEYS { t.push(n.clone()) }; t }
+    let names = { let t: Vec<str> = []; for n in LAYER_KEYS { if k < 11 || (n != "w" && n != "h") { t.push(n.clone()) } }; t }
     if k == 0 { for n in ["text", "file", "lines", "font", "size", "color", "align", "lineHeight", "letterSpacing", "maxWidth", "fitWidth", "highlight", "decimals", "thousands", "value", "tabular", "cursor", "weight", "width", "letters", "along", "fill", "stroke", "strokeWidth", "extrude"] { names.push(n.clone()) } }
     if k == 1 { for n in ["fill", "stroke", "strokeWidth", "backdropBlur", "extrude"] { names.push(n.clone()) } }
     if k == 2 { for n in ["src", "fit", "focus", "crisp"] { names.push(n.clone()) } }
@@ -590,16 +701,24 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
     if k == 6 { for n in ["count", "seed", "shape", "size", "colors", "path", "burst", "form", "speed", "life", "angle", "arc", "gravity", "drag", "spread", "depth", "swirl", "rate"] { names.push(n.clone()) } }
     if k == 7 { for n in ["formula", "count", "colors", "look", "gain", "hide", "text", "file", "lines", "wrap", "font", "shape", "shapeBlur"] { names.push(n.clone()) } }
     if k == 8 { for n in ["formula", "colors", "every", "skip", "shape", "shapeBlur"] { names.push(n.clone()) } }
+    if k == 9 { for n in CODE_KEYS { names.push(n.clone()) } }
+    if k == 10 { for n in CHART_KEYS { names.push(n.clone()) } }
+    if k == 11 { for n in CAPTION_KEYS { names.push(n.clone()) } }
     r.keys(v, path, names.view_of())
     if v.get_view("animate") is .Some(a) {
-        if a.is_object() { let can: Vec<str> = []; for n in MOVES { can.push(n.clone()) }; if k == 0 { for n in ["value", "weight", "width", "letterSpacing", "color", "strokeWidth", "extrude"] { can.push(n.clone()) } }; if k == 1 { for n in ["color", "strokeWidth", "backdropBlur", "extrude"] { can.push(n.clone()) } }; if k == 5 { for n in ["color", "strokeWidth", "trimStart", "trimEnd", "dashOffset", "morph", "extrude"] { can.push(n.clone()) } }; if k < 7 { r.keys(a, "$path.animate", can.view_of()) } } else { r.no("$path.animate", "expected an object like {\"x\": [[0, 100], [1, 500]]}, got ${shown(a)}") }
+        if a.is_object() { let can: Vec<str> = []; for n in MOVES { can.push(n.clone()) }; if k == 0 { for n in ["value", "weight", "width", "letterSpacing", "color", "strokeWidth", "extrude"] { can.push(n.clone()) } }; if k == 1 { for n in ["color", "strokeWidth", "backdropBlur", "extrude"] { can.push(n.clone()) } }; if k == 5 { for n in ["color", "strokeWidth", "trimStart", "trimEnd", "dashOffset", "morph", "extrude"] { can.push(n.clone()) } }; if k < 7 { r.keys(a, "$path.animate", can.view_of()) } else if k > 8 { r.keys(a, "$path.animate", MADE_MOVES) } } else { r.no("$path.animate", "expected an object like {\"x\": [[0, 100], [1, 500]]}, got ${shown(a)}") }
     }
     let start = r.num(v, "start", path, 0.0, 0.0, 1.0e9)
     let has_end = v.get_view("end") is .Some(_)
     let end = r.num(v, "end", path, r.secs, 0.0, 1.0e9)
     if has_end && end <= start { r.no("$path.end", "the layer ends (${short(end)}) before it starts (${short(start)})") }
     if start >= r.secs { r.no("$path.start", "the layer starts at ${short(start)} but its scene lasts ${short(r.secs)} seconds") }
-    let kind = match k { 0 => r.words(v, path), 1 => r.panel(v, path), 2 => r.picture(v, path), 3 => r.clip(v, path, start, end), 4 => r.group(v, path), 5 => r.shape(v, path), 7 => r.points(v, path), 8 => r.pixels(v, path), _ => r.particles(v, path) }
+    // Code, charts and captions are a group of the layers above in a box of their own. Once that is made, only what every layer has is left to read.
+    let made = k > 8
+    let Board { inside: parts, w: wide, h: high, shaded } = match k { 9 => r.code(v, path, start), 10 => r.chart(v, path, start), 11 => r.captions(v, path, start), _ => Board.none() }
+    if made { v = left_over(v, shaded) }
+    let (hx, hy) = hung(v)
+    let kind = match k { 0 => r.words(v, path), 1 => r.panel(v, path), 2 => r.picture(v, path), 3 => r.clip(v, path, start, end), 4 => r.group(v, path), 5 => r.shape(v, path), 6 => r.particles(v, path), 7 => r.points(v, path), 8 => r.pixels(v, path), _ => Kind.Group { inside: move parts, px: hx * wide, py: hy * high, cut: false, sort: false } }
     let letters: u64 = 0
     if kind is .Words { w } { for s in w.spans { letters += s.text.len() } }
     let words = k == 0
@@ -611,14 +730,7 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
     let group = k == 4 || free
     let a = r.pick(v, "anchor", path, ANCHORS, if group { 0 } else { 4 })
     if k == 4 && v.get_view("anchor") is .Some(_) { r.no("$path.anchor", "groups have no anchor: \"x\" and \"y\" move everything inside, \"pivot\" is the point it scales and turns around") }
-    let shadow: Option<Shadow> = .None
-    if v.get_view("shadow") is .Some(s) {
-        let here = "$path.shadow"
-        if s.is_object() {
-            r.keys(s, here, ["color", "blur", "x", "y", "grow"])
-            shadow = .Some(Shadow { c: r.tint(s, "color", here, Rgba { r: 0, g: 0, b: 0, a: 128 }), blur: r.num(s, "blur", here, 40.0, 0.0, 2000.0), x: r.num(s, "x", here, 0.0, -5000.0, 5000.0), y: r.num(s, "y", here, 16.0, -5000.0, 5000.0), grow: r.num(s, "grow", here, 0.0, -1000.0, 1000.0) })
-        } else { r.no(here, "expected an object like {\"blur\": 40, \"y\": 16, \"color\": \"#00000080\"}, got ${shown(s)}") }
-    }
+    let shadow = r.shadow(v, path)
     if k == 1 { for side in ["w", "h"] { if v.get_view(side) is .None && !animated(v, side) { r.no("$path.$side", "missing: a rect needs \"w\" and \"h\"") } } }
     let path2 = path.clone()
     let focus = r.focus(v, path)
@@ -667,9 +779,9 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
     let going = follow.len() > 0
     let ends = if free && k == 6 { 1.0 } else { 0.0 }
     let letters = if k == 0 { r.letters(v, path) } else { [] }
-    .Some(Layer {
+    let l = Layer {
         path: path2, name: r.text(v, "id", path, ""), kind: move kind, start, end,
-        x: r.track(v, "x", path, if group || going { 0.0 } else { r.w / 2.0 }, -1.0e9), y: r.track(v, "y", path, if group || going { 0.0 } else { r.h / 2.0 }, -1.0e9),
+        x: r.track(v, "x", path, if group || going { 0.0 } else { r.w / 2.0 }, -1.0e9), y: r.track(v, "y", path, if group || going { 0.0 } else if k == 11 { r.h * (if r.h > r.w { 0.72 } else { 0.84 }) } else { r.h / 2.0 }, -1.0e9),
         w: r.track(v, "w", path, 0.0, 0.0), h: r.track(v, "h", path, 0.0, 0.0), scale: r.track(v, "scale", path, 1.0, 0.0), rotate: r.track(v, "rotate", path, 0.0, -1.0e9),
         opacity: r.track(v, "opacity", path, 1.0, 0.0), radius: r.track(v, "radius", path, 0.0, 0.0), value: r.track(v, "value", path, 0.0, -1.0e9),
         ax: (a % 3).to_f64() / 2.0, ay: (a / 3).to_f64() / 2.0, fx: focus.0, fy: focus.1, enter, exit, shadow,
@@ -679,7 +791,9 @@ fn Reader.layer(mut r: Reader, raw: std.json.Value, path: str) -> Option<Layer> 
         from: r.track(v, "trimStart", path, 0.0, -1.0e9), to: r.track(v, "trimEnd", path, 1.0, -1.0e9), shift: r.track(v, "dashOffset", path, 0.0, -1.0e9), morph: r.track(v, "morph", path, 0.0, 0.0),
         progress: r.track(v, "progress", path, ends, -1.0e9), thick: r.track(v, "strokeWidth", path, if v.get_view("stroke") is .Some(_) { if k == 5 { 8.0 } else { 2.0 } } else { 0.0 }, 0.0), frost: r.track(v, "backdropBlur", path, 0.0, 0.0), depth: move depth, side, hue: r.hues(v, path),
         letters: move letters, follow: move follow, orient, smear: r.num(v, "motionBlur", path, -1.0, 0.0, 4.0), judged: r.flag(v, "check", path, true), grid: r.grid(v, path), tag: r.tag(v, path), on_beat: r.on_beat(v, path),
-    })
+    }
+    if made { l.x = l.x.shifted(0.0, 0.0 - hx * wide); l.y = l.y.shifted(0.0, 0.0 - hy * high); l.w = Track.still(wide); l.h = Track.still(high) }
+    .Some(l)
 }
 
 /// "onBeat": what each beat of the music does to the layer.
@@ -746,7 +860,8 @@ fn moves_shape(v: std.json.Value) -> bool {
     if v is .Object { keys, values } {
         for i in 0..keys.len() {
             let k = keys[i]
-            if k == "animate" || k == "letters" || k == "enter" || k == "exit" || k == "start" || k == "end" { return true }
+            if k == "animate" || k == "letters" || k == "enter" || k == "exit" || k == "start" || k == "end" || k == "reveal" { return true }
+            if k == "type" { if values[i].as_str() is .Some(s) { if s == "chart" || s == "captions" { return true } } }
             if moves_shape(values[i].clone()) { return true }
         }
     }
@@ -1211,7 +1326,8 @@ fn Reader.part(mut r: Reader, v: std.json.Value, path: str, at: f64) -> Part nee
     r.at = at
     r.secs = secs
     let back: Option<Paint> = .None
-    if v.get_view("background") is .Some(_) { back = .Some(r.paint(v, "background", path, Rgba { r: 0, g: 0, b: 0, a: 255 })) }
+    let paper = r.paper
+    if v.get_view("background") is .Some(_) { let p = r.paint(v, "background", path, Rgba { r: 0, g: 0, b: 0, a: 255 }); r.paper = p.light(0.0); back = .Some(move p) }
     let k: u64 = 0
     let ts: f64 = 0.5
     let e = ease_or("in-out-cubic")
@@ -1233,6 +1349,7 @@ fn Reader.part(mut r: Reader, v: std.json.Value, path: str, at: f64) -> Part nee
     let turn = if k == 0 { Turn.Cut } else if k == 1 { Turn.Fade } else if k < 6 { Turn.Slide } else if k < 10 { Turn.Push } else if k == 10 { Turn.Zoom } else if k < 14 { Turn.Wipe } else if k == 14 { Turn.Iris } else if k < 17 { Turn.Slant } else if k < 19 { Turn.Blinds } else { Turn.Cells }
     let way = if k < 6 { k - std.num.min(k, 2) } else if k < 10 { k - 6 } else if k == 19 { 9 } else if k > 16 { k - 17 } else if k > 14 { k - 15 } else if k > 10 { k - 11 } else { 0 }
     let layers = r.layers(v, "layers", "$path.")
+    r.paper = paper
     Part { name: r.text(v, "id", path, ""), at, secs, back: move back, layers: move layers, turn, dx: if way == 0 { -1.0 } else if way == 1 { 1.0 } else { 0.0 }, dy: if way == 2 { -1.0 } else if way == 3 { 1.0 } else { 0.0 }, turn_secs: if k == 0 { 0.0 } else { ts }, ease: e, cam: r.camera(v, path), post: r.post(v, path), smear: r.num(v, "motionBlur", path, r.smear, 0.0, 4.0), sort: r.flag(v, "sort", path, false), turn_grid: move over }
 }
 
@@ -1242,7 +1359,7 @@ pub struct Wrong { list: Vec<str> }
 pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs } fails { Wrong } {
     let v = try { std.json.Value.parse(text)? } catch { std.json.Bad { at, field, expected, found } => { let b = std.json.Bad { at, field, expected, found }; let raw = std.bytes.of_str(text); fail Wrong { list: ["not valid JSON: ${b.format_in(raw.view_of()).replace("Token.End", "the end of the file")}"] } } }
     if !v.is_object() { fail Wrong { list: ["expected an object like {\"size\": [1920, 1080], \"scenes\": [...]}"] } }
-    let r = Reader { dir: dir.clone(), colors: [], styles: .Null, bad: [], fonts: [], pics: [], clips: [], w: 1920.0, h: 1080.0, at: 0.0, secs: 1.0e9, files, zoom: 1.0, data: [], smear: 0.0, made: 0, ask: Asking.new() }
+    let r = Reader { dir: dir.clone(), colors: [], styles: .Null, bad: [], fonts: [], pics: [], clips: [], w: 1920.0, h: 1080.0, at: 0.0, secs: 1.0e9, files, zoom: 1.0, data: [], smear: 0.0, made: 0, ask: Asking.new(), paper: 0.0 }
     r.keys(v, "scene", ["size", "fps", "background", "colors", "fonts", "styles", "audio", "scenes", "overlay", "data", "post", "motionBlur", "sound", "note"])
     if v.get_view("size") is .Some(s) {
         let a = nth(s, 0)
@@ -1285,6 +1402,7 @@ pub fn read_scene(text: str, dir: str, files: bool) -> Scene needs { std.sys.Fs 
     }
     let post = r.post(v, "scene")
     let back = r.paint(v, "background", "scene", Rgba { r: 0, g: 0, b: 0, a: 255 })
+    r.paper = back.light(0.0)
     let score = r.score(v)
     r.ask.follow = score.follow
     let parts: Vec<Part> = []
