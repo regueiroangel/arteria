@@ -1,0 +1,971 @@
+{
+  "size": [1920, 1080],
+  "fps": 60,
+  "background": "ink",
+  "note": "ARTERIA v3 showcase, 24 s. One pane of glass carries the film: it slides over type, frosts over, splits in three, becomes a lens, clears into colour and ends as the command line.",
+  "colors": {"ink": "#07060d", "paper": "#fff6ec", "ember": "#ff4a2b", "amber": "#ffc27a"},
+  "motionBlur": 0.5,
+  "post": {"bloom": 0.22, "bloomRadius": 46, "bloomFrom": 0.6, "vignette": 0.22, "grade": {"contrast": 1.05, "saturation": 1.06}},
+  "sound": {
+    "music": "club",
+    "tempo": 120,
+    "key": "A minor",
+    "motif": [0, 3, 7, 12, 10, 7, 3, 7, 0, 3, 8, 12, 10, 8, 7, 3],
+    "drums": 1.1,
+    "bass": 1.1,
+    "lead": 0.9,
+    "fx": 0.85,
+    "reverb": 0.9,
+    "effects": "own"
+  },
+  "scenes": [
+    {
+      "id": "hollow",
+      "duration": 4,
+      "background": "ink",
+      "energy": [[0, 0.6], [1.8, 0.65], [2.0, 1.0], [3.0, 0.7], [3.9, 1.0]],
+      "sound": [
+        {"type": "impact", "at": 0, "volume": 0.7},
+        {"type": "tick", "at": 0.5},
+        {"type": "tick", "at": 1.0},
+        {"type": "tick", "at": 1.5},
+        {"type": "boom", "at": 2.0, "volume": 0.9},
+        {"type": "riser", "at": 2.9, "duration": 1.1, "volume": 0.8}
+      ],
+      "layers": [
+        {"type": "pixels", "every": 4, "formula": "R = exp(0-length(x/1100, y/420)*2.2); m = (0.10 + 0.22*hit)*R; r = m*1.0; g = m*0.16; b = m*0.42; a = 1"},
+        {
+          "type": "text",
+          "text": "HOLLOW",
+          "font": "flex",
+          "size": 300,
+          "color": "#fff6ec00",
+          "stroke": "paper",
+          "end": 2.0,
+          "width": 125,
+          "animate": {
+            "weight": [
+              [0, 900],
+              [0.12, 900, "linear"],
+              [0.5, 100, "in-out-expo"],
+              [0.95, 100, "hold"],
+              [1.1, 900, "out-expo"],
+              [1.45, 900, "hold"],
+              [1.62, 420, "out-expo"]
+            ],
+            "width": [[0.5, 125], [0.95, 125, "hold"], [1.15, 62, "out-expo"], [1.45, 62, "hold"], [1.7, 125, "out-expo"]],
+            "strokeWidth": [[0, 5], [0.5, 2.5], [1.1, 6, "out-expo"], [1.45, 6], [1.7, 3]]
+          }
+        },
+        {
+          "type": "text",
+          "text": "HOLLOW",
+          "font": "flex",
+          "size": 300,
+          "color": "#fff6ec00",
+          "stroke": "#fff6ec70",
+          "strokeWidth": 2.5,
+          "y": 238,
+          "end": 2.0,
+          "check": false,
+          "exit": {"type": "fade", "duration": 0.1},
+          "animate": {
+            "weight": [
+              [0, 100],
+              [0.12, 100, "linear"],
+              [0.5, 900, "in-out-expo"],
+              [0.95, 900, "hold"],
+              [1.1, 100, "out-expo"],
+              [1.45, 100, "hold"],
+              [1.62, 900, "out-expo"]
+            ],
+            "width": [[0, 62], [0.12, 62, "linear"], [0.5, 62], [0.95, 62, "hold"], [1.15, 125, "out-expo"], [1.45, 125, "hold"], [1.7, 62, "out-expo"]],
+            "x": [[0, 900], [2, 1020, "linear"]]
+          }
+        },
+        {
+          "type": "text",
+          "text": "HOLLOW",
+          "font": "flex",
+          "size": 300,
+          "color": "#fff6ec00",
+          "stroke": "#fff6ec70",
+          "strokeWidth": 2.5,
+          "y": 842,
+          "end": 2.0,
+          "check": false,
+          "exit": {"type": "fade", "duration": 0.1},
+          "animate": {
+            "weight": [
+              [0, 100],
+              [0.12, 100, "linear"],
+              [0.5, 900, "in-out-expo"],
+              [0.95, 900, "hold"],
+              [1.1, 100, "out-expo"],
+              [1.45, 100, "hold"],
+              [1.62, 900, "out-expo"]
+            ],
+            "width": [[0, 62], [0.12, 62, "linear"], [0.5, 62], [0.95, 62, "hold"], [1.15, 125, "out-expo"], [1.45, 125, "hold"], [1.7, 62, "out-expo"]],
+            "x": [[0, 1020], [2, 900, "linear"]]
+          }
+        },
+        {
+          "type": "text",
+          "text": "SOLID",
+          "font": "flex",
+          "size": 430,
+          "color": "#fff6ec00",
+          "stroke": "ember",
+          "strokeWidth": 3,
+          "weight": 900,
+          "width": 125,
+          "start": 2.0,
+          "end": 3.0,
+          "check": false,
+          "animate": {"scale": [[2.0, 1], [2.9, 1.5, "out-cubic"]], "opacity": [[2.0, 0.9], [2.85, 0, "out-cubic"]]},
+          "repeat": {"count": 4, "delay": 0.09}
+        },
+        {
+          "type": "pixels",
+          "every": 2,
+          "formula": [
+            "s = t + -4; q = (x * 0.86 + y * 0.5) / 1000; v = (y * 0.86 - x * 0.5) / 1000",
+            "a = fbm(q * 0.55 + s * 0.09, v * 1.5 - s * 0.05, s * 0.08, 2)",
+            "b = fbm(q * 0.5 + 4 + a * 0.9, v * 1.7 - 2 + a * 1.3, s * 0.06, 2)",
+            "f = 0.5 + 0.5 * sin(6.2 * b + 3.4 * v + 0.9 * q + s * 0.5)",
+            "fold = pow(0.5 + 0.5 * sin(11 * b + 5 * v + 2 * a + 1.1), 5)",
+            "line = pow(0.5 + 0.5 * sin(95 * b + 60 * v + 20 * a), 10) * smooth(0.15, 0.95, f) * 0.5",
+            "warm = smooth(0.45, 1, f); cold = smooth(0.45, 0, f); mid = 1 - warm - cold",
+            "k = 0.74 + 0.5 * hit * energy; d = smooth(0.0, 0.55, f + 0.5 * fold); lit = k * (fold * 0.8 + line)",
+            "r = k * (1.0 * warm + 0.03 * cold + 0.60 * mid) * mix(0.55, 1, d) + lit * 0.62",
+            "g = k * (0.20 * warm + 0.05 * cold + 0.02 * mid) + lit * 0.36",
+            "b2 = k * (0.07 * warm + 0.70 * cold + 0.42 * mid) * mix(0.5, 1, d) + lit * 0.40",
+            "b = b2 + 0.03; r = r + 0.02; g = g + 0.01; a = smooth(1.04, 0.9, pow(pow(abs(x - -265 - shift) / (96 * zoom), 2.5) + pow(abs(y) / (87 * zoom), 2.5), 0.4))"
+          ],
+          "start": 2.9,
+          "animate": {"opacity": [[2.95, 0], [3.3, 1, "out-cubic"]], "zoom": [[2.95, 1], [4.0, 15, "in-expo"]], "shift": [[2.95, 0], [3.95, 265.0, "in-cubic"]]}
+        },
+        {
+          "type": "group",
+          "id": "dive",
+          "pivot": [695.0, 540.0],
+          "animate": {"scale": [[2.95, 1], [4.0, 15, "in-expo"]], "x": [[2.95, 0], [3.95, 265.0, "in-cubic"]]},
+          "layers": [
+            {
+              "type": "text",
+              "text": "SOLID",
+              "font": "flex",
+              "size": 430,
+              "stroke": "paper",
+              "weight": 900,
+              "width": 125,
+              "start": 2.0,
+              "check": false,
+              "shadow": {"blur": 60, "y": 26, "color": "#ff2a5a70"},
+              "onBeat": {"scale": 0.03, "power": 1.6},
+              "animate": {
+                "color": [[2.0, "#fff6ec"], [2.72, "#fff6ec", "hold"], [2.95, "#fff6ec00", "out-cubic"]],
+                "strokeWidth": [[2.0, 16], [2.3, 3, "out-expo"], [2.95, 5]]
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "font": "mono-bold",
+          "size": 46,
+          "color": "paper",
+          "anchor": "left",
+          "x": 140,
+          "y": 1000,
+          "text": ["\"stroke\": ", {"text": "\"#fff6ec\"", "color": "amber"}],
+          "end": 2.0
+        },
+        {
+          "type": "text",
+          "font": "mono-bold",
+          "size": 46,
+          "color": "paper",
+          "anchor": "left",
+          "x": 140,
+          "y": 1000,
+          "text": ["\"color\": ", {"text": "\"#fff6ec\"", "color": "amber"}],
+          "start": 2.0,
+          "end": 2.95
+        }
+      ]
+    },
+    {
+      "id": "glass",
+      "duration": 4,
+      "background": "ink",
+      "energy": [[0, 1.0], [0.6, 0.7], [1.9, 0.75], [2.0, 1.0], [3.9, 0.95]],
+      "sound": [
+        {"type": "impact", "at": 0, "volume": 0.8},
+        {"type": "swish", "at": 0.45, "volume": 0.8, "pan": 0.4},
+        {"type": "shimmer", "at": 2.0, "volume": 0.9},
+        {"type": "impact", "at": 2.0, "volume": 0.5}
+      ],
+      "layers": [
+        {
+          "type": "pixels",
+          "every": 2,
+          "formula": [
+            "s = t + 0; q = (x * 0.86 + y * 0.5) / 1000; v = (y * 0.86 - x * 0.5) / 1000",
+            "a = fbm(q * 0.55 + s * 0.09, v * 1.5 - s * 0.05, s * 0.08, 2)",
+            "b = fbm(q * 0.5 + 4 + a * 0.9, v * 1.7 - 2 + a * 1.3, s * 0.06, 2)",
+            "f = 0.5 + 0.5 * sin(6.2 * b + 3.4 * v + 0.9 * q + s * 0.5)",
+            "fold = pow(0.5 + 0.5 * sin(11 * b + 5 * v + 2 * a + 1.1), 5)",
+            "line = pow(0.5 + 0.5 * sin(95 * b + 60 * v + 20 * a), 10) * smooth(0.15, 0.95, f) * 0.5",
+            "warm = smooth(0.45, 1, f); cold = smooth(0.45, 0, f); mid = 1 - warm - cold",
+            "k = 0.74 + 0.5 * hit * energy; d = smooth(0.0, 0.55, f + 0.5 * fold); lit = k * (fold * 0.8 + line)",
+            "r = k * (1.0 * warm + 0.03 * cold + 0.60 * mid) * mix(0.55, 1, d) + lit * 0.62",
+            "g = k * (0.20 * warm + 0.05 * cold + 0.02 * mid) + lit * 0.36",
+            "b2 = k * (0.07 * warm + 0.70 * cold + 0.42 * mid) * mix(0.5, 1, d) + lit * 0.40",
+            "b = b2 + 0.03; r = r + 0.02; g = g + 0.01; a = 1"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "GLASS",
+          "font": "flex",
+          "size": 380,
+          "color": "paper",
+          "width": 125,
+          "check": false,
+          "shadow": {"blur": 70, "y": 30, "color": "#1a002a80"},
+          "onBeat": {"scale": 0.02, "power": 1.5},
+          "animate": {"weight": [[0, 100], [0.45, 900, "out-expo"]], "scale": [[0, 1.25], [0.6, 1, "out-expo"], [4, 1.03, "linear"]]},
+          "letters": {"by": "char", "from": "center", "stagger": 0.03, "animate": {"opacity": [[0, 0], [0.15, 1]]}}
+        },
+        {
+          "type": "group",
+          "id": "pane",
+          "animate": {"x": [[0.45, 1900], [1.25, 300, "out-expo"], [1.95, 240, "linear"], [3.5, 0, "in-out-expo"]], "rotate": [[0.45, 7], [1.35, 0, "out-cubic"]]},
+          "layers": [
+            {
+              "type": "rect",
+              "w": 1040,
+              "h": 600,
+              "radius": 84,
+              "backdropBlur": 0,
+              "fill": "#ffffff12",
+              "stroke": "#ffffff70",
+              "strokeWidth": 2.5,
+              "shadow": {"blur": 90, "y": 44, "grow": -10, "color": "#05020c99"},
+              "animate": {"backdropBlur": [[0, 0], [1.95, 0, "hold"], [2.0, 0, "linear"], [2.35, 48, "out-cubic"]]}
+            },
+            {
+              "type": "rect",
+              "w": 1040,
+              "h": 600,
+              "radius": 84,
+              "fill": {"type": "linear", "angle": 65, "stops": ["#1a082a5c", "#07041a6b"]},
+              "animate": {"opacity": [[1.98, 0.12], [2.25, 1, "out-cubic"]]}
+            },
+            {"type": "rect", "w": 760, "h": 3, "y": 242, "radius": 1.5, "fill": {"type": "linear", "angle": 0, "stops": ["#ffffff00", "#ffffffe6", "#ffffff00"]}},
+            {
+              "type": "text",
+              "text": "Frosted\nglass.",
+              "font": "flex",
+              "size": 164,
+              "weight": 800,
+              "lineHeight": 1.04,
+              "color": "paper",
+              "anchor": "left",
+              "x": 524,
+              "y": 478,
+              "start": 2.0,
+              "letterSpacing": -0.02,
+              "enter": {"type": "rise", "by": "line", "stagger": 0.08, "duration": 0.5}
+            },
+            {
+              "type": "text",
+              "font": "mono-bold",
+              "size": 46,
+              "color": "paper",
+              "anchor": "left",
+              "x": 530,
+              "y": 744,
+              "text": ["\"backdropBlur\": ", {"text": "{value}", "color": "amber"}],
+              "animate": {"value": [[0, 0], [1.95, 0, "hold"], [2.0, 0, "linear"], [2.35, 48, "out-cubic"]]},
+              "start": 0.6,
+              "enter": "fade",
+              "motionBlur": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "facts",
+      "duration": 4,
+      "background": {"type": "radial", "r": 0.75, "stops": ["#1b1140", "#0b0820", "#07060d"]},
+      "energy": [[0, 0.8], [1, 0.85], [3.2, 1.0], [3.9, 0.8]],
+      "sound": [
+        {"type": "whoosh", "at": 0.05, "volume": 0.8},
+        {"type": "pop", "at": 1.0, "pan": -0.5, "volume": 1.0},
+        {"type": "pop", "at": 1.5, "volume": 1.0, "pitch": 3},
+        {"type": "pop", "at": 2.0, "pan": 0.5, "volume": 1.0, "pitch": 7},
+        {"type": "whoosh", "at": 3.3, "volume": 0.7}
+      ],
+      "camera": {"animate": {"rotateY": [[0, -5], [4, 5, "linear"]]}},
+      "layers": [
+        {
+          "type": "group",
+          "z": -260,
+          "onBeat": {"scale": 0.05, "power": 1.4},
+          "animate": {"rotate": [[0, -60], [4, 200, "linear"]], "scale": [[0, 1.35], [0.9, 1, "out-expo"], [3.3, 1.05, "linear"], [3.98, 1.9, "in-expo"]]},
+          "layers": [
+            {
+              "type": "rect",
+              "w": 1120,
+              "h": 1120,
+              "radius": 560,
+              "fill": {"type": "conic", "stops": ["#ff4a2b", "#ff8a5a", "#ff2f7d", "#7a2bff", "#2a35ff", "#2fb6ff", "#7a2bff", "#ff2f7d", "#ff4a2b"]},
+              "glow": {"strength": 0.55, "radius": 70}
+            },
+            {"type": "rect", "w": 860, "h": 860, "radius": 430, "fill": "#0b0820"},
+            {
+              "type": "rect",
+              "w": 600,
+              "h": 600,
+              "radius": 300,
+              "fill": {"type": "conic", "stops": ["#ff4a2b", "#ff8a5a", "#ff2f7d", "#7a2bff", "#2a35ff", "#2fb6ff", "#7a2bff", "#ff2f7d", "#ff4a2b"]},
+              "glow": {"strength": 0.4, "radius": 50}
+            }
+          ]
+        },
+        {
+          "type": "particles",
+          "path": "M-200 760 C500 260 1400 860 2120 300",
+          "count": 700,
+          "shape": "glow",
+          "size": [4, 18],
+          "colors": ["#fff6ec", "#ff8a5a", "#7a8bff", "#ff2f7d"],
+          "speed": [0.06, 0.16],
+          "spread": 760,
+          "depth": 500,
+          "swirl": 0.5,
+          "seed": 4
+        },
+        {
+          "type": "group",
+          "pivot": [960, 540],
+          "animate": {
+            "x": [[0, 0], [0.15, 0, "linear"], [0.95, -560, "out-expo"], [3.3, -571.2, "linear"], [3.8, -1792.0, "in-expo"]],
+            "rotateY": [[0.1, 0], [1.0, 24, "out-cubic"], [3.3, 13.200000000000001, "linear"]]
+          },
+          "layers": [
+            {
+              "type": "rect",
+              "w": 1040,
+              "h": 600,
+              "radius": 84,
+              "backdropBlur": 46,
+              "fill": {"type": "linear", "angle": 65, "stops": ["#1a082a66", "#07041a8c"]},
+              "stroke": "#ffffff70",
+              "strokeWidth": 2.5,
+              "shadow": {"blur": 90, "y": 44, "grow": -10, "color": "#05020c99"},
+              "animate": {"w": [[0, 1040], [0.6, 500, "out-expo"]], "h": [[0, 600], [0.6, 640, "out-expo"]], "radius": [[0, 84], [0.6, 72, "out-expo"]]}
+            },
+            {
+              "type": "rect",
+              "w": 300,
+              "h": 3,
+              "y": 222,
+              "radius": 1.5,
+              "fill": {"type": "linear", "angle": 0, "stops": ["#ffffff00", "#ffffffe6", "#ffffff00"]},
+              "start": 0.45,
+              "end": 3.3,
+              "enter": "fade",
+              "exit": "fade"
+            },
+            {
+              "type": "text",
+              "text": "1",
+              "font": "flex",
+              "size": 370,
+              "width": 86,
+              "stroke": "paper",
+              "y": 500,
+              "start": 0.5,
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.25},
+              "animate": {
+                "weight": [[0.55, 200], [1.0, 200, "hold"], [1.3, 900, "out-back"]],
+                "strokeWidth": [[0.5, 3], [1.0, 3], [1.05, 14], [1.35, 2, "out-cubic"]],
+                "color": [[0.98, "#fff6ec00"], [1.0, "#fff6ec", "hold"]],
+                "opacity": [[0.5, 0], [0.7, 1]]
+              }
+            },
+            {
+              "type": "text",
+              "text": "JSON file",
+              "font": "flex",
+              "size": 58,
+              "weight": 700,
+              "y": 766,
+              "start": 0.6,
+              "color": "paper",
+              "enter": {"type": "up", "duration": 0.5, "distance": 40},
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.25}
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "pivot": [960, 540],
+          "animate": {
+            "x": [[0, 0], [0.15, 0, "linear"], [0.95, 560, "out-expo"], [3.3, 571.2, "linear"], [3.8, 1792.0, "in-expo"]],
+            "rotateY": [[0.1, 0], [1.0, -24, "out-cubic"], [3.3, -13.200000000000001, "linear"]]
+          },
+          "layers": [
+            {
+              "type": "rect",
+              "w": 1040,
+              "h": 600,
+              "radius": 84,
+              "backdropBlur": 46,
+              "fill": {"type": "linear", "angle": 65, "stops": ["#1a082a66", "#07041a8c"]},
+              "stroke": "#ffffff70",
+              "strokeWidth": 2.5,
+              "shadow": {"blur": 90, "y": 44, "grow": -10, "color": "#05020c99"},
+              "animate": {"w": [[0, 1040], [0.6, 500, "out-expo"]], "h": [[0, 600], [0.6, 640, "out-expo"]], "radius": [[0, 84], [0.6, 72, "out-expo"]]}
+            },
+            {
+              "type": "rect",
+              "w": 300,
+              "h": 3,
+              "y": 222,
+              "radius": 1.5,
+              "fill": {"type": "linear", "angle": 0, "stops": ["#ffffff00", "#ffffffe6", "#ffffff00"]},
+              "start": 0.45,
+              "end": 3.3,
+              "enter": "fade",
+              "exit": "fade"
+            },
+            {
+              "type": "text",
+              "text": "0",
+              "font": "flex",
+              "size": 370,
+              "width": 86,
+              "stroke": "paper",
+              "y": 500,
+              "start": 0.5,
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.25},
+              "animate": {
+                "weight": [[1.55, 200], [2.0, 200, "hold"], [2.3, 900, "out-back"]],
+                "strokeWidth": [[0.5, 3], [2.0, 3], [2.05, 14], [2.35, 2, "out-cubic"]],
+                "color": [[1.98, "#fff6ec00"], [2.0, "#fff6ec", "hold"]],
+                "opacity": [[0.5, 0], [0.7, 1]]
+              }
+            },
+            {
+              "type": "text",
+              "text": "browsers",
+              "font": "flex",
+              "size": 58,
+              "weight": 700,
+              "y": 766,
+              "start": 0.6,
+              "color": "paper",
+              "enter": {"type": "up", "duration": 0.5, "distance": 40},
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.25}
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "pivot": [960, 540],
+          "animate": {"rotateX": [[0.1, 0], [1.0, -5, "out-cubic"], [3.2, 0, "in-out-sine"]]},
+          "layers": [
+            {
+              "type": "rect",
+              "w": 1040,
+              "h": 600,
+              "radius": 84,
+              "backdropBlur": 46,
+              "fill": {"type": "linear", "angle": 65, "stops": ["#1a082a66", "#07041a8c"]},
+              "stroke": "#ffffff70",
+              "strokeWidth": 2.5,
+              "shadow": {"blur": 90, "y": 44, "grow": -10, "color": "#05020c99"},
+              "animate": {
+                "w": [[0, 1040], [0.6, 500, "out-expo"], [3.3, 500, "hold"], [3.95, 640, "in-out-expo"]],
+                "h": [[0, 600], [0.6, 640, "out-expo"], [3.3, 640, "hold"], [3.95, 640]],
+                "radius": [[0, 84], [0.6, 72, "out-expo"], [3.3, 72, "hold"], [3.95, 320, "in-out-expo"]]
+              }
+            },
+            {
+              "type": "rect",
+              "w": 300,
+              "h": 3,
+              "y": 222,
+              "radius": 1.5,
+              "fill": {"type": "linear", "angle": 0, "stops": ["#ffffff00", "#ffffffe6", "#ffffff00"]},
+              "start": 0.45,
+              "end": 3.3,
+              "enter": "fade",
+              "exit": "fade"
+            },
+            {
+              "type": "text",
+              "text": "60",
+              "font": "flex",
+              "size": 370,
+              "width": 86,
+              "stroke": "paper",
+              "y": 500,
+              "start": 0.5,
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.25},
+              "animate": {
+                "weight": [[1.05, 200], [1.5, 200, "hold"], [1.8, 900, "out-back"]],
+                "strokeWidth": [[0.5, 3], [1.5, 3], [1.55, 14], [1.85, 2, "out-cubic"]],
+                "color": [[1.48, "#fff6ec00"], [1.5, "#fff6ec", "hold"]],
+                "opacity": [[0.5, 0], [0.7, 1]]
+              }
+            },
+            {
+              "type": "text",
+              "text": "fps, 1080p",
+              "font": "flex",
+              "size": 58,
+              "weight": 700,
+              "y": 766,
+              "start": 0.6,
+              "color": "paper",
+              "enter": {"type": "up", "duration": 0.5, "distance": 40},
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.25}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "beat",
+      "duration": 4,
+      "background": {"type": "linear", "angle": 25, "stops": ["#ff3d4a", "#ff4a2b", "#ff6a2b"]},
+      "energy": [[0, 1.0], [3.2, 1.0], [3.9, 0.6]],
+      "sound": [{"type": "impact", "at": 0, "volume": 0.8}, {"type": "whoosh", "at": 3.3, "volume": 0.6}],
+      "layers": [
+        {
+          "type": "group",
+          "rotate": -7,
+          "scale": 1.08,
+          "layers": [
+            {
+              "type": "text",
+              "text": "BEAT BEAT BEAT BEAT BEAT",
+              "font": "flex",
+              "size": 290,
+              "width": 125,
+              "weight": 900,
+              "stroke": "ink",
+              "strokeWidth": 4,
+              "y": 68,
+              "check": false,
+              "animate": {
+                "x": [[0, 540], [4, 1380, "linear"]],
+                "color": [
+                  [0.0, "#07060d", "hold"],
+                  [0.5, "#07060d00", "hold"],
+                  [1.0, "#07060d00", "hold"],
+                  [1.5, "#07060d", "hold"],
+                  [2.0, "#07060d00", "hold"],
+                  [2.5, "#07060d", "hold"],
+                  [3.0, "#07060d00", "hold"],
+                  [3.5, "#07060d00", "hold"],
+                  [4.0, "#07060d", "hold"]
+                ],
+                "weight": {"keys": [[0, 900], [0.5, 640, "out-cubic"]], "loop": "repeat"}
+              }
+            },
+            {
+              "type": "text",
+              "text": "BEAT BEAT BEAT BEAT BEAT",
+              "font": "flex",
+              "size": 290,
+              "width": 125,
+              "weight": 900,
+              "stroke": "ink",
+              "strokeWidth": 4,
+              "y": 304,
+              "check": false,
+              "animate": {
+                "x": [[0, 1380], [4, 540, "linear"]],
+                "color": [
+                  [0.0, "#07060d00", "hold"],
+                  [0.5, "#07060d", "hold"],
+                  [1.0, "#07060d00", "hold"],
+                  [1.5, "#07060d", "hold"],
+                  [2.0, "#07060d00", "hold"],
+                  [2.5, "#07060d00", "hold"],
+                  [3.0, "#07060d", "hold"],
+                  [3.5, "#07060d00", "hold"],
+                  [4.0, "#07060d", "hold"]
+                ],
+                "weight": {"keys": [[0, 900], [0.5, 640, "out-cubic"]], "loop": "repeat"}
+              }
+            },
+            {
+              "type": "text",
+              "text": "BEAT BEAT BEAT BEAT BEAT",
+              "font": "flex",
+              "size": 290,
+              "width": 125,
+              "weight": 900,
+              "stroke": "ink",
+              "strokeWidth": 4,
+              "y": 540,
+              "check": false,
+              "animate": {
+                "x": [[0, 540], [4, 1380, "linear"]],
+                "color": [
+                  [0.0, "#07060d00", "hold"],
+                  [0.5, "#07060d", "hold"],
+                  [1.0, "#07060d00", "hold"],
+                  [1.5, "#07060d00", "hold"],
+                  [2.0, "#07060d", "hold"],
+                  [2.5, "#07060d00", "hold"],
+                  [3.0, "#07060d", "hold"],
+                  [3.5, "#07060d00", "hold"],
+                  [4.0, "#07060d00", "hold"]
+                ],
+                "weight": {"keys": [[0, 900], [0.5, 640, "out-cubic"]], "loop": "repeat"}
+              }
+            },
+            {
+              "type": "text",
+              "text": "BEAT BEAT BEAT BEAT BEAT",
+              "font": "flex",
+              "size": 290,
+              "width": 125,
+              "weight": 900,
+              "stroke": "ink",
+              "strokeWidth": 4,
+              "y": 776,
+              "check": false,
+              "animate": {
+                "x": [[0, 1380], [4, 540, "linear"]],
+                "color": [
+                  [0.0, "#07060d00", "hold"],
+                  [0.5, "#07060d00", "hold"],
+                  [1.0, "#07060d", "hold"],
+                  [1.5, "#07060d00", "hold"],
+                  [2.0, "#07060d", "hold"],
+                  [2.5, "#07060d00", "hold"],
+                  [3.0, "#07060d00", "hold"],
+                  [3.5, "#07060d", "hold"],
+                  [4.0, "#07060d00", "hold"]
+                ],
+                "weight": {"keys": [[0, 900], [0.5, 640, "out-cubic"]], "loop": "repeat"}
+              }
+            },
+            {
+              "type": "text",
+              "text": "BEAT BEAT BEAT BEAT BEAT",
+              "font": "flex",
+              "size": 290,
+              "width": 125,
+              "weight": 900,
+              "stroke": "ink",
+              "strokeWidth": 4,
+              "y": 1012,
+              "check": false,
+              "animate": {
+                "x": [[0, 540], [4, 1380, "linear"]],
+                "color": [
+                  [0.0, "#07060d", "hold"],
+                  [0.5, "#07060d00", "hold"],
+                  [1.0, "#07060d", "hold"],
+                  [1.5, "#07060d00", "hold"],
+                  [2.0, "#07060d00", "hold"],
+                  [2.5, "#07060d", "hold"],
+                  [3.0, "#07060d00", "hold"],
+                  [3.5, "#07060d", "hold"],
+                  [4.0, "#07060d00", "hold"]
+                ],
+                "weight": {"keys": [[0, 900], [0.5, 640, "out-cubic"]], "loop": "repeat"}
+              }
+            }
+          ]
+        },
+        {
+          "type": "pixels",
+          "every": 3,
+          "blend": "add",
+          "formula": "d = length(x, y); q = d - 330 - 1100 * fract(beat); m = exp(0 - q * q / 5200) * pow(1 - fract(beat), 1.5) * energy; r = m * 0.7; g = m * 0.34; b = m * 0.34; a = 1"
+        },
+        {
+          "type": "group",
+          "id": "lens",
+          "onBeat": {"scale": 0.06, "power": 1.5},
+          "layers": [
+            {
+              "type": "rect",
+              "w": 640,
+              "h": 640,
+              "radius": 320,
+              "backdropBlur": 40,
+              "fill": {"type": "linear", "angle": 65, "stops": ["#1a082a66", "#07041a8c"]},
+              "stroke": "#ffffff70",
+              "strokeWidth": 2.5,
+              "shadow": {"blur": 110, "y": 40, "grow": -10, "color": "#3a000a99"},
+              "animate": {
+                "w": [[0, 640], [3.3, 640, "hold"], [3.97, 1180, "in-out-expo"]],
+                "h": [[0, 640], [3.3, 640, "hold"], [3.97, 600, "in-out-expo"]],
+                "radius": [[0, 320], [3.3, 320, "hold"], [3.97, 84, "in-out-expo"]]
+              }
+            },
+            {
+              "type": "text",
+              "text": "It hears\nthe beat.",
+              "font": "flex",
+              "size": 116,
+              "weight": 800,
+              "lineHeight": 1.1,
+              "align": "center",
+              "color": "paper",
+              "letterSpacing": -0.02,
+              "start": 0.25,
+              "end": 3.45,
+              "enter": {"type": "rise", "by": "line", "stagger": 0.1, "duration": 0.5},
+              "exit": {"type": "fade", "duration": 0.25}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "colour",
+      "duration": 4,
+      "background": {"type": "linear", "angle": 60, "stops": ["#fff8ef", "#f1e6dc"]},
+      "energy": [[0, 0.5], [1.9, 0.55], [2.0, 1.0], [3.9, 0.9]],
+      "sound": [
+        {"type": "click", "at": 0, "volume": 0.8},
+        {"type": "riser", "at": 1.0, "duration": 1.0, "volume": 0.6},
+        {"type": "shimmer", "at": 2.0, "volume": 1.0},
+        {"type": "boom", "at": 2.0, "volume": 0.6},
+        {"type": "whoosh", "at": 3.3, "volume": 0.6}
+      ],
+      "post": {
+        "vignette": 0.1,
+        "grade": {"saturation": 0, "contrast": 1.0},
+        "animate": {
+          "saturation": [[0, 0], [1.97, 0, "hold"], [2.0, 0, "linear"], [2.4, 1.2, "out-cubic"]],
+          "exposure": [[0, -0.1], [1.95, -0.25, "linear"], [2.03, 0.35, "linear"], [2.6, 0, "out-cubic"]]
+        }
+      },
+      "layers": [
+        {
+          "type": "rect",
+          "w": 500,
+          "h": 500,
+          "radius": 250,
+          "fill": {"type": "conic", "stops": ["#ff4a2b", "#ff8a5a", "#ff2f7d", "#7a2bff", "#2a35ff", "#2fb6ff", "#7a2bff", "#ff2f7d", "#ff4a2b"]},
+          "shadow": {"blur": 130, "y": 70, "grow": -12, "color": "#2a103a66"},
+          "onBeat": {"scale": 0.03, "power": 1.5},
+          "animate": {"x": [[0, 380], [4, 460, "linear"]], "y": [[0, 350], [4, 310, "linear"]], "rotate": [[0, 0], [4, 120, "linear"]]}
+        },
+        {
+          "type": "rect",
+          "w": 300,
+          "h": 300,
+          "radius": 150,
+          "fill": {"type": "linear", "angle": 60, "stops": ["#2a35ff", "#7a2bff"]},
+          "shadow": {"blur": 130, "y": 70, "grow": -12, "color": "#2a103a66"},
+          "onBeat": {"scale": 0.03, "power": 1.5},
+          "animate": {"x": [[0, 1610], [4, 1510, "linear"]], "y": [[0, 270], [4, 330, "linear"]], "rotate": [[0, 0], [4, 120, "linear"]]}
+        },
+        {
+          "type": "rect",
+          "w": 540,
+          "h": 540,
+          "radius": 270,
+          "fill": {"type": "linear", "angle": 60, "stops": ["#ff8a5a", "#ff2f5d"]},
+          "shadow": {"blur": 130, "y": 70, "grow": -12, "color": "#2a103a66"},
+          "onBeat": {"scale": 0.03, "power": 1.5},
+          "animate": {"x": [[0, 1460], [4, 1380, "linear"]], "y": [[0, 836], [4, 784, "linear"]], "rotate": [[0, 0], [4, 120, "linear"]]}
+        },
+        {
+          "type": "rect",
+          "w": 220,
+          "h": 220,
+          "radius": 110,
+          "fill": {"type": "linear", "angle": 60, "stops": ["#ffb02b", "#ff4a2b"]},
+          "shadow": {"blur": 130, "y": 70, "grow": -12, "color": "#2a103a66"},
+          "onBeat": {"scale": 0.03, "power": 1.5},
+          "animate": {"x": [[0, 270], [4, 390, "linear"]], "y": [[0, 876], [4, 844, "linear"]], "rotate": [[0, 0], [4, 120, "linear"]]}
+        },
+        {
+          "type": "group",
+          "layers": [
+            {
+              "type": "rect",
+              "w": 1180,
+              "h": 600,
+              "radius": 84,
+              "backdropBlur": 46,
+              "fill": {"type": "linear", "angle": 70, "stops": ["#ffffff8c", "#ffffff40", "#ffffff66"]},
+              "stroke": "#ffffffe0",
+              "strokeWidth": 3,
+              "shadow": {"blur": 120, "y": 60, "grow": -16, "color": "#2a103a70"},
+              "animate": {
+                "w": [[0, 1180], [3.3, 1180, "hold"], [3.97, 1120, "in-out-expo"]],
+                "h": [[0, 600], [3.3, 600, "hold"], [3.97, 132, "in-out-expo"]],
+                "radius": [[0, 84], [3.3, 84, "hold"], [3.97, 66, "in-out-expo"]],
+                "y": [[3.3, 540], [3.97, 800, "in-out-expo"]]
+              }
+            },
+            {
+              "type": "group",
+              "end": 3.5,
+              "exit": {"type": "fade", "duration": 0.22},
+              "layers": [
+                {
+                  "type": "text",
+                  "text": "Colour",
+                  "font": "flex",
+                  "size": 250,
+                  "width": 112,
+                  "stroke": "ink",
+                  "anchor": "left",
+                  "x": 440,
+                  "y": 480,
+                  "letterSpacing": -0.01,
+                  "fill": {"type": "linear", "angle": 20, "stops": ["#ff4a2b", "#ff2f7d", "#7a2bff", "#2a35ff"]},
+                  "start": 2.0,
+                  "animate": {"weight": [[2.0, 300], [2.35, 900, "out-back"]], "strokeWidth": [[2.0, 8], [2.3, 0, "out-cubic"]]}
+                },
+                {
+                  "type": "text",
+                  "text": "Colour",
+                  "font": "flex",
+                  "size": 250,
+                  "width": 112,
+                  "color": "#07060d00",
+                  "stroke": "ink",
+                  "anchor": "left",
+                  "x": 440,
+                  "y": 480,
+                  "letterSpacing": -0.01,
+                  "end": 2.0,
+                  "animate": {"weight": [[0, 900], [0.5, 900, "linear"], [1.95, 300, "in-out-cubic"]], "strokeWidth": [[0, 5], [1.95, 3.5]]}
+                },
+                {
+                  "type": "text",
+                  "font": "mono-bold",
+                  "size": 46,
+                  "color": "ink",
+                  "anchor": "left",
+                  "x": 450,
+                  "y": 700,
+                  "decimals": 2,
+                  "text": ["\"saturation\": ", {"text": "{value}", "color": "ember"}],
+                  "animate": {"value": [[0, 0], [1.97, 0, "hold"], [2.0, 0, "linear"], [2.4, 1.2, "out-cubic"]]}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "name",
+      "duration": 4,
+      "background": "ink",
+      "energy": [[0, 0.7], [0.9, 0.8], [1.0, 1.0], [2.2, 0.8], [3.9, 0.4]],
+      "sound": [{"type": "impact", "at": 0, "volume": 0.7}, {"type": "boom", "at": 1.0, "volume": 0.9}, {"type": "chime", "at": 1.0, "volume": 0.8}],
+      "layers": [
+        {
+          "type": "pixels",
+          "every": 2,
+          "formula": [
+            "s = t + 9; q = (x * 0.86 + y * 0.5) / 1000; v = (y * 0.86 - x * 0.5) / 1000",
+            "a = fbm(q * 0.55 + s * 0.09, v * 1.5 - s * 0.05, s * 0.08, 2)",
+            "b = fbm(q * 0.5 + 4 + a * 0.9, v * 1.7 - 2 + a * 1.3, s * 0.06, 2)",
+            "f = 0.5 + 0.5 * sin(6.2 * b + 3.4 * v + 0.9 * q + s * 0.5)",
+            "fold = pow(0.5 + 0.5 * sin(11 * b + 5 * v + 2 * a + 1.1), 5)",
+            "line = pow(0.5 + 0.5 * sin(95 * b + 60 * v + 20 * a), 10) * smooth(0.15, 0.95, f) * 0.5",
+            "warm = smooth(0.45, 1, f); cold = smooth(0.45, 0, f); mid = 1 - warm - cold",
+            "k = 0.74 + 0.5 * hit * energy; d = smooth(0.0, 0.55, f + 0.5 * fold); lit = k * (fold * 0.8 + line)",
+            "r = k * (1.0 * warm + 0.03 * cold + 0.60 * mid) * mix(0.55, 1, d) + lit * 0.62",
+            "g = k * (0.20 * warm + 0.05 * cold + 0.02 * mid) + lit * 0.36",
+            "b2 = k * (0.07 * warm + 0.70 * cold + 0.42 * mid) * mix(0.5, 1, d) + lit * 0.40",
+            "b = b2 + 0.03; r = r + 0.02; g = g + 0.01; a = 1"
+          ],
+          "animate": {"opacity": [[0, 0.25], [0.9, 0.3], [1.05, 0.95, "out-cubic"], [3.9, 0.7]]}
+        },
+        {
+          "type": "text",
+          "text": "ARTERIA",
+          "font": "flex",
+          "size": 290,
+          "width": 125,
+          "stroke": "paper",
+          "y": 400,
+          "shadow": {"blur": 60, "y": 26, "color": "#0a0018a0"},
+          "animate": {
+            "weight": [[0, 100], [0.95, 300], [1.0, 300, "hold"], [1.35, 900, "out-back"]],
+            "strokeWidth": [[0, 2.5], [1.0, 3], [1.02, 14], [1.4, 2, "out-cubic"]],
+            "color": [[0.98, "#fff6ec00"], [1.0, "#fff6ec", "hold"]]
+          },
+          "letters": {"by": "char", "from": "center", "stagger": 0.05, "animate": {"opacity": [[0, 0], [0.3, 1]], "y": [[0, 60], [0.5, 0, "out-expo"]]}}
+        },
+        {
+          "type": "text",
+          "text": "Motion graphics from one JSON file.",
+          "font": "flex",
+          "size": 66,
+          "weight": 650,
+          "y": 612,
+          "color": "paper",
+          "start": 1.2,
+          "enter": {"type": "rise", "duration": 0.5},
+          "shadow": {"blur": 30, "y": 8, "color": "#0a0018c0"}
+        },
+        {
+          "type": "rect",
+          "w": 1120,
+          "h": 132,
+          "radius": 66,
+          "backdropBlur": 44,
+          "fill": {"type": "linear", "angle": 65, "stops": ["#1a082a66", "#07041a8c"]},
+          "stroke": "#ffffff70",
+          "strokeWidth": 2.5,
+          "shadow": {"blur": 90, "y": 44, "grow": -10, "color": "#05020c99"},
+          "y": 800
+        },
+        {
+          "type": "text",
+          "font": "mono-bold",
+          "size": 50,
+          "color": "paper",
+          "y": 800,
+          "text": [{"text": "arteria", "color": "amber"}, " render film.json"],
+          "start": 0.3,
+          "enter": {"type": "type", "duration": 0.7},
+          "cursor": true
+        },
+        {
+          "type": "text",
+          "text": "github.com/regueiroangel/arteria",
+          "font": "flex",
+          "size": 46,
+          "weight": 600,
+          "y": 950,
+          "color": "#fff6ec",
+          "start": 1.6,
+          "enter": "fade",
+          "shadow": {"blur": 24, "y": 4, "color": "#0a0018c0"}
+        }
+      ]
+    }
+  ]
+}

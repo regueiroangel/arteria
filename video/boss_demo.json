@@ -1,0 +1,372 @@
+{
+  "note": "Remotion Boss — 18 s, 1920x1080 at 60 fps. Native syntax-highlighted code, animated charts, word-timed captions and transparent alpha export, all from one JSON file. Render with: arteria render video/boss_demo.json -o video/boss_demo.mp4",
+  "size": [1920, 1080],
+  "fps": 60,
+  "background": "#05070d",
+  "motionBlur": 0.25,
+  "colors": {
+    "ink": "#090c14",
+    "obsidian": "#05070d",
+    "paper": "#f5f3ee",
+    "bone": "#f5f3ee",
+    "hot": "#ff3b1f",
+    "gold": "#ffd166",
+    "cool": "#2b4bff",
+    "slate": "#7d879c"
+  },
+  "sound": {
+    "music": "club",
+    "tempo": 120,
+    "key": "d minor",
+    "motif": [0, 3, 7, 5],
+    "drums": 1.1,
+    "bass": 1.05,
+    "lead": 0.95,
+    "fx": 0.85,
+    "reverb": 0.75
+  },
+  "scenes": [
+    {
+      "id": "code",
+      "duration": 4.5,
+      "background": "#05070d",
+      "energy": [[0, 0.35], [0.8, 0.65], [3.7, 0.8], [4.4, 0.65]],
+      "post": {"bloom": 0.18, "bloomRadius": 40, "bloomFrom": 0.7, "vignette": 0.18, "grade": {"contrast": 1.04, "saturation": 1.04}},
+      "layers": [
+        {
+          "type": "pixels",
+          "note": "Subtle beat-reactive light shader behind the code card.",
+          "every": 3,
+          "formula": [
+            "d = length(x, y + 90)",
+            "halo = exp(0 - d * d / 480000)",
+            "rim = exp(0 - pow(d - 360, 2) / 90000)",
+            "pulse = 0.18 + 0.18 * hit * energy + 0.04 * sin(t * 1.2)",
+            "a = (0.65 * halo + 0.18 * rim) * pulse",
+            "r = 1.0; g = 0.22 + 0.22 * halo; b = 0.12 + 0.45 * rim"
+          ]
+        },
+        {
+          "type": "rect",
+          "note": "Conic halo behind the frosted code card.",
+          "x": 960,
+          "y": 430,
+          "w": 1500,
+          "h": 1500,
+          "radius": 750,
+          "fill": {"type": "conic", "angle": 0, "stops": ["#ff3b1f00", "#ff3b1f55", "#ffd16633", "#2b4bff44", "#ff3b1f00"]},
+          "opacity": 0.45,
+          "blend": "screen",
+          "check": false,
+          "animate": {"rotate": [[0, 0], [4.5, 24, "linear"]]},
+          "onBeat": {"scale": 0.015, "minEnergy": 0.3}
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "theme": "dark",
+          "title": "film.json",
+          "code": [
+            "{",
+            "  \"size\": [1920, 1080], \"fps\": 60,",
+            "  \"sound\": {\"music\": \"club\", \"tempo\": 120},",
+            "  \"scenes\": [{\"duration\": 18, \"layers\": [\"...\"]}]",
+            "}"
+          ],
+          "highlight": [3, 4],
+          "reveal": "lines",
+          "stagger": 0.1,
+          "fontSize": 46,
+          "backdropBlur": 32,
+          "shadow": {"blur": 70, "y": 28, "color": "#00000080"},
+          "x": 960,
+          "y": 430,
+          "start": 0.1,
+          "sound": {"type": "whoosh", "at": 0.05, "duration": 0.6, "volume": 0.25}
+        },
+        {
+          "type": "captions",
+          "style": "pill",
+          "size": 56,
+          "y": 940,
+          "maxWords": 6,
+          "color": "#f5f3ee",
+          "activeColor": "#ffffff",
+          "pillColor": "#ff3b1f",
+          "words": [
+            {"at": 0.45, "to": 1.0, "text": "Syntax-highlighted"},
+            {"at": 1.0, "to": 1.38, "text": "code,"},
+            {"at": 1.38, "to": 1.78, "text": "straight"},
+            {"at": 1.78, "to": 2.08, "text": "from"},
+            {"at": 2.08, "to": 2.95, "text": "JSON."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "charts",
+      "duration": 4.5,
+      "background": "#f5f3ee",
+      "transition": {"type": "wipe-left", "duration": 0.5},
+      "energy": [[0, 0.7], [1.5, 0.85], [3.5, 0.8], [4.4, 0.7]],
+      "layers": [
+        {
+          "type": "chart",
+          "kind": "hbar",
+          "title": "5 s of 1080p60",
+          "subtitle": "Fastest run · lower is better",
+          "unit": " s",
+          "decimals": 1,
+          "max": 30.8,
+          "accent": "#ff3b1f",
+          "trackColor": "#15181f14",
+          "w": 840,
+          "h": 680,
+          "x": 520,
+          "y": 470,
+          "stagger": 0.12,
+          "duration": 0.75,
+          "data": [
+            {"label": "Arteria", "value": 1.7},
+            {"label": "Remotion", "value": 8.0},
+            {"label": "MoviePy", "value": 30.8}
+          ]
+        },
+        {
+          "type": "chart",
+          "kind": "donut",
+          "title": "Built-in stack",
+          "subtitle": "No plugins · one binary",
+          "w": 780,
+          "h": 680,
+          "x": 1420,
+          "y": 470,
+          "thickness": 56,
+          "totalLabel": "built in",
+          "trackColor": "#15181f12",
+          "stagger": 0.12,
+          "duration": 0.75,
+          "data": [
+            {"label": "Styles", "value": 4},
+            {"label": "Moods", "value": 4},
+            {"label": "Skills", "value": 10},
+            {"label": "Formats", "value": 4}
+          ]
+        },
+        {
+          "type": "captions",
+          "style": "pill",
+          "size": 56,
+          "y": 950,
+          "maxWords": 6,
+          "color": "#1b1f27",
+          "activeColor": "#ffffff",
+          "pillColor": "#ff3b1f",
+          "words": [
+            {"at": 0.55, "to": 0.92, "text": "Native"},
+            {"at": 0.92, "to": 1.35, "text": "animated"},
+            {"at": 1.35, "to": 1.68, "text": "charts,"},
+            {"at": 1.68, "to": 2.1, "text": "zero"},
+            {"at": 2.1, "to": 2.55, "text": "React"},
+            {"at": 2.55, "to": 3.15, "text": "required."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "speed",
+      "duration": 4.5,
+      "background": "#090c14",
+      "transition": {"type": "push-up", "duration": 0.5},
+      "energy": [[0, 0.8], [1.0, 1.0], [3.6, 0.95], [4.4, 0.75]],
+      "post": {"bloom": 0.08, "bloomRadius": 36, "bloomFrom": 0.75, "vignette": 0.15, "grade": {"contrast": 1.03, "saturation": 1.03}},
+      "layers": [
+        {
+          "type": "chart",
+          "kind": "bar",
+          "title": "SIMD speedup",
+          "subtitle": "Measured against scalar paths",
+          "unit": "x",
+          "decimals": 1,
+          "max": 10.7,
+          "accent": "#ff3b1f",
+          "mutedColor": "#7d879c",
+          "trackColor": "#ffffff14",
+          "w": 720,
+          "h": 640,
+          "x": 472,
+          "y": 445,
+          "stagger": 0.12,
+          "duration": 0.75,
+          "data": [
+            {"label": "Screen", "value": 10.7},
+            {"label": "Grade", "value": 10.6},
+            {"label": "Conic", "value": 7.9},
+            {"label": "Bloom", "value": 6.3},
+            {"label": "YUV", "value": 3.1}
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "sh",
+          "theme": "cobalt",
+          "title": "export.sh",
+          "lineNumbers": false,
+          "fontSize": 30,
+          "backdropBlur": 24,
+          "reveal": "lines",
+          "stagger": 0.14,
+          "code": [
+            "# alpha exports: ProRes 4444 or VP9",
+            "arteria render film.json -o out.mp4",
+            "arteria render film.json --alpha -o overlay.mov",
+            "arteria render film.json --alpha -o overlay.webm"
+          ],
+          "shadow": {"blur": 46, "y": 18, "color": "#00000070"},
+          "x": 1340,
+          "y": 445,
+          "start": 0.2,
+          "sound": {"type": "tick", "at": 0.05, "volume": 0.25, "pitch": 2}
+        },
+        {
+          "type": "captions",
+          "style": "pop",
+          "size": 56,
+          "y": 950,
+          "maxWords": 9,
+          "color": "#f5f3ee",
+          "activeColor": "#ffffff",
+          "words": [
+            {"at": 0.55, "to": 0.85, "text": "Up"},
+            {"at": 0.85, "to": 1.05, "text": "to"},
+            {"at": 1.05, "to": 1.38, "text": "ten"},
+            {"at": 1.38, "to": 1.8, "text": "times"},
+            {"at": 1.8, "to": 2.3, "text": "faster,"},
+            {"at": 2.42, "to": 2.72, "text": "with"},
+            {"at": 2.72, "to": 3.08, "text": "true"},
+            {"at": 3.08, "to": 3.58, "text": "alpha"},
+            {"at": 3.58, "to": 4.12, "text": "export."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lockup",
+      "duration": 4.5,
+      "background": "#05070d",
+      "transition": {"type": "zoom", "duration": 0.5},
+      "energy": [[0, 0.55], [0.8, 0.95], [1.6, 0.85], [3.4, 0.6], [4.4, 0.25]],
+      "post": {"bloom": 0.2, "bloomRadius": 46, "bloomFrom": 0.7, "vignette": 0.16},
+      "layers": [
+        {
+          "type": "rect",
+          "note": "Subtle conic glow behind the final lockup.",
+          "x": 960,
+          "y": 540,
+          "w": 1600,
+          "h": 1600,
+          "radius": 800,
+          "fill": {"type": "conic", "angle": 0, "stops": ["#ff3b1f00", "#ff3b1f66", "#ffd1663d", "#2b4bff4d", "#ff3b1f00"]},
+          "opacity": 0.6,
+          "blend": "screen",
+          "check": false,
+          "animate": {"rotate": [[0, 0], [4.5, 30, "linear"]]},
+          "onBeat": {"scale": 0.015, "minEnergy": 0.3}
+        },
+        {
+          "type": "text",
+          "text": "ARTERIA",
+          "font": "flex",
+          "weight": 900,
+          "width": 112,
+          "size": 248,
+          "letterSpacing": -0.02,
+          "color": "#f5f3ee",
+          "stroke": "#f5f3ee",
+          "shadow": {"blur": 60, "y": 18, "color": "#05070dd0"},
+          "x": 960,
+          "y": 330,
+          "start": 0.1,
+          "animate": {
+            "color": [[0.1, "#f5f3ee00"], [0.7, "#f5f3ee", "in-out-cubic"]],
+            "strokeWidth": [[0.1, 3], [0.8, 0, "in-out-cubic"]],
+            "opacity": [[0.1, 0], [0.38, 1, "out-cubic"]],
+            "scale": [[0.1, 0.94], [1.0, 1, "out-expo"]]
+          },
+          "sound": [{"type": "impact", "at": 0.12, "volume": 0.45}, {"type": "chime", "at": 0.45, "volume": 0.3}]
+        },
+        {
+          "type": "group",
+          "pivot": [488, 585],
+          "start": 0.85,
+          "animate": {"opacity": [[0.85, 0], [1.05, 1, "out-cubic"]], "scale": [[0.85, 0.86], [1.25, 1, "out-back"]]},
+          "sound": {"type": "tick", "at": 0.05, "volume": 0.3, "pitch": 0},
+          "layers": [
+            {"type": "rect", "x": 488, "y": 585, "w": 180, "h": 84, "radius": 42, "backdropBlur": 28, "fill": "#ffffff16", "stroke": "#ffffff55", "strokeWidth": 1.5, "shadow": {"blur": 34, "y": 14, "color": "#00000060"}},
+            {"type": "text", "text": "MP4", "font": "flex", "weight": 650, "width": 105, "size": 36, "color": "#f5f3ee", "x": 471, "y": 585}
+          ]
+        },
+        {
+          "type": "group",
+          "pivot": [736, 585],
+          "start": 0.98,
+          "animate": {"opacity": [[0.98, 0], [1.18, 1, "out-cubic"]], "scale": [[0.98, 0.86], [1.38, 1, "out-back"]]},
+          "sound": {"type": "tick", "at": 0.05, "volume": 0.3, "pitch": 2},
+          "layers": [
+            {"type": "rect", "x": 736, "y": 585, "w": 260, "h": 84, "radius": 42, "backdropBlur": 28, "fill": "#ffffff16", "stroke": "#ffffff55", "strokeWidth": 1.5, "shadow": {"blur": 34, "y": 14, "color": "#00000060"}},
+            {"type": "text", "text": "WebM", "font": "flex", "weight": 650, "width": 105, "size": 36, "color": "#f5f3ee", "x": 719, "y": 585},
+            {"type": "path", "d": "M -1 -11 C -5 -12.5 -12 -7 -12 1 C -12 8 -7 11 -2 8 C 2 6 3 1 3 -6 C 3 -1 1 5 5 8 C 7 10 11 8 12 4", "stroke": "#f5f3ee", "strokeWidth": 4, "cap": "round", "x": 797, "y": 587}
+          ]
+        },
+        {
+          "type": "group",
+          "pivot": [1084, 585],
+          "start": 1.11,
+          "animate": {"opacity": [[1.11, 0], [1.31, 1, "out-cubic"]], "scale": [[1.11, 0.86], [1.51, 1, "out-back"]]},
+          "sound": {"type": "tick", "at": 0.05, "volume": 0.3, "pitch": 4},
+          "layers": [
+            {"type": "rect", "x": 1084, "y": 585, "w": 380, "h": 84, "radius": 42, "backdropBlur": 28, "fill": "#ffffff16", "stroke": "#ffffff55", "strokeWidth": 1.5, "shadow": {"blur": 34, "y": 14, "color": "#00000060"}},
+            {"type": "text", "text": "ProRes 4444", "font": "flex", "weight": 650, "width": 105, "size": 36, "color": "#f5f3ee", "x": 1067, "y": 585},
+            {"type": "path", "d": "M -1 -11 C -5 -12.5 -12 -7 -12 1 C -12 8 -7 11 -2 8 C 2 6 3 1 3 -6 C 3 -1 1 5 5 8 C 7 10 11 8 12 4", "stroke": "#f5f3ee", "strokeWidth": 4, "cap": "round", "x": 1203, "y": 587}
+          ]
+        },
+        {
+          "type": "group",
+          "pivot": [1412, 585],
+          "start": 1.24,
+          "animate": {"opacity": [[1.24, 0], [1.44, 1, "out-cubic"]], "scale": [[1.24, 0.86], [1.64, 1, "out-back"]]},
+          "sound": {"type": "tick", "at": 0.05, "volume": 0.3, "pitch": 7},
+          "layers": [
+            {"type": "rect", "x": 1412, "y": 585, "w": 220, "h": 84, "radius": 42, "backdropBlur": 28, "fill": "#ffffff16", "stroke": "#ffffff55", "strokeWidth": 1.5, "shadow": {"blur": 34, "y": 14, "color": "#00000060"}},
+            {"type": "text", "text": "PNG", "font": "flex", "weight": 650, "width": 105, "size": 36, "color": "#f5f3ee", "x": 1395, "y": 585},
+            {"type": "path", "d": "M -1 -11 C -5 -12.5 -12 -7 -12 1 C -12 8 -7 11 -2 8 C 2 6 3 1 3 -6 C 3 -1 1 5 5 8 C 7 10 11 8 12 4", "stroke": "#f5f3ee", "strokeWidth": 4, "cap": "round", "x": 1459, "y": 587}
+          ]
+        },
+        {
+          "type": "text",
+          "text": ["Code. Charts. Captions. ", {"text": "Alpha.", "color": "#ff3b1f"}, " One JSON."],
+          "font": "flex",
+          "weight": 600,
+          "size": 62,
+          "color": "#f5f3ee",
+          "x": 960,
+          "y": 720,
+          "start": 1.55,
+          "enter": {"type": "up", "duration": 0.45, "distance": 26, "ease": "out-expo"}
+        },
+        {
+          "type": "text",
+          "text": "github.com/regueiroangel/arteria",
+          "font": "flex",
+          "weight": 500,
+          "size": 46,
+          "color": "#ffd166",
+          "x": 960,
+          "y": 815,
+          "start": 1.85,
+          "enter": {"type": "up", "duration": 0.45, "distance": 20, "ease": "out-expo"}
+        }
+      ]
+    }
+  ]
+}

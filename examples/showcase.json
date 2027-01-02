@@ -1,0 +1,80 @@
+{
+  "note": "Visual showcase: conic gradients, generalized shadows, overlay and soft-light blends, animated color grading, particles forming a path, and formula helpers (remap, saturate, hypot) over an ambient score.",
+  "size": [1920, 1080],
+  "fps": 60,
+  "background": "ink",
+  "colors": {"ink": "#0b0913", "cream": "#f6efe3", "ember": "#ff5a36", "gold": "#ffc857", "violet": "#6c5ce7", "teal": "#2ee6c8", "dim": "#c7bfd6"},
+  "sound": {
+    "music": "ambient",
+    "tempo": 72,
+    "key": "D minor",
+    "motif": ["D4", "A4", "F4", "E4"],
+    "drums": 0.55,
+    "bass": 0.85,
+    "lead": 1.0,
+    "fx": 0.9,
+    "reverb": 1.15
+  },
+  "styles": {
+    "kicker": {"type": "text", "font": "mono-bold", "size": 44, "color": "dim", "anchor": "left", "x": 140, "y": 150},
+    "caption": {"type": "text", "font": "flex", "weight": 600, "size": 52, "color": "cream", "anchor": "left", "x": 140, "y": 970}
+  },
+  "scenes": [
+    {
+      "id": "conic",
+      "duration": 3.2,
+      "post": {
+        "vignette": 0.28,
+        "grade": {"contrast": 1.05, "saturation": 1.0},
+        "animate": {
+          "exposure": [[0, -0.4], [1.4, 0.08, "out-cubic"], [3.2, 0.02]],
+          "contrast": [[0, 0.85], [1.4, 1.12, "out-cubic"], [3.2, 1.05]],
+          "saturation": [[0, 0.7], [1.6, 1.2, "out-cubic"], [3.2, 1.05]],
+          "temperature": [[0, -0.3], [2.2, 0.12, "in-out-sine"], [3.2, 0.1]],
+          "tint": [[0, 0.12], [2.6, -0.08, "in-out-sine"]],
+          "gamma": [[0, 1.18], [1.5, 1.0, "out-cubic"]]
+        }
+      },
+      "layers": [
+        {"type": "rect", "x": 960, "y": 520, "w": 880, "h": 880, "radius": 440, "fill": {"type": "conic", "angle": 0, "cx": 0.5, "cy": 0.5, "stops": ["#ff5a36", "#ffc857", "#2ee6c8", "#6c5ce7", "#ff5a36"]}, "animate": {"rotate": [[0, -28], [3.2, 36, "linear"]], "scale": [[0, 0.92], [1.2, 1, "out-back"]]}},
+        {"type": "rect", "x": 960, "y": 520, "w": 880, "h": 880, "radius": 440, "fill": {"type": "radial", "cx": 0.34, "cy": 0.3, "r": 0.68, "stops": [[0, "#ffffffc0"], [0.45, "#ffffff28"], [1, "#00000000"]]}, "blend": "overlay"},
+        {"type": "rect", "x": 960, "y": 520, "w": 1040, "h": 300, "radius": 150, "stroke": "gold", "strokeWidth": 128, "blend": "soft-light", "animate": {"rotate": [[0, -34], [3.2, -4, "linear"]]}},
+        {"type": "text", "text": "Prism", "font": "flex", "weight": 900, "size": 310, "color": "cream", "x": 960, "y": 520, "shadow": {"blur": 46, "x": 0, "y": 20, "color": "#000000b8"}, "enter": {"type": "rise", "by": "char", "stagger": 0.05, "duration": 0.6}},
+        {"style": "kicker", "text": "01 / CONIC + GRADE"},
+        {"style": "caption", "text": "conic, blends, graded light", "start": 0.4}
+      ]
+    },
+    {
+      "id": "points",
+      "duration": 3.2,
+      "transition": {"type": "push-up", "duration": 0.5},
+      "background": {"type": "linear", "angle": 125, "stops": ["#0a0d1a", "#1b1030"]},
+      "energy": [[0, 0.45], [1.1, 0.75], [2.2, 0.6]],
+      "layers": [
+        {"type": "particles", "form": {"path": "M-700 160 C-480 -230 -160 -230 0 0 S480 230 700 -150", "grid": 10}, "x": 960, "y": 650, "colors": ["ember", "gold", "cream"], "shape": "dot", "swirl": 0.35, "spread": [1900, 1000], "animate": {"progress": [[0.2, 0], [1.7, 1, "out-cubic"]]}},
+        {"type": "text", "text": "Every point", "font": "flex", "weight": 900, "size": 170, "color": "cream", "y": 250, "shadow": {"blur": 30, "x": 0, "y": 12, "color": "#000000a0"}, "enter": {"type": "up", "by": "word", "stagger": 0.06, "duration": 0.5}},
+        {"style": "kicker", "text": "02 / PARTICLES INTO A PATH", "start": 0.3, "enter": {"type": "fade", "duration": 0.3}},
+        {"style": "caption", "text": "particles form an SVG path", "start": 0.5, "enter": {"type": "fade", "duration": 0.3}}
+      ]
+    },
+    {
+      "id": "formula",
+      "duration": 3.2,
+      "transition": {"type": "fade", "duration": 0.5},
+      "post": {"bloom": 0.35},
+      "energy": [[0, 0.6], [1.4, 0.9]],
+      "layers": [
+        {"type": "points", "count": 180000, "colors": ["violet", "teal", "cream"], "rotateX": -18, "y": 640, "formula": [
+          "a = u * tau * 18; ring = ceil(remap(r1, 0.0, 1.0, 1.0, 5.0)); rr = ring * 92 + 24 * sin(a * 0.6 + t * 1.4)",
+          "x = rr * cos(a + t * 0.35); z = rr * sin(a + t * 0.35)",
+          "wob = hypot(cos(a * 3 + t), sin(a * 2 - t * 0.7))",
+          "y = (r2 - 0.5) * 90 * wob + 42 * sin(rr / 55 - t * 2.1)",
+          "tone = saturate(0.5 + 0.5 * sin(a + ring)); light = remap(wob, 0.0, 1.4, 0.15, 0.95); size = 2.4"
+        ]},
+        {"type": "text", "text": "Made of math", "font": "flex", "weight": 800, "size": 120, "color": "cream", "y": 280, "enter": {"type": "rise", "by": "word", "stagger": 0.06}},
+        {"style": "kicker", "text": "03 / FORMULA HELPERS", "start": 0.3},
+        {"style": "caption", "text": "remap, saturate and hypot", "start": 0.5}
+      ]
+    }
+  ]
+}

@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased — 0.3, styles, sound, native layers, alpha and bundled skills
+
+### Styles and briefs
+
+- **`arteria new`:** writes a complete scene file (type, motion, transitions and music) from a short brief. What it writes is an ordinary scene: edit it, check it, render it.
+- **Four styles:** `liquid` (a light page and one glossy drop), `signal` (dark telemetry and sharp type), `editorial` (warm paper, magazine type and rules) and `kinetic` (bold type on the beat). Each works in `16:9` (1920x1080), `9:16` (1080x1920) and `1:1` (1080x1080).
+- **Brief options:** `--style`, `--name`, `--line`, `--point` (up to 4; `"icon: text"` or automatic icon choice from English or Spanish words, 28 icons), `--figure` (`"4.2x=faster"`; numbers with decimals, commas or affixes count up), `--link`, `--color`, `--aspect`, `--from brief.json` and `-o`.
+- **`examples/brief.json`:** a complete brief that builds in every style and aspect.
+
+### Sound and music
+
+- **Built-in score:** `"sound"` in the scene file synthesises music and effects with no samples. Moods are `warm`, `epic`, `club` and `ambient`, plus `none`; `tempo`, case-insensitive `key` (a tonic alone keeps the mood's mode) and `motif` (semitone steps or note names) shape the piece.
+- **Mix and effects:** per-bus mix (`drums`, `bass`, `music`, `lead`, `fx`, `reverb`), `volume`, `musicVolume`, `effectsVolume`, and `effects: "auto" | "own"`. Automatic cues come from movements, counters, particles and transitions; every cut is a downbeat.
+- **Scene energy and cues:** per-scene `energy` numbers or curves build the band across the film; per-layer `sound` cues are relative to the layer's `start`; `sound: "none"` silences a layer or scene; `repeat` copies cues. Transitions bring whooshes and glitches of their own.
+- **`arteria sound`:** writes the score alone, lists every cue with its time, and reports LUFS and peak. Finished music is normalised to about -14 LUFS with a limiter.
+- **Ducking:** `"duck": true` on an `audio` track sidechain-compresses the other tracks and the score under it while it plays.
+- **`examples/sound.json`:** mood, key, motif, per-bus mix, energy build, explicit cues, a silent layer and transition whooshes.
+
+### Reactive visuals
+
+- **Music values in formulas:** `points` and `pixels` formulas start with `beat`, `bar`, `hit` and `energy` (all 0 when there is no music).
+- **`onBeat` on any layer:** `scale`, `x`, `y`, `rotate`, `opacity`, `glow`, `minEnergy` and `power` add a decaying pulse on every beat.
+
+### Code, charts and captions
+
+- **`code` layer:** a card of syntax-highlighted source in `json`, `js`, `ts`, `py`, `rust`, `sh` or `blood` (plus `plain`); five themes (`dark`, `light`, `warm`, `cobalt`, `ember`), line numbers, highlighted lines, `lines` and `type` reveals, and frosted glass with `backdropBlur`.
+- **`chart` layer:** native animated `hbar`, `bar` and `donut` charts. Bars and rings grow from zero while numbers count up to the exact value; `unit`, `prefix`, `decimals`, `thousands`, `max` tracks, labels, cards and automatic light or dark text.
+- **`captions` layer:** word-by-word karaoke and subtitles from inline `words`, sentence `cues` or `.srt`/`.vtt` files (`src`, `from`); `highlight`, `pill`, `pop` and `clean` looks, optional backdrop, frosted glass, stroke and `fitWidth` wrapping, one phrase at a time.
+
+### Visual features
+
+- **Frosted glass:** `backdropBlur` on a `rect` blurs what is behind it inside its rounded box, in space, groups and motion blur, and can be animated.
+- **Outlined type:** `stroke` and `strokeWidth` on `text` draw a sharp line around the letters, filled or hollow, in every font; `strokeWidth` can be animated.
+- **Shadows on every layer:** `shadow` (offset, blur, grow, colour) now works on text, path, group, particles, points and pixels as well as rect, image and video.
+- **Colour grading:** `post.grade` with `exposure`, `contrast`, `saturation`, `temperature`, `tint` and `gamma`, each animatable in `post.animate`.
+- **Conic gradients:** `{"type": "conic", "angle", "cx", "cy", "stops"}` for fills and backgrounds.
+- **Blend modes:** `overlay`, `soft-light`, `lighten` and `darken` join `normal`, `add`, `screen`, `multiply` and `difference`.
+- **Particle forms:** particles can gather into an SVG path (`form: {"path": "M..."}`) or a picture (`form: {"src": "image.png"}`), as well as text.
+- **Formula helpers:** `ceil`, `hypot`, `remap`, `saturate`, `step`, `smoothstep`, `asin`, `acos`, and a fast integer path for `pow`.
+- **`examples/showcase.json`:** conic gradients, text shadows, overlay and soft-light blends, animated grading, particles forming a path and the new formula helpers over an ambient score.
+- **Fixes:** cell anchoring under transforms and scales, point and pixel layer paths, and sound edge cases (mono files, cue timing and short scenes).
+
+### Output, speed and delivery
+
+- **Output profiles:** `arteria render --format mp4 | webm | mov | png` (default `mp4`); `.webm`, `.mov` and `.png` are also inferred from the output file name.
+- **Transparent alpha:** `--alpha` renders with a transparent background for WebM (`yuva420p`), Apple ProRes 4444 `.mov` (`yuva444p10le`) and PNG RGBA, and `arteria frame --alpha` writes a transparent PNG. Straight-RGBA conversion uses SIMD; `--alpha` is refused for MP4.
+- **Apple ProRes 4444 `.mov`:** `--format mov` writes 10-bit ProRes 4444 with PCM sound, with or without alpha.
+- **Faster VP9:** WebM encodes use faster `libvpx-vp9` settings (`-speed 2`, tile columns, row multithreading, `-auto-alt-ref 0` for alpha) and a deeper frame buffer pool.
+- **Speed:** formula, pixel and draw hot paths use eight-wide SIMD with fewer allocations per frame.
+- **NaN formula fix:** `shape()` no longer crashes on NaN formula coordinates; they are treated as zero.
+- **Blood 0.0.30:** updated toolchain pin, `engine/package.lock`, CI workflows and build docs to Blood `0.0.30`.
+- **Tests:** 208 passing tests, including 41 new studio tests for `code`, `chart` and `captions`.
+- **Bundled agent skills:** `skills/` carries nine original Arteria skills — `film-director`, `product-launch`, `showreel-trailer`, `data-stories`, `shot-book`, `motion-feel`, `art-direction`, `kinetic-type` and `sound-score` — alongside the root `arteria` guide. Both `.claude/skills/` and `.agents/skills/` expose all ten bundled skills through relative symlinks. Release packages include `skills/` and the new examples, CI smoke-checks the examples and all four styles, and `install.sh` mentions the bundled guide and skills.
+
 ## 0.2.0, pictures from formulas (23 December 2026)
 
 ### Engine
