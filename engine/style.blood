@@ -37,7 +37,7 @@ fn Ruler.new(b: Brief) -> Ruler fails { Broken } {
 struct Stand { text: str, size: f64, width: f64, wide: f64, w: f64, h: f64, lines: u64 }
 
 fn Ruler.set(r: Ruler, text: str, size: f64, weight: f64, width: f64, wide: f64, lead: f64) -> Laid {
-    let w = Words { spans: [Span { text: text.clone(), c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size, align: 0.0, lead, wide, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], flex: true, laid: Laid.none() }
+    let w = Words { spans: [Span { text: text.clone(), c: Rgba { r: 0, g: 0, b: 0, a: 255 }, font: 0 }], size, align: 0.0, lead, wide, tabular: false, decimals: 0, live: false, comma: "", cursor: false, most: 0.0, along: [], paint: [], line: Rgba { r: 0, g: 0, b: 0, a: 0 }, flex: true, laid: Laid.none() }
     lay(w, r.fonts, [text.clone()], Wear { weight, width, space: 0.0, t: 0.0 }, [])
 }
 

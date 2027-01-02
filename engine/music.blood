@@ -507,8 +507,10 @@ fn Wave.finish(move w: Wave, band: bool, volume: f64) -> Mixed {
         if std.f64.abs(off) < 0.08 { break }
         g *= louder(off)
     }
-    // Nothing is cut off at the end.
+    // Nothing clicks at the start or is cut off at the end.
     let n = done.l.len()
+    let rise = std.num.min(n, RATE / 333)
+    for i in 0..rise { let u = i.to_f64() / rise.to_f64(); let k = (u * u * (3.0 - 2.0 * u)).to_f32(); done.l[i] *= k; done.r[i] *= k }
     let soft = std.num.min(n, RATE / 3)
     for i in 0..soft { let u = i.to_f64() / soft.to_f64(); let k = (u * u * (3.0 - 2.0 * u)).to_f32(); done.l[n - 1 - i] *= k; done.r[n - 1 - i] *= k }
     if volume != 1.0 { done.level(volume); done.tame(TOP) }

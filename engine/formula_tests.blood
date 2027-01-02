@@ -205,3 +205,17 @@ test "what hears the music moves" {
     let points = try { Formula.read("x = u * w; y = r1 * h", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
     assert(points.still)
 }
+
+test "shape handles NaN coordinates without crashing" {
+    let f = try { Formula.read("o = shape((t - t) / (t - t), u)", ["t"], ["u"], ["o"], true)? } catch { _ => { assert false; Formula.none() } }
+    let field = Field { w: 4, h: 4, px: Vec.filled<f32>(16, 0.5f32), high: [] }
+    let r: Vec<f32> = []
+    f.start(mut r, [0.0], true)
+    run(f.once.view_of(), mut r.view_of_mut(), BLOCK, field)
+    let s: Vec<f32> = []
+    f.start(mut s, [0.0], false)
+    for k in f.kept { for i in 0..BLOCK { s[k.1.to_u64() + i] = r[k.0.to_u64() + i] } }
+    run(f.each.view_of(), mut s.view_of_mut(), BLOCK, field)
+    let (o, _) = f.output("o") ?? (0u64, true)
+    assert(about(s[o].to_f64(), 0.5, 0.01))
+}

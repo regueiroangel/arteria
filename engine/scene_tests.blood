@@ -218,3 +218,26 @@ test "a shape the music moves is a moving shape" {
         }
     }
 }
+
+test "backdropBlur and the stroke of a text are read, checked and carried into copies" {
+    provide { std.sys.Host } {
+        let s = try { read_scene(with_layer("{\"type\": \"rect\", \"w\": 4, \"h\": 4, \"backdropBlur\": 24}, {\"type\": \"rect\", \"w\": 4, \"h\": 4, \"animate\": {\"backdropBlur\": [[0, 0], [1, 30, \"linear\"]]}, \"repeat\": {\"count\": 2, \"delay\": 0.5}}, {\"type\": \"text\", \"text\": \"a\", \"stroke\": \"#ff0000\", \"animate\": {\"strokeWidth\": [[0, 2], [1, 6, \"linear\"]]}, \"repeat\": {\"count\": 2, \"delay\": 0.5}}, {\"type\": \"text\", \"text\": \"b\", \"stroke\": \"#00ff00\"}, {\"type\": \"text\", \"text\": \"c\", \"color\": \"#123456\", \"strokeWidth\": 3}, {\"type\": \"text\", \"text\": \"d\"}"), "", false)? } catch { _ => { assert false } }
+        let ls = s.parts[0].layers
+        assert ls[0].frost.at(0.0) == 24.0
+        assert ls[1].frost.at(0.5) == 15.0 && ls[2].frost.at(0.5) == 0.0 && ls[2].frost.at(1.0) == 15.0
+        assert ls[3].thick.at(0.5) == 4.0 && ls[4].thick.at(0.5) == 2.0 && ls[4].thick.at(1.0) == 4.0
+        if ls[3].kind is .Words { w } { assert w.line == Rgba { r: 255, g: 0, b: 0, a: 255 } } else { assert false }
+        // A stroke with no width has two pixels; a width with no stroke takes the colour of the text.
+        assert ls[5].thick.at(0.0) == 2.0 && ls[7].thick.at(0.0) == 0.0
+        if ls[6].kind is .Words { w } { assert w.line == Rgba { r: 18, g: 52, b: 86, a: 255 } } else { assert false }
+        let box = "\"type\": \"rect\", \"w\": 4, \"h\": 4"
+        assert wrong(with_layer("{$box, \"backdropBlur\": -1}"))[0] == "scenes[0].layers[0].backdropBlur: expected a number of at least 0, got -1"
+        assert wrong(with_layer("{$box, \"backdropBlur\": \"lots\"}"))[0].starts_with("scenes[0].layers[0].backdropBlur: expected a number")
+        assert wrong(with_layer("{$box, \"animate\": {\"backdropBlur\": [[0, 4], [1, -2]]}}"))[0] == "scenes[0].layers[0].animate.backdropBlur[1][1]: expected a number of at least 0, got -2"
+        assert wrong(with_layer("{$box, \"backdropblur\": 4}"))[0].contains("Did you mean \"backdropBlur\"?")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"backdropBlur\": 4}"))[0].starts_with("scenes[0].layers[0].backdropBlur: unknown field")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"stroke\": \"redd\"}"))[0].starts_with("scenes[0].layers[0].stroke: expected a colour")
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"strokeWidth\": -3}"))[0] == "scenes[0].layers[0].strokeWidth: expected a number of at least 0, got -3"
+        assert wrong(with_layer("{\"type\": \"text\", \"text\": \"a\", \"animate\": {\"strokeWidth\": [[0, -1]]}}"))[0].starts_with("scenes[0].layers[0].animate.strokeWidth[0][1]: expected a number of at least 0")
+    }
+}

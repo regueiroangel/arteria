@@ -6,6 +6,28 @@ fn hd() -> arteria.Canvas { let c = arteria.Canvas.new(1920, 1080); c.flood(arte
 fn all_hd() -> arteria.Clip { arteria.Clip { x0: 0, y0: 0, x1: 1920, y1: 1080 } }
 fn bench_box() -> arteria.Canvas { let c = arteria.Canvas.clear(1920, 1080); c.flood(arteria.Clip { x0: 460, y0: 340, x1: 1460, y1: 740 }, arteria.Rgba { r: 255, g: 27, b: 54, a: 255 }); c }
 
+/// A frame with something bright in every part of it.
+fn lit_hd() -> arteria.Canvas { let c = hd(); let k = arteria.Brush.new(1920); c.gradient(mut k, .None, arteria.Affine.id(), arteria.Affine.id(), 1920.0, 1080.0, all_hd(), two_inks(.Linear, 30.0), 1.0); c }
+
+/// From one colour to another and back, as the scene reader would have it.
+fn two_inks(fill: arteria.Fill, angle: f64) -> arteria.Paint {
+    let p = arteria.Paint.solid(arteria.Rgba { r: 0, g: 0, b: 0, a: 255 })
+    p.fill = fill
+    p.angle = angle
+    for i in 0..1024u64 { let k = if i < 512 { i } else { 1023 - i }; for c in [60u64 * 256 + k * 90, 220 * 256 - k * 80, 90 * 256 + k * 60, 65280] { p.lut.push(c.to_u16()) } }
+    p
+}
+
+fn gradient_hd(mut b: std.perf.Bencher, fill: arteria.Fill, angle: f64) -> u64 {
+    let c = hd()
+    let k = arteria.Brush.new(1920)
+    let p = two_inks(fill, angle)
+    let id = arteria.Affine.id()
+    let n: u64 = 0
+    while b.step() { c.gradient(mut k, .None, id, id, 1920.0, 1080.0, all_hd(), p, 1.0); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
 /// The whole of bloom: shrink, blur, add.
 pub fn bench_bloom_hd(mut b: std.perf.Bencher) -> u64 {
     let c = hd()
@@ -23,6 +45,18 @@ pub fn bench_blur_layer(mut b: std.perf.Bencher) -> u64 {
     let q = arteria.Clip { x0: 420, y0: 300, x1: 1500, y1: 780 }
     let n: u64 = 0
     while b.step() { s.take(o, q, 4, 0.0); s.blur(12.0, [false, false, false, false]); c.lay_soft(s, q, 1.0, .Normal, .None); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// Generalized drop shadow on a 1000 by 400 shape (take + blur + lay_shadow).
+pub fn bench_shadow_layer(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let o = bench_box()
+    let s = arteria.Soft.new()
+    let q = o.touched()
+    let col = arteria.Rgba { r: 0, g: 0, b: 0, a: 180 }
+    let n: u64 = 0
+    while b.step() { s.take(o, q, 4, 0.0); s.blur(12.0, [false, false, false, false]); c.lay_shadow(s, all_hd(), 1.0, col, 0.0, 14.0, 2.0, q.x0.to_f64(), q.y0.to_f64(), (q.x1 - q.x0).to_f64(), (q.y1 - q.y0).to_f64()); n = n.wrapping_add(c.px[0].to_u64()) }
     n
 }
 
@@ -126,5 +160,56 @@ pub fn bench_formula_100k(mut b: std.perf.Bencher) -> u64 {
     for i in 0..arteria.BLOCK { r[at + i] = i.to_f32() / 256.0f32 }
     let n: u64 = 0
     while b.step() { for _ in 0..102400 / arteria.BLOCK { arteria.run(f.each.view_of(), mut r.view_of_mut(), arteria.BLOCK, arteria.Field.none()) }; n = n.wrapping_add(1) }
+    n
+}
+
+/// Bloom where there is light everywhere: no part of the frame can be passed over.
+pub fn bench_bloom_lit_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = lit_hd()
+    let s = arteria.Soft.new()
+    let n: u64 = 0
+    while b.step() { s.take(c, all_hd(), 8, 20.0); s.blur(40.0, [true, true, true, true]); c.lay_soft(s, all_hd(), 0.05, .Screen, .None); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+pub fn bench_blend_overlay_layer(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let o = bench_box()
+    let n: u64 = 0
+    while b.step() { c.lay(o, o.touched(), 0.5, .Overlay); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// Every slider of the grade moved, gamma too.
+pub fn bench_grade_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = lit_hd()
+    let n: u64 = 0
+    while b.step() { c.grade(0.1, 1.05, 1.1, 0.1, 0.05, 1.1); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// A whole frame of a gradient that turns around its middle.
+pub fn bench_conic_hd(mut b: std.perf.Bencher) -> u64 { gradient_hd(mut b, .Conic, 30.0) }
+pub fn bench_radial_hd(mut b: std.perf.Bencher) -> u64 { gradient_hd(mut b, .Radial, 0.0) }
+pub fn bench_linear_hd(mut b: std.perf.Bencher) -> u64 { gradient_hd(mut b, .Linear, 30.0) }
+
+/// Motion blur over the whole frame: eight samples and their average.
+pub fn bench_pile_hd(mut b: std.perf.Bencher) -> u64 {
+    let o = hd()
+    let c = arteria.Canvas.clear(1920, 1080)
+    let p = arteria.Pile.new()
+    let n: u64 = 0
+    while b.step() { p.start(1920, 1080, all_hd()); for _ in 0..8u64 { p.add(o) }; p.settle(mut c); n = n.wrapping_add(c.px[0].to_u64()) }
+    n
+}
+
+/// Ten thousand dots of three pixels: a cloud of points.
+pub fn bench_dots_10k(mut b: std.perf.Bencher) -> u64 {
+    let c = hd()
+    let n: u64 = 0
+    while b.step() {
+        for i in 0..10000u64 { c.dot(all_hd(), (i % 200).to_f64() * 9.5 + 10.3, (i / 200).to_f64() * 21.1 + 10.6, 3.0, arteria.Rgba { r: 255, g: 27, b: 54, a: 255 }, 0.5, 0.3, 0.0) }
+        n = n.wrapping_add(c.px[0].to_u64())
+    }
     n
 }

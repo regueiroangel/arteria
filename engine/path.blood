@@ -155,19 +155,32 @@ pub fn Raster.new() -> Raster { Raster { acc: [], w: 0, h: 0, x: 0, y: 0, lo: []
 pub fn Raster.trace(mut r: Raster, o: Outline, m: Affine, clip: Clip) -> bool {
     let n = o.seg.len() / 4
     if n == 0 || clip.empty() { return false }
+    let seg = o.seg.view_of()
     let x0 = 1.0e18
     let y0 = 1.0e18
     let x1 = -1.0e18
     let y1 = -1.0e18
     let deep = m.deep()
     let seen = !deep
-    for i in 0..n {
-        let px = o.seg[i * 4]
-        let py = o.seg[i * 4 + 1]
-        if deep && m.g * px + m.h * py + m.i > NEAR { seen = true }
-        let x = m.x(px, py)
-        let y = m.y(px, py)
-        x0 = std.f64.min(x0, x); x1 = std.f64.max(x1, x); y0 = std.f64.min(y0, y); y1 = std.f64.max(y1, y)
+    let (ma, mb, mc, md, me, mf) = (m.a, m.b, m.c, m.d, m.e, m.f)
+    if !deep {
+        for i in 0..n {
+            let px = seg[i * 4]
+            let py = seg[i * 4 + 1]
+            let x = ma * px + mc * py + me
+            let y = mb * px + md * py + mf
+            if x < x0 { x0 = x }; if x > x1 { x1 = x }
+            if y < y0 { y0 = y }; if y > y1 { y1 = y }
+        }
+    } else {
+        for i in 0..n {
+            let px = seg[i * 4]
+            let py = seg[i * 4 + 1]
+            if m.g * px + m.h * py + m.i > NEAR { seen = true }
+            let x = m.x(px, py)
+            let y = m.y(px, py)
+            x0 = std.f64.min(x0, x); x1 = std.f64.max(x1, x); y0 = std.f64.min(y0, y); y1 = std.f64.max(y1, y)
+        }
     }
     let big = 1.0e9
     if !seen || !(x0 > -big && x1 < big && y0 > -big && y1 < big) { return false }
@@ -179,19 +192,81 @@ pub fn Raster.trace(mut r: Raster, o: Outline, m: Affine, clip: Clip) -> bool {
     r.h = (b.y1 - b.y0).to_u64()
     let need = (r.w + 2) * r.h
     if r.acc.len() < need { r.acc = Vec.filled<f32>(need, 0.0) }
-    r.lo.clear()
-    r.hi.clear()
-    for _ in 0..r.h { r.lo.push(std.u32.MAX); r.hi.push(0) }
+    if r.lo.len() < r.h {
+        r.lo = Vec.filled<u32>(r.h, std.u32.MAX)
+        r.hi = Vec.filled<u32>(r.h, 0)
+    } else {
+        std.slice.fill(mut r.lo.items.slice_mut(0, r.h), std.u32.MAX)
+        std.slice.fill(mut r.hi.items.slice_mut(0, r.h), 0u32)
+    }
     let ox = b.x0.to_f64()
     let oy = b.y0.to_f64()
-    for i in 0..n {
-        let ax = o.seg[i * 4]
-        let ay = o.seg[i * 4 + 1]
-        let bx = o.seg[i * 4 + 2]
-        let by = o.seg[i * 4 + 3]
-        r.edge(m.x(ax, ay) - ox, m.y(ax, ay) - oy, m.x(bx, by) - ox, m.y(bx, by) - oy)
+    if !deep {
+        let ex = me - ox
+        let ey = mf - oy
+        for i in 0..n {
+            let base = i * 4
+            let ax = seg[base]; let ay = seg[base + 1]
+            let bx = seg[base + 2]; let by = seg[base + 3]
+            r.edge(ma * ax + mc * ay + ex, mb * ax + md * ay + ey, ma * bx + mc * by + ex, mb * bx + md * by + ey)
+        }
+    } else {
+        for i in 0..n {
+            let base = i * 4
+            let ax = seg[base]; let ay = seg[base + 1]
+            let bx = seg[base + 2]; let by = seg[base + 3]
+            r.edge(m.x(ax, ay) - ox, m.y(ax, ay) - oy, m.x(bx, by) - ox, m.y(bx, by) - oy)
+        }
     }
     true
+}
+
+@inline(always)
+fn edge_row(mut acc: [f32], mut lo_s: [u32], mut hi_s: [u32], y: u64, p: u64, w: u64, wf: f64, x: f64, xn: f64, d: f64) {
+    let (l, h) = if x < xn { (x, xn) } else { (xn, x) }
+    let at = y * p
+    if l >= wf {
+        acc[at + w] += d.to_f32()
+        if w.to_u32() < lo_s[y] { lo_s[y] = w.to_u32() }
+        let end = (w + 1).to_u32()
+        if end > hi_s[y] { hi_s[y] = end }
+        return
+    }
+    if h <= 0.0 {
+        acc[at] += d.to_f32()
+        if 0u32 < lo_s[y] { lo_s[y] = 0u32 }
+        if 1u32 > hi_s[y] { hi_s[y] = 1u32 }
+        return
+    }
+    if l < 0.0 { l = 0.0 }
+    if h > wf { h = wf }
+    let li = l.to_u64()
+    let end: u64 = li + 1
+    if h <= li.to_f64() + 1.0 {
+        let mid = (l + h) * 0.5 - li.to_f64()
+        acc[at + li] += (d * (1.0 - mid)).to_f32()
+        acc[at + li + 1] += (d * mid).to_f32()
+    } else {
+        let s = 1.0 / (h - l)
+        let lf = l - li.to_f64()
+        let a0 = 0.5 * s * (1.0 - lf) * (1.0 - lf)
+        let hi = std.f64.ceil(h).to_u64()
+        let hf2 = h - hi.to_f64() + 1.0
+        let am = 0.5 * s * hf2 * hf2
+        acc[at + li] += (d * a0).to_f32()
+        if hi == li + 2 { acc[at + li + 1] += (d * (1.0 - a0 - am)).to_f32() } else {
+            let a1 = s * (1.5 - lf)
+            acc[at + li + 1] += (d * (a1 - a0)).to_f32()
+            let ds = (d * s).to_f32()
+            for q in li + 2..hi - 1 { acc[at + q] += ds }
+            let a2 = a1 + (hi - li - 3).to_f64() * s
+            acc[at + hi - 1] += (d * (1.0 - a2 - am)).to_f32()
+        }
+        acc[at + hi] += (d * am).to_f32()
+        end = hi
+    }
+    if li.to_u32() < lo_s[y] { lo_s[y] = li.to_u32() }
+    if end.to_u32() > hi_s[y] { hi_s[y] = end.to_u32() }
 }
 
 priv fn Raster.edge(mut r: Raster, ax: f64, ay: f64, bx: f64, by: f64) {
@@ -200,50 +275,66 @@ priv fn Raster.edge(mut r: Raster, ax: f64, ay: f64, bx: f64, by: f64) {
     let (x0, y0, x1, y1) = if ay < by { (ax, ay, bx, by) } else { (bx, by, ax, ay) }
     let hf = r.h.to_f64()
     if y1 <= 0.0 || y0 >= hf { return }
-    let dxdy = (x1 - x0) / (y1 - y0)
-    let x = if y0 < 0.0 { x0 - y0 * dxdy } else { x0 }
-    let wf = r.w.to_f64()
+    let w = r.w
+    let wf = w.to_f64()
     let from = if y0 < 0.0 { 0u64 } else { y0.to_u64() }
     let to = std.num.min(r.h, std.f64.ceil(y1).to_u64())
-    let p = r.w + 2
-    for y in from..to {
-        let top = std.f64.max(y.to_f64(), y0)
-        let bot = std.f64.min(y.to_f64() + 1.0, y1)
-        let dy = bot - top
-        let xn = x + dxdy * dy
-        let d = dir * dy
-        let (l, h) = if x < xn { (x, xn) } else { (xn, x) }
-        l = std.f64.max(0.0, std.f64.min(wf, l))
-        h = std.f64.max(0.0, std.f64.min(wf, h))
-        let li = l.to_u64()
-        let at = y * p
-        let end: u64 = li + 1
-        if h <= li.to_f64() + 1.0 {
-            let mid = (l + h) / 2.0 - li.to_f64()
-            r.acc[at + li] += (d * (1.0 - mid)).to_f32()
-            r.acc[at + li + 1] += (d * mid).to_f32()
-        } else {
-            let s = 1.0 / (h - l)
-            let lf = l - li.to_f64()
-            let a0 = 0.5 * s * (1.0 - lf) * (1.0 - lf)
-            let hi = std.f64.ceil(h).to_u64()
-            let hf2 = h - hi.to_f64() + 1.0
-            let am = 0.5 * s * hf2 * hf2
-            r.acc[at + li] += (d * a0).to_f32()
-            if hi == li + 2 { r.acc[at + li + 1] += (d * (1.0 - a0 - am)).to_f32() } else {
-                let a1 = s * (1.5 - lf)
-                r.acc[at + li + 1] += (d * (a1 - a0)).to_f32()
-                for q in li + 2..hi - 1 { r.acc[at + q] += (d * s).to_f32() }
-                let a2 = a1 + (hi - li - 3).to_f64() * s
-                r.acc[at + hi - 1] += (d * (1.0 - a2 - am)).to_f32()
-            }
-            r.acc[at + hi] += (d * am).to_f32()
-            end = hi
+    if from >= to { return }
+    let p = w + 2
+    let acc = r.acc.view_of_mut()
+    let lo_s = r.lo.view_of_mut()
+    let hi_s = r.hi.view_of_mut()
+    // Fast path for edges strictly left or right of the clip box.
+    if x0 <= 0.0 && x1 <= 0.0 {
+        for y in from..to {
+            let top = if y == from && y0 > y.to_f64() { y0 } else { y.to_f64() }
+            let bot = if y + 1 == to && y1 < y.to_f64() + 1.0 { y1 } else { y.to_f64() + 1.0 }
+            acc[y * p] += (dir * (bot - top)).to_f32()
+            if 0u32 < lo_s[y] { lo_s[y] = 0u32 }
+            if 1u32 > hi_s[y] { hi_s[y] = 1u32 }
         }
-        if li.to_u32() < r.lo[y] { r.lo[y] = li.to_u32() }
-        if end.to_u32() > r.hi[y] { r.hi[y] = end.to_u32() }
+        return
+    }
+    if x0 >= wf && x1 >= wf {
+        let wu = w.to_u32()
+        let end = (w + 1).to_u32()
+        for y in from..to {
+            let top = if y == from && y0 > y.to_f64() { y0 } else { y.to_f64() }
+            let bot = if y + 1 == to && y1 < y.to_f64() + 1.0 { y1 } else { y.to_f64() + 1.0 }
+            acc[y * p + w] += (dir * (bot - top)).to_f32()
+            if wu < lo_s[y] { lo_s[y] = wu }
+            if end > hi_s[y] { hi_s[y] = end }
+        }
+        return
+    }
+    let dxdy = (x1 - x0) / (y1 - y0)
+    let x = if y0 < 0.0 { x0 - y0 * dxdy } else { x0 }
+    // Single-row edge fast path (~80% of short plot and glyph segments).
+    if from + 1 == to {
+        let top = if y0 > from.to_f64() { y0 } else { from.to_f64() }
+        let bot = if y1 < from.to_f64() + 1.0 { y1 } else { from.to_f64() + 1.0 }
+        let dy = bot - top
+        edge_row(mut acc, mut lo_s, mut hi_s, from, p, w, wf, x, x + dxdy * dy, dir * dy)
+        return
+    }
+    // First (possibly partial) row.
+    let y_first = from.to_f64()
+    let dy0 = (y_first + 1.0) - (if y0 > y_first { y0 } else { y_first })
+    let xn0 = x + dxdy * dy0
+    edge_row(mut acc, mut lo_s, mut hi_s, from, p, w, wf, x, xn0, dir * dy0)
+    x = xn0
+    // Full interior rows: dy == 1.0, d == dir, no min/max needed.
+    for y in from + 1..to - 1 {
+        let xn = x + dxdy
+        edge_row(mut acc, mut lo_s, mut hi_s, y, p, w, wf, x, xn, dir)
         x = xn
     }
+    // Last (possibly partial) row.
+    let last = to - 1
+    let y_last = last.to_f64()
+    let bot = if y1 < y_last + 1.0 { y1 } else { y_last + 1.0 }
+    let dyl = bot - y_last
+    edge_row(mut acc, mut lo_s, mut hi_s, last, p, w, wf, x, x + dxdy * dyl, dir * dyl)
 }
 
 /// Reads row `y` out as 0..255 coverage and leaves it clean for the next shape. Past `hi` it is all zero.

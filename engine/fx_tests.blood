@@ -350,3 +350,315 @@ test "grade keeps premultiplied alpha" {
     d.grade(0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
     assert d.px[0] > 50 && d.px[0] < 60 && d.px[3] == 255
 }
+
+test "layers blend the same eight pixels at a time and one at a time" {
+    let under = noisy(61, 5, 11, false)
+    let over = noisy(61, 5, 12, false)
+    for b in [Blend.Normal, Blend.Add, Blend.Screen, Blend.Multiply, Blend.Difference, Blend.Overlay, Blend.SoftLight, Blend.Lighten, Blend.Darken] { for alpha in [1.0f64, 0.37] {
+        let (x, y) = (under.clone(), under.clone())
+        x.lay(over, part(0, 61, 5), alpha, b)
+        for i in 0..61u64 { y.lay(over, part(i, i + 1, 5), alpha, b) }
+        // Soft light is worked out in fewer digits when it goes wide.
+        assert apart(x, y) <= (if b == .SoftLight { 1u64 } else { 0 })
+    } }
+    for outside in [false, true] {
+        let x = under.clone()
+        x.keep(over, outside)
+        for i in 0..61 * 5u64 {
+            let k = over.px[i * 4 + 3].to_u64()
+            if outside { k = 255 - k }
+            for c in 0..4u64 { assert x.px[i * 4 + c].to_u64() == (under.px[i * 4 + c].to_u64() * (k + (k >> 7)) + 128) >> 8 }
+        }
+    }
+}
+
+test "a small copy holds the mean of its squares" {
+    let c = noisy(75, 45, 13, false)
+    let s = Soft.new()
+    for f in [1u64, 2, 3, 4, 8, 16] { for floor in [0.0f64, 100.0] {
+        let q = Clip { x0: 5, y0: 3, x1: 75, y1: 45 }
+        s.take(c, q, f, floor)
+        for y in 0..s.h { for x in 0..s.w {
+            let v: [f64; 4] = [0.0; 4]
+            // What is past the edge of the frame counts as nothing.
+            for j in 0..f { for i in 0..f { let (u, w) = (s.x + x * f + i, s.y + y * f + j); if u < 75 && w < 45 { for k in 0..4u64 { v[k] += c.px[(w * 75 + u) * 4 + k].to_f64() / (f * f).to_f64() } } } }
+            let most = std.f64.max(v[0], std.f64.max(v[1], v[2]))
+            let g = if floor == 0.0 { 1.0 } else if most <= floor { 0.0 } else { (most - floor) * 255.0 / (255.0 - floor) / most }
+            for k in 0..4u64 { assert std.f64.abs(s.px[(y * s.w + x) * 4 + k].to_f64() - v[k] * g) < 0.001 }
+        } }
+    } }
+}
+
+test "a blur is three moving averages each way" {
+    for size in [(37u64, 9u64), (5, 30), (64, 7)] { for sigma in [1.3f64, 6.0] { for hold in [false, true] {
+        let (w, h) = size
+        let c = noisy(w, h, 14, false)
+        let s = Soft.new()
+        s.take(c, part(0, w, h), 1, 0.0)
+        let old: Vec<f64> = []
+        for i in 0..w * h * 4 { old.push(s.px[i].to_f64()) }
+        s.blur(sigma, [hold, hold, hold, hold])
+        let r = (std.f64.sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0
+        let ri = std.f64.floor(r).to_i64()
+        for turn in 0..6u64 {
+            let (n, step) = if turn < 3 { (w, 1u64) } else { (h, w) }
+            let next: Vec<f64> = Vec.filled<f64>(w * h * 4, 0.0)
+            for y in 0..h { for x in 0..w { for k in 0..4u64 {
+                let at = if turn < 3 { x } else { y }
+                let base = (y * w + x - at * step) * 4 + k
+                let sum = 0.0
+                for d in 0 - ri - 1..ri + 2 {
+                    let e = at.to_i64() + d
+                    let much = if d < 0 - ri || d > ri { r - ri.to_f64() } else { 1.0 }
+                    if hold || (e >= 0 && e < n.to_i64()) { sum += much * old[base + std.num.max(0i64, std.num.min(n.to_i64() - 1, e)).to_u64() * step * 4] }
+                }
+                next[(y * w + x) * 4 + k] = sum / (2.0 * r + 1.0)
+            } } }
+            old = move next
+        }
+        for i in 0..w * h * 4 { assert std.f64.abs(s.px[i].to_f64() - old[i]) < 0.01 }
+    } } }
+}
+
+/// `px_lay_f` for one channel of one pixel, as the formulas have it.
+fn lay_f(d: f32, da: f32, s: f32, sa: f32, b: Blend, n: f32) -> u8 {
+    let q: f32 = 1.0 / 255.0
+    let left = 1.0f32 - std.f32.min(1.0, sa * q)
+    let v = match b {
+        .Normal => s + d * left
+        .Add => s + d
+        .Screen => s + d - std.f32.min(255.0, s) * d * q
+        .Multiply => s * d * q + s * (1.0f32 - da * q) + d * left
+        .Difference => s + d - 2.0f32 * std.f32.min(s * da * q, d * sa * q)
+        .Overlay => {
+            let cb = if da > 0.0f32 { std.f32.min(1.0f32, d / da) } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { std.f32.min(1.0f32, s / sa) } else { 0.0f32 }
+            let bv = if cb <= 0.5f32 { 2.0f32 * cb * cs } else { 1.0f32 - 2.0f32 * (1.0f32 - cb) * (1.0f32 - cs) }
+            s * (1.0f32 - da * q) + d * left + sa * da * q * bv
+        }
+        .SoftLight => {
+            let cb = if da > 0.0f32 { std.f32.min(1.0f32, d / da) } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { std.f32.min(1.0f32, s / sa) } else { 0.0f32 }
+            let bv = if cs <= 0.5f32 { cb - (1.0f32 - 2.0f32 * cs) * cb * (1.0f32 - cb) } else { let dk = if cb <= 0.25f32 { ((16.0f32 * cb - 12.0f32) * cb + 4.0f32) * cb } else { std.f32.sqrt(cb) }; cb + (2.0f32 * cs - 1.0f32) * (dk - cb) }
+            s * (1.0f32 - da * q) + d * left + sa * da * q * bv
+        }
+        .Lighten => {
+            let cb = if da > 0.0f32 { d / da } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { s / sa } else { 0.0f32 }
+            s * (1.0f32 - da * q) + d * left + (if cb >= cs { sa * d * q } else { da * s * q })
+        }
+        .Darken => {
+            let cb = if da > 0.0f32 { d / da } else { 0.0f32 }
+            let cs = if sa > 0.0f32 { s / sa } else { 0.0f32 }
+            s * (1.0f32 - da * q) + d * left + (if cb <= cs { sa * d * q } else { da * s * q })
+        }
+    }
+    let m = v + n
+    (if m <= 0.0f32 { 0.0f32 } else if m >= 255.0f32 { 255.0f32 } else { m }).to_u8()
+}
+
+test "light from a small copy lands between its pixels" {
+    let c = noisy(150, 21, 15, false)
+    let s = Soft.new()
+    // Nothing on the left, so that some of it is passed over.
+    c.wipe()
+    c.flood(Clip { x0: 120, y0: 4, x1: 146, y1: 15 }, Rgba { r: 255, g: 120, b: 30, a: 255 })
+    for f in [1u64, 2, 4] { for b in [Blend.Normal, Blend.Add, Blend.Screen, Blend.Multiply, Blend.Difference, Blend.Overlay, Blend.SoftLight, Blend.Lighten, Blend.Darken] { for dyed in [false, true] {
+        s.take(c, part(0, 150, 21), f, 0.0)
+        s.blur(3.0, [false, false, false, false])
+        let under = noisy(150, 21, 16, false)
+        let x = under.clone()
+        let ink = Rgba { r: 10, g: 250, b: 128, a: 255 }
+        let q = Clip { x0: 3, y0: 1, x1: 149, y1: 21 }
+        x.lay_soft(s, q, 0.8, b, if dyed { .Some(ink) } else { .None })
+        for py in 1..21u64 { for px in 3..149u64 {
+            let u = std.f32.max(0.0, (px.to_f32() + 0.5f32) / f.to_f32() - 0.5f32)
+            let v = std.f32.max(0.0, (py.to_f32() + 0.5f32) / f.to_f32() - 0.5f32)
+            let (i0, j0) = (std.num.min(s.w - 1, u.to_u64()), std.num.min(s.h - 1, v.to_u64()))
+            let (i1, j1) = (std.num.min(s.w - 1, i0 + 1), std.num.min(s.h - 1, j0 + 1))
+            let (fx, fy) = (u - i0.to_f32(), v - j0.to_f32())
+            let l: [f32; 4] = [0.0; 4]
+            for k in 0..4u64 {
+                let g = { let (a, e) = (s.px[(j0 * s.w + i0) * 4 + k], s.px[(j1 * s.w + i0) * 4 + k]); a + (e - a) * fy }
+                let h = { let (a, e) = (s.px[(j0 * s.w + i1) * 4 + k], s.px[(j1 * s.w + i1) * 4 + k]); a + (e - a) * fy }
+                l[k] = (g + (h - g) * fx) * 0.8f32
+            }
+            if dyed { l = [l[3] * ink.r.to_f32() / 255.0f32, l[3] * ink.g.to_f32() / 255.0f32, l[3] * ink.b.to_f32() / 255.0f32, l[3]] }
+            let i = (py * 150 + px) * 4
+            let da = under.px[i + 3].to_f32()
+            let n = BAYER[(py & 7) * 8 + ((px - 3) & 7)].to_f32() / 256.0f32
+            let most: i64 = 0
+            for k in 0..3u64 { let want = if l[3] < 0.02f32 { under.px[i + k].to_i64() } else { lay_f(under.px[i + k].to_f32(), da, l[k], l[3], b, n).to_i64() }; most = std.num.max(most, std.num.max(x.px[i + k].to_i64() - want, want - x.px[i + k].to_i64())) }
+            assert most <= 1
+            let whole = l[3] + da * (1.0f32 - std.f32.min(1.0, l[3] / 255.0f32))
+            if b != .Normal && b != .Add && b != .Screen && l[3] >= 0.021f32 { assert x.px[i + 3] == std.f32.min(255.0, whole + n).to_u8() }
+        } }
+    } } }
+}
+
+test "a clip wider than the copy gets its last column" {
+    let c = noisy(60, 8, 18, true)
+    let s = Soft.new()
+    s.take(c, part(0, 24, 8), 4, 0.0)
+    let (x, y) = (Canvas.clear(60, 8), Canvas.clear(60, 8))
+    x.lay_soft(s, part(0, 60, 8), 1.0, .Add, .None)
+    y.lay_soft(s, part(0, 24, 8), 1.0, .Add, .None)
+    for i in 0..24u64 { assert at(x, i, 1) == at(y, i, 1) }
+    for i in 24..60u64 { let d = at(x, i, 1).0.to_i64() - at(y, 23, 1).0.to_i64(); assert d >= -1 && d <= 1 }
+}
+
+test "a blur asks for no memory once it has worked" {
+    let c = noisy(160, 90, 17, true)
+    let s = Soft.new()
+    let q = part(0, 160, 90)
+    for turn in 0..2u64 {
+        let before = std.perf.heap_allocs()
+        for f in [1u64, 4, 8] { s.take(c, q, f, 20.0); s.blur(f.to_f64() * 2.0, [true, true, false, false]); c.lay_soft(s, q, 0.5, .Screen, .None); c.lay_soft(s, q, 0.5, .Overlay, .None) }
+        if turn == 1 { assert std.perf.heap_allocs() == before }
+    }
+}
+
+test "a pile settles on the average" {
+    for n in [1u64, 3, 8, 16] {
+        let p = Pile.new()
+        p.start(45, 3, part(0, 45, 3))
+        let sum: Vec<u64> = Vec.filled<u64>(45 * 3 * 4, 0)
+        for j in 0..n { let c = noisy(45, 3, 20 + j, false); p.add(c); for i in 0..sum.len() { sum[i] += c.px[i].to_u64() } }
+        let out = Canvas.clear(45, 3)
+        p.settle(mut out)
+        for i in 0..sum.len() { assert out.px[i].to_u64() == std.num.min(255u64, (sum[i] * (65536 / n + 1) + 32768) >> 16) }
+    }
+}
+
+test "what is done to the finished frame is the same for every pixel of a row" {
+    let c = noisy(77, 9, 30, false)
+    for g in [1.0f64, 1.7] {
+        let x = c.clone()
+        x.grade(0.4, 1.2, 1.3, 0.2, -0.3, g)
+        for i in 0..77 * 9u64 {
+            let y = Canvas.clear(1, 1)
+            for k in 0..4u64 { y.px[k] = c.px[i * 4 + k] }
+            y.grade(0.4, 1.2, 1.3, 0.2, -0.3, g)
+            for k in 0..4u64 { assert x.px[i * 4 + k] == y.px[k] }
+        }
+    }
+    let map = vignette_map(77, 9, 0.9)
+    let x = c.clone()
+    x.vignette(map.view_of())
+    for i in 0..77 * 9u64 { let k = map[i].to_u64(); for e in 0..3u64 { assert x.px[i * 4 + e].to_u64() == (c.px[i * 4 + e].to_u64() * (k + (k >> 7)) + 128) >> 8 }; assert k == 255 || x.px[i * 4 + 3] == 255 }
+    let row: Vec<u8> = []
+    for far in [0.4f64, 3.0, 50.0] {
+        let x = c.clone()
+        x.split(far, mut row)
+        let k = (far / 38.5 * 65536.0).to_i64()
+        for y in 0..9i64 { let (q, end) = (0i64, 0i64); for u in 0..77i64 {
+            // Every pixel of a run moves as far as its first one.
+            if u >= end { q = (k * (u - 38)) >> 16; end = std.num.max(u + 1, (((q + 1) << 16) + k - 1) / k + 38) }
+            let i = ((y * 77 + u) * 4).to_u64()
+            assert x.px[i] == c.px[((y * 77 + std.num.max(0i64, std.num.min(76i64, u + q))) * 4).to_u64()]
+            assert x.px[i + 1] == c.px[i + 1] && x.px[i + 3] == c.px[i + 3]
+            assert x.px[i + 2] == c.px[((y * 77 + std.num.max(0i64, std.num.min(76i64, u - q))) * 4 + 2).to_u64()]
+        } }
+    }
+}
+
+test "a dot covers what its distance says and nothing outside its clip" {
+    for r in [0.3f64, 2.2, 9.7] { for soft in [0.0f64, 0.6] {
+        let c = noisy(41, 23, 40, true)
+        let x = c.clone()
+        // Cut on the right, and right down to the last pixel of the picture.
+        let clip = Clip { x0: 2, y0: 1, x1: 39, y1: 23 }
+        for p in [(8.3f64, 7.8f64), (36.0, 9.5), (39.5, 21.9)] {
+            x.dot(clip, p.0, p.1, r, Rgba { r: 250, g: 20, b: 120, a: 255 }, 0.7, soft, 0.0)
+            let rr = std.f64.max(0.5, r)
+            for py in 0..23u64 { for px in 0..41u64 {
+                let m = std.f64.max(0.0, std.f64.min(1.0, (rr + 0.5 - std.f64.hypot(px.to_f64() + 0.5 - p.0, py.to_f64() + 0.5 - p.1)) / std.f64.max(1.0, rr * soft)))
+                let k = if px < 2 || px >= 39 || py < 1 { 0.0 } else { m * 0.7 * std.f64.min(1.0, r / rr * r / rr) }
+                let i = (py * 41 + px) * 4
+                for e in [(0u64, 250.0f64), (1, 20.0), (2, 120.0), (3, 255.0)] {
+                    let was = c.px[i + e.0].to_f64()
+                    let off = std.f64.abs(x.px[i + e.0].to_f64() - (was + (e.1 - was) * k))
+                    assert off <= (if k == 0.0 { 0.0 } else { 1.6 })
+                }
+            } }
+            c = x.clone()
+        }
+    } }
+}
+
+/// Lines one pixel wide, one on and one off: nothing is sharper, and a blur leaves an even grey.
+const COMB: str = "{\"type\": \"rect\", \"x\": 1, \"w\": 1, \"h\": 64, \"repeat\": {\"count\": 32, \"x\": 2}, \"anchor\": \"top-left\", \"y\": 0}"
+fn through_glass(more: str, n: u64) -> Canvas needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } { one("$COMB, {\"type\": \"rect\", \"x\": 32, \"y\": 32, \"w\": 40, \"h\": 32, \"fill\": \"#00000000\", $more}", n) }
+
+test "glass blurs what is behind it inside its rounded box and nowhere else" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bare = one(COMB, 0)
+        assert at(bare, 31, 32).0 == 255 && at(bare, 32, 32).0 == 0
+        let c = through_glass("\"radius\": 12, \"backdropBlur\": 6", 0)
+        for y in 0..64u64 { for x in 0..64u64 {
+            // How far a pixel is from the edge of the box, its corners counted in.
+            let ox = std.f64.max(0.0, std.f64.abs(x.to_f64() + 0.5 - 32.0) - 8.0)
+            let oy = std.f64.max(0.0, std.f64.abs(y.to_f64() + 0.5 - 32.0) - 4.0)
+            let far = std.f64.hypot(ox, oy) - 12.0
+            let v = at(c, x, y).0
+            if far > 1.0 { assert at(c, x, y) == at(bare, x, y) } else if far < -1.0 { assert v > 118 && v < 138 }
+        } }
+        // Square corners are glass right into the corner; less than a twentieth of a pixel of blur is none.
+        let square = through_glass("\"backdropBlur\": 6", 0)
+        assert at(square, 12, 16).0 > 110 && at(square, 13, 16).0 < 145 && at(square, 11, 16) == at(bare, 11, 16)
+        assert through_glass("\"backdropBlur\": 0.04", 0).px == bare.px
+    }
+}
+
+test "glass lets its fill, its opacity and its shadow do as they say" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Half there, half of the sharp picture stays.
+        let half = through_glass("\"backdropBlur\": 6, \"opacity\": 0.5", 0)
+        assert at(half, 31, 32).0 > 184 && at(half, 31, 32).0 < 198 && at(half, 32, 32).0 > 57 && at(half, 32, 32).0 < 71
+        // The fill goes over the glass, and the glass hides its own shadow.
+        let red = one("$COMB, {\"type\": \"rect\", \"w\": 40, \"h\": 32, \"fill\": \"#ff000080\", \"backdropBlur\": 6, \"shadow\": {\"blur\": 4, \"y\": 0, \"color\": \"#000000\"}}", 0)
+        let (r, g, b) = at(red, 32, 32)
+        assert r > 184 && r < 200 && g > 55 && g < 72 && b == g
+        assert at(red, 32, 32).1 + 6 > at(red, 31, 32).1 && at(red, 11, 32).0 < 200
+        // Only the fill blends: white multiplies to nothing.
+        let plain = through_glass("\"backdropBlur\": 6", 0)
+        let multiplied = one("$COMB, {\"type\": \"rect\", \"w\": 40, \"h\": 32, \"backdropBlur\": 6, \"fill\": \"#ffffff\", \"blend\": \"multiply\"}", 0)
+        for x in 16..48u64 { let (p, q) = (at(plain, x, 30).0.to_i64(), at(multiplied, x, 30).0.to_i64()); assert p - q <= 1 && q - p <= 1 }
+    }
+}
+
+test "glass turns with its box and sees through groups and motion blur" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bare = one(COMB, 0)
+        let turned = through_glass("\"backdropBlur\": 6, \"rotate\": 90", 0)
+        assert at(turned, 31, 15).0 > 110 && at(turned, 31, 15).0 < 145
+        for y in 0..64u64 { assert at(turned, 13, y) == at(bare, 13, y) }
+        // What is drawn apart still has the picture behind it, though its own canvas is empty.
+        let pane = "{\"type\": \"rect\", \"x\": 32, \"y\": 32, \"w\": 40, \"h\": 32, \"fill\": \"#00000000\", \"backdropBlur\": 6}"
+        let grouped = one("$COMB, {\"type\": \"group\", \"opacity\": 0.5, \"layers\": [$pane, {\"type\": \"rect\", \"x\": 32, \"y\": 32, \"w\": 2, \"h\": 2, \"fill\": \"#ff0000\"}]}", 0)
+        assert at(grouped, 21, 32).0 > 184 && at(grouped, 21, 32).0 < 198 && at(grouped, 22, 32).0 > 57 && at(grouped, 22, 32).0 < 71
+        assert at(grouped, 5, 32) == at(bare, 5, 32)
+        let fast = one("$COMB, {\"type\": \"rect\", \"y\": 32, \"w\": 30, \"h\": 32, \"fill\": \"#00000000\", \"backdropBlur\": 6, \"motionBlur\": 1, \"animate\": {\"x\": [[0, 20], [1, 60, \"linear\"]]}}", 2)
+        assert at(fast, 31, 32).0 > 110 && at(fast, 32, 32).0 < 145
+        assert at(fast, 61, 32) == at(bare, 61, 32) && at(fast, 31, 10) == at(bare, 31, 10)
+    }
+}
+
+test "glass frosts over while it is animated" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let how = "\"animate\": {\"backdropBlur\": [[0, 0], [1, 1, \"linear\"]]}"
+        let bare = one(COMB, 0)
+        assert through_glass(how, 0).px == bare.px
+        let steps: Vec<i64> = []
+        for n in [3u64, 5, 10] {
+            let c = through_glass(how, n)
+            let (p, q) = (at(c, 31, 32).0.to_i64(), at(c, 32, 32).0.to_i64())
+            steps.push(if p > q { p - q } else { q - p })
+            assert at(c, 3, 32) == at(bare, 3, 32)
+        }
+        // Clear glass does not show its own shadow either, or it would jump when it starts to frost.
+        let clear = through_glass("\"shadow\": {\"blur\": 4, \"y\": 0, \"color\": \"#000000\"}, $how", 0)
+        assert at(clear, 31, 32) == at(bare, 31, 32) && at(clear, 11, 32).0 < 200
+        assert steps[0] > 12 && steps[0] < 220 && steps[1] < steps[0] && steps[2] < 12
+    }
+}
