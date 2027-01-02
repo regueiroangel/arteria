@@ -798,6 +798,7 @@ fn Maker.lines(mut m: Maker, inside: bool) fails { BadFormula } {
             let names = m.changed()
             let first = m.raw.len()
             for w in names { if m.look(w) is .Some(v) { let c = m.value(3, m.moving[v.to_u64()]); m.raw.push(Raw { op: .Same, a: v, b: v, c: v, out: c, n: 0.0, when: 3 }); q.names.push(w.clone()); q.vals.push(c) } }
+            let init_end = m.raw.len()
             for i in 0..q.names.len() { m.set(q.names[i], q.vals[i]) }
             m.loops.push(move q)
             let had = m.vars.len()
@@ -814,11 +815,38 @@ fn Maker.lines(mut m: Maker, inside: bool) fails { BadFormula } {
             m.vars.truncate(had)
             let done = try { m.loops.pop()? } catch { _ => Round { names: [], vals: [] } }
             for i in 0..done.names.len() { m.set(done.names[i], done.vals[i]) }
+            // Drop pre-loop copies of outer names that the loop overwrites without ever reading (e.g. a local `hit` shadowing the music `hit`).
+            let broke = false
+            let nest: u64 = 0
+            for i in init_end..m.raw.len() {
+                let op = m.raw[i].op
+                if op == .For { nest += 1 }
+                else if op == .End { if nest > 0 { nest -= 1 } }
+                else if op == .Break && nest == 1 { broke = true; break }
+            }
+            if !broke {
+                for i in first..init_end {
+                    let c = m.raw[i].out
+                    let read = false
+                    let wrote = false
+                    for j in init_end..m.raw.len() {
+                        let r = m.raw[j]
+                        if r.op == .Num { continue }
+                        if r.a == c || r.b == c || r.c == c { read = true; break }
+                        if r.out == c && r.op != .Break { wrote = true }
+                    }
+                    if !read && wrote {
+                        let dead = m.value(0, false)
+                        m.raw[i] = Raw { op: .Num, a: 0, b: 0, c: 0, out: dead, n: 0.0, when: 0 }
+                    }
+                }
+            }
             // All of a loop runs together: it depends on whatever any of it depends on.
             let when: u8 = 0
             let moving = false
             for i in first..m.raw.len() {
                 let r = m.raw[i]
+                if r.op == .Num { continue }
                 for v in [r.a, r.b, r.c] {
                     let mine = false
                     for j in first..m.raw.len() { if m.raw[j].out == v && m.raw[j].op != .Num && m.raw[j].op != .Break { mine = true; break } }

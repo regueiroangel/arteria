@@ -204,6 +204,17 @@ test "what hears the music moves" {
     assert(own.still)
     let points = try { Formula.read("x = u * w; y = r1 * h", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
     assert(points.still)
+    // A loop that overwrites a built-in timed name (like `hit`) before reading it stays settled once.
+    let loop_own = try { Formula.read("x = 0; for k in 4 { hit = (k == 2); x = hit ? u * 10 : x }; y = x + t", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
+    assert(loop_own.once.len() > 0)
+    assert(!loop_own.still)
+    let loop_still = try { Formula.read("x = 0; for k in 4 { hit = (k == 2); x = hit ? u * 10 : x }; y = x", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
+    assert(loop_still.still)
+    assert(loop_still.once.len() > 0)
+    assert(loop_still.each.len() == 0)
+    // Reading the timed name inside the loop before overwriting still marks it as moving.
+    let loop_read = try { Formula.read("x = 0; for k in 4 { x += hit; hit = k }; y = x", POINT_TIMED, POINT_OWN, POINT_WANTED, true)? } catch { _ => { assert false; Formula.none() } }
+    assert(!loop_read.still)
 }
 
 test "shape handles NaN coordinates without crashing" {

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 184" width="900" height="184" role="img" aria-label="Arteria agent workflow: Brief or Skills to scene.json, arteria check, arteria sheet, and arteria render to MP4, WebM, ProRes 4444 or PNG">
+  <defs>
+    <linearGradient id="wf-bg-d" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#130b10"/>
+      <stop offset="100%" stop-color="#0b080b"/>
+    </linearGradient>
+    <linearGradient id="wf-hi-d" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2c0b14"/>
+      <stop offset="100%" stop-color="#190910"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="898" height="182" rx="18" fill="url(#wf-bg-d)" stroke="#ffffff1e" stroke-width="1.2"/>
+  <text x="28" y="32" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="#ff6e7e">THE AGENT LOOP</text>
+  <text x="872" y="32" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#8f807e">Write · Lint · Inspect · Render in seconds</text>
+
+  <!-- Step 1 -->
+  <rect x="28" y="52" width="144" height="104" rx="12" fill="#181117" stroke="#ffffff1a" stroke-width="1.2"/>
+  <text x="42" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#ff475e">01</text>
+  <text x="42" y="100" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14.5" font-weight="700" fill="#faf4ee">Brief &amp; Skills</text>
+  <text x="42" y="121" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#a89894">arteria new</text>
+  <text x="42" y="138" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#8f807e">or 10 skills</text>
+
+  <!-- Arrow 1 -->
+  <path d="M178 104 H196 M191 99 L197 104 L191 109" fill="none" stroke="#ff475e88" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 2 -->
+  <rect x="203" y="52" width="144" height="104" rx="12" fill="#181117" stroke="#ffffff1a" stroke-width="1.2"/>
+  <text x="217" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#ff475e">02</text>
+  <text x="217" y="100" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14.5" font-weight="700" fill="#faf4ee">scene.json</text>
+  <text x="217" y="121" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#a89894">layers + sound</text>
+  <text x="217" y="138" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#8f807e">one plain file</text>
+
+  <!-- Arrow 2 -->
+  <path d="M353 104 H371 M366 99 L372 104 L366 109" fill="none" stroke="#ff475e88" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 3 -->
+  <rect x="378" y="52" width="144" height="104" rx="12" fill="#181117" stroke="#ffffff1a" stroke-width="1.2"/>
+  <text x="392" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#ff475e">03</text>
+  <text x="392" y="100" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14.5" font-weight="700" fill="#faf4ee">check</text>
+  <text x="392" y="121" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#a89894">0 errors · 0 warn</text>
+  <text x="392" y="138" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#8f807e">catches clips</text>
+
+  <!-- Arrow 3 -->
+  <path d="M528 104 H546 M541 99 L547 104 L541 109" fill="none" stroke="#ff475e88" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 4 -->
+  <rect x="553" y="52" width="144" height="104" rx="12" fill="#181117" stroke="#ffffff1a" stroke-width="1.2"/>
+  <text x="567" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#ff475e">04</text>
+  <text x="567" y="100" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14.5" font-weight="700" fill="#faf4ee">sheet &amp; frame</text>
+  <text x="567" y="121" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#a89894">0.02 s / frame</text>
+  <text x="567" y="138" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" fill="#8f807e">visual review</text>
+
+  <!-- Arrow 4 -->
+  <path d="M703 104 H721 M716 99 L722 104 L716 109" fill="none" stroke="#ff475e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 5 (Accent Final Output) -->
+  <rect x="728" y="52" width="144" height="104" rx="12" fill="url(#wf-hi-d)" stroke="#ff385088" stroke-width="1.4"/>
+  <text x="742" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#ff6e7e">05</text>
+  <text x="742" y="100" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="14.5" font-weight="800" fill="#faf4ee">render</text>
+  <text x="742" y="121" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#ff98a4">MP4 · WebM α</text>
+  <text x="742" y="138" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#ff98a4">ProRes · PNG α</text>
+</svg>

@@ -48,7 +48,8 @@
 - **Transparent alpha:** `--alpha` renders with a transparent background for WebM (`yuva420p`), Apple ProRes 4444 `.mov` (`yuva444p10le`) and PNG RGBA, and `arteria frame --alpha` writes a transparent PNG. Straight-RGBA conversion uses SIMD; `--alpha` is refused for MP4.
 - **Apple ProRes 4444 `.mov`:** `--format mov` writes 10-bit ProRes 4444 with PCM sound, with or without alpha.
 - **Faster VP9:** WebM encodes use faster `libvpx-vp9` settings (`-speed 2`, tile columns, row multithreading, `-auto-alt-ref 0` for alpha) and a deeper frame buffer pool.
-- **Speed:** formula, pixel and draw hot paths use eight-wide SIMD with fewer allocations per frame.
+- **Speed:** formula, pixel and draw hot paths use eight-wide SIMD with fewer allocations per frame (1.2×–10.6× faster per-effect frame benchmarks; `render --draw-only` reaches 1,034 fps on the 5 s comparison scene).
+- **Formula loop fix:** `for` loops that overwrite a built-in timed name (`hit`, `beat`, `bar`, `energy`) before reading it drop the unused pre-loop copy so static geometry stays settled once instead of recomputing every frame.
 - **NaN formula fix:** `shape()` no longer crashes on NaN formula coordinates; they are treated as zero.
 - **Blood 0.0.30:** updated toolchain pin, `engine/package.lock`, CI workflows and build docs to Blood `0.0.30`.
 - **Tests:** 208 passing tests, including 41 new studio tests for `code`, `chart` and `captions`.

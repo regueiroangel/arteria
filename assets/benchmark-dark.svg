@@ -1,22 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 294" width="740" height="294" role="img" aria-label="Render time for a 5 second 1080p60 scene: Arteria GPU 1.3 s, Arteria CPU 1.7 s, Remotion 8.0 s, MoviePy 30.8 s">
-  <rect x="1" y="1" width="738" height="292" rx="16" fill="#140d10" stroke="#38282e" stroke-width="1.5"/>
-  <text x="28" y="38" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#faf4ee">5 s 1080p60 scene — start to finished MP4</text>
-  <text x="28" y="61" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13.5" fill="#c4b5ac">x264 medium crf 20 · fastest run on laptop (lower is better)</text>
-  <text x="28" y="102" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="700" fill="#faf4ee">Arteria --gpu</text>
-  <rect x="180" y="86" width="448" height="20" rx="10" fill="#2a1e23"/>
-  <rect x="180" y="86" width="20" height="20" rx="10" fill="#cc192e"/>
-  <text x="644" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#ff3b52">1.3 s</text>
-  <text x="28" y="148" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="700" fill="#faf4ee">Arteria (CPU)</text>
-  <rect x="180" y="132" width="448" height="20" rx="10" fill="#2a1e23"/>
-  <rect x="180" y="132" width="24" height="20" rx="10" fill="#ff263e"/>
-  <text x="644" y="148" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#ff3b52">1.7 s</text>
-  <text x="28" y="194" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#e6dbd4">Remotion 4.0</text>
-  <rect x="180" y="178" width="448" height="20" rx="10" fill="#2a1e23"/>
-  <rect x="180" y="178" width="116" height="20" rx="10" fill="#7a6e73"/>
-  <text x="644" y="194" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#e6dbd4">8.0 s</text>
-  <text x="28" y="240" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="600" fill="#e6dbd4">MoviePy 2.2</text>
-  <rect x="180" y="224" width="448" height="20" rx="10" fill="#2a1e23"/>
-  <rect x="180" y="224" width="448" height="20" rx="10" fill="#7a6e73"/>
-  <text x="644" y="240" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#e6dbd4">30.8 s</text>
-  <text x="28" y="274" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" fill="#c4b5ac">Reproducible benchmark in bench/compare/ · Full measurements in BENCHMARKS.md</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 356" width="820" height="356" role="img" aria-label="Render time for a 5 second 1080p60 scene: Arteria GPU 1.12 s, Arteria CPU 1.58 s, Remotion 8.0 s, MoviePy 30.8 s">
+  <defs>
+    <linearGradient id="bg-d" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#140b10"/>
+      <stop offset="100%" stop-color="#0b080b"/>
+    </linearGradient>
+    <linearGradient id="bar-gpu-d" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff2e4c"/>
+      <stop offset="100%" stop-color="#ff6b57"/>
+    </linearGradient>
+    <linearGradient id="bar-cpu-d" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d61229"/>
+      <stop offset="100%" stop-color="#ff3850"/>
+    </linearGradient>
+    <linearGradient id="bar-ref-d" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5b5258"/>
+      <stop offset="100%" stop-color="#766b72"/>
+    </linearGradient>
+    <filter id="glow-d" x="-30%" y="-60%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="1" y="1" width="818" height="354" rx="18" fill="url(#bg-d)" stroke="#ffffff1f" stroke-width="1.2"/>
+  <rect x="28" y="1" width="764" height="1.5" fill="#ffffff22"/>
+
+  <!-- Header -->
+  <rect x="32" y="26" width="10" height="10" rx="5" fill="#ff2e4c"/>
+  <text x="50" y="35" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#ff6e7e">BENCHMARK · 5 S 1080p60 → MP4</text>
+  <text x="788" y="35" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#9a8b88">x264 medium · crf 20 · lower is better</text>
+
+  <text x="32" y="66" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="20" font-weight="800" fill="#faf4ee">End-to-end render time on a laptop</text>
+
+  <!-- Subtle vertical scale gridlines: track starts at x=198, width=440 (0s .. 32s => 13.75 px/s) -->
+  <g stroke="#ffffff10" stroke-width="1" stroke-dasharray="3 4">
+    <line x1="198" y1="90" x2="198" y2="274"/>
+    <line x1="335.5" y1="90" x2="335.5" y2="274"/>
+    <line x1="473" y1="90" x2="473" y2="274"/>
+    <line x1="610.5" y1="90" x2="610.5" y2="274"/>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#776a6c">
+    <text x="198" y="290" text-anchor="middle">0 s</text>
+    <text x="335.5" y="290" text-anchor="middle">10 s</text>
+    <text x="473" y="290" text-anchor="middle">20 s</text>
+    <text x="610.5" y="290" text-anchor="middle">30 s</text>
+  </g>
+
+  <!-- Row 1: Arteria GPU (1.12s -> 16px) -->
+  <text x="32" y="114" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#faf4ee">Arteria --gpu</text>
+  <rect x="198" y="96" width="440" height="24" rx="8" fill="#1e161b"/>
+  <rect x="198" y="96" width="18" height="24" rx="8" fill="url(#bar-gpu-d)" filter="url(#glow-d)"/>
+  <text x="656" y="114" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#ff475e">1.12 s</text>
+  <rect x="716" y="97" width="72" height="22" rx="11" fill="#ff2e4c24" stroke="#ff2e4c55" stroke-width="1"/>
+  <text x="752" y="112" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700" fill="#ff7888">7.1×</text>
+
+  <!-- Row 2: Arteria CPU (1.58s -> 22px) -->
+  <text x="32" y="160" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#faf4ee">Arteria (CPU)</text>
+  <rect x="198" y="142" width="440" height="24" rx="8" fill="#1e161b"/>
+  <rect x="198" y="142" width="24" height="24" rx="8" fill="url(#bar-cpu-d)" filter="url(#glow-d)"/>
+  <text x="656" y="160" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" fill="#ff475e">1.58 s</text>
+  <rect x="716" y="143" width="72" height="22" rx="11" fill="#ff2e4c24" stroke="#ff2e4c55" stroke-width="1"/>
+  <text x="752" y="158" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700" fill="#ff7888">5.1×</text>
+
+  <!-- Row 3: Remotion 4.0 (8.0s -> 110px) -->
+  <text x="32" y="206" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15" font-weight="600" fill="#d5c8c2">Remotion 4.0</text>
+  <rect x="198" y="188" width="440" height="24" rx="8" fill="#1e161b"/>
+  <rect x="198" y="188" width="110" height="24" rx="8" fill="url(#bar-ref-d)"/>
+  <text x="656" y="206" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="600" fill="#cfc1bb">8.0 s</text>
+  <rect x="716" y="189" width="72" height="22" rx="11" fill="#ffffff0a" stroke="#ffffff1c" stroke-width="1"/>
+  <text x="752" y="204" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#9a8b88">1.0×</text>
+
+  <!-- Row 4: MoviePy 2.2 (30.8s -> 424px) -->
+  <text x="32" y="252" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="15" font-weight="600" fill="#d5c8c2">MoviePy 2.2</text>
+  <rect x="198" y="234" width="440" height="24" rx="8" fill="#1e161b"/>
+  <rect x="198" y="234" width="424" height="24" rx="8" fill="url(#bar-ref-d)"/>
+  <text x="656" y="252" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="600" fill="#cfc1bb">30.8 s</text>
+  <rect x="716" y="235" width="72" height="22" rx="11" fill="#ffffff0a" stroke="#ffffff1c" stroke-width="1"/>
+  <text x="752" y="250" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#9a8b88">0.26×</text>
+
+  <!-- Footer telemetry bar -->
+  <line x1="32" y1="308" x2="788" y2="308" stroke="#ffffff16" stroke-width="1"/>
+  <text x="32" y="334" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#a89895">
+    <tspan fill="#faf4ee" font-weight="700">Draw-only:</tspan> 0.29 s (1,034 fps)   ·   <tspan fill="#faf4ee" font-weight="700">Single frame:</tspan> 0.02 s, 21 MB RAM   ·   <tspan fill="#faf4ee" font-weight="700">Reproduce:</tspan> bench/compare/
+  </text>
 </svg>
