@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 0.3, styles, sound, native layers, alpha and bundled skills
+## 0.3.0, styles, sound, native layers, alpha and bundled skills (2 January 2027)
 
 ### Styles and briefs
 

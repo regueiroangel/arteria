@@ -143,7 +143,7 @@ jobs:
           $setup = "$env:RUNNER_TEMP\innosetup.exe"
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
           Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$env:RUNNER_TEMP\InnoSetup" -Wait
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.2.0' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.3.0' }
           & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" "/DMyAppVersion=$version" tools\windows\arteria.iss
       - name: Install and run what the installer leaves
         shell: pwsh
